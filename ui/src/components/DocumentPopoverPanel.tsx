@@ -120,7 +120,7 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
             {/* Every open tab keeps its editor mounted, so switching tabs keeps drafts and unsaved marks. */}
             {openTabs.map((tab) => (
               <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground">
-                <DocumentPanelEditor artifact={tab} onDirtyChange={onDirtyChange} />
+                <DocumentPanelEditor artifact={tab} companyId={companyId} onDirtyChange={onDirtyChange} />
               </div>
             ))}
           </section>
