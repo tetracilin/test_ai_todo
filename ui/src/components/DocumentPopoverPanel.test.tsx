@@ -10,6 +10,8 @@ import { artifactTreePaths } from "./DocumentPanelFileTree";
 
 const mockList = vi.hoisted(() => vi.fn());
 vi.mock("../api/artifacts", () => ({ artifactsApi: { list: mockList } }));
+// Word and Excel tabs open the Office editor, which lists the task's versioned files.
+vi.mock("../api/issues", () => ({ issuesApi: { listArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }) } }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -133,7 +135,7 @@ describe("DocumentPopoverPanel tabs", () => {
     await openFiles(["budget.xlsx", "spec.docx", "budget.xlsx"]);
     expect(tabs().map((t) => t.textContent)).toEqual(["budget.xlsx", "spec.docx"]);
     expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
-    expect(document.querySelector('[data-testid="document-panel-edit"] .mt-3')?.textContent).toBe("budget.xlsx");
+    expect(document.querySelector('[data-testid="document-panel-edit"] .mt-3')?.textContent).toContain("budget.xlsx");
   });
 
   it("closes a tab with the close control and with the Delete key", async () => {
