@@ -86,6 +86,7 @@ export function DocumentPanelOfficeEditor({ artifact, companyId, onDirtyChange }
 
   return (
     <div className="flex min-h-(--sz-560px) flex-col gap-2">
+      <p className="font-medium">{artifact.title}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           aria-label="Version name for OpenOffice save"

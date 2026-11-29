@@ -112,6 +112,9 @@ describe("DocumentPanelEditor for Office and other files", () => {
     });
     const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Edit with OpenOffice")!;
     await act(async () => button.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("no content");
     expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
   });
