@@ -10,6 +10,7 @@ import { readModifiedMessage } from "./OfficeEditorEmbed";
 
 const api = vi.hoisted(() => ({
   uploadArtifact: vi.fn(),
+  listArtifacts: vi.fn(),
   createArtifactEditorSession: vi.fn(),
   listDocuments: vi.fn(),
   getDocument: vi.fn(),
@@ -73,6 +74,7 @@ describe("DocumentPanelEditor for Office and other files", () => {
 
   it("imports an attachment, opens it in the WOPI editor by the new id and reports unsaved changes", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(["x"]) }));
+    api.listArtifacts.mockResolvedValue({ artifacts: [] });
     api.uploadArtifact.mockResolvedValue({ id: "art-new", name: "Report.docx", format: "docx" });
     api.createArtifactEditorSession.mockResolvedValue({ actionUrl: "http://collabora/edit", formParameters: { access_token: "t" } });
     const onDirty = await render(file("Report.docx"));
@@ -103,6 +105,7 @@ describe("DocumentPanelEditor for Office and other files", () => {
   });
 
   it("shows an error when an attachment has no content to import", async () => {
+    api.listArtifacts.mockResolvedValue({ artifacts: [] });
     await render({ id: "attachment:a2", title: "Sheet.xlsx", issue, downloadPath: null, contentPath: null } as never);
     const input = document.querySelector("input") as HTMLInputElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -116,6 +119,44 @@ describe("DocumentPanelEditor for Office and other files", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("no content");
+    expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
+  });
+
+  async function openWithVersionName(name: string) {
+    const input = document.querySelector("input") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input, name);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    HTMLFormElement.prototype.requestSubmit = vi.fn();
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Edit with OpenOffice")!;
+    await act(async () => button.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+
+  it("reopens the existing versioned file after a reload instead of importing again", async () => {
+    api.listArtifacts.mockResolvedValue({ artifacts: [{ id: "art-old", name: "Again.docx" }] });
+    api.createArtifactEditorSession.mockResolvedValue({ actionUrl: "http://collabora/edit", formParameters: {} });
+    await render(file("Again.docx", "attachment:reload1"));
+    await openWithVersionName("v3");
+    expect(api.uploadArtifact).not.toHaveBeenCalled();
+    expect(api.createArtifactEditorSession).toHaveBeenCalledWith("c1", "art-old", "v3");
+  });
+
+  it("stops when several versioned files share the name", async () => {
+    api.listArtifacts.mockResolvedValue({
+      artifacts: [
+        { id: "x1", name: "Dup.docx" },
+        { id: "x2", name: "Dup.docx" },
+      ],
+    });
+    await render(file("Dup.docx", "attachment:dup1"));
+    await openWithVersionName("v1");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Several versioned files");
+    expect(api.uploadArtifact).not.toHaveBeenCalled();
     expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
   });
 });

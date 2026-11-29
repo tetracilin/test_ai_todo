@@ -56,6 +56,19 @@ export function DocumentPanelOfficeEditor({ artifact, companyId, onDirtyChange }
       // so the file's own content is imported once and the returned id is kept for this file.
       let versionedId = importedVersionedIds.get(artifact.id);
       if (!versionedId) {
+        // After a page reload the in-memory link is gone: reuse the versioned file already made for this
+        // file name in the task, so saved edits show and no duplicate is created.
+        const { artifacts } = await issuesApi.listArtifacts(companyId!, issueId);
+        const matches = artifacts.filter((row) => row.name === artifact.title);
+        if (matches.length > 1) {
+          throw new Error(`Several versioned files in this task are named ${artifact.title}. Open the one you want from the artifact manager.`);
+        }
+        if (matches.length === 1) {
+          versionedId = matches[0].id;
+          importedVersionedIds.set(artifact.id, versionedId);
+        }
+      }
+      if (!versionedId) {
         const href = artifact.contentPath ?? artifact.downloadPath;
         if (!href) throw new Error("This file has no content to open.");
         const response = await fetch(href, { credentials: "include" });
