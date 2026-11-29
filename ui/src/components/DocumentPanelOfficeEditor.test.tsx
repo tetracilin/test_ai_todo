@@ -9,7 +9,7 @@ import { panelEditorKind } from "./DocumentPanelOfficeEditor";
 import { readModifiedMessage } from "./OfficeEditorEmbed";
 
 const api = vi.hoisted(() => ({
-  listArtifacts: vi.fn(),
+  uploadArtifact: vi.fn(),
   createArtifactEditorSession: vi.fn(),
   listDocuments: vi.fn(),
   getDocument: vi.fn(),
@@ -71,8 +71,9 @@ describe("DocumentPanelEditor for Office and other files", () => {
     expect(document.querySelector("a[download]")?.getAttribute("href")).toBe("/api/dl/a1");
   });
 
-  it("opens a .docx in the WOPI editor and reports unsaved changes", async () => {
-    api.listArtifacts.mockResolvedValue({ artifacts: [{ id: "art1", name: "Report.docx", format: "docx" }] });
+  it("imports an attachment, opens it in the WOPI editor by the new id and reports unsaved changes", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(["x"]) }));
+    api.uploadArtifact.mockResolvedValue({ id: "art-new", name: "Report.docx", format: "docx" });
     api.createArtifactEditorSession.mockResolvedValue({ actionUrl: "http://collabora/edit", formParameters: { access_token: "t" } });
     const onDirty = await render(file("Report.docx"));
     const input = document.querySelector("input") as HTMLInputElement;
@@ -84,7 +85,8 @@ describe("DocumentPanelEditor for Office and other files", () => {
     HTMLFormElement.prototype.requestSubmit = vi.fn();
     const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Edit with OpenOffice")!;
     await act(async () => button.click());
-    expect(api.createArtifactEditorSession).toHaveBeenCalledWith("c1", "art1", "v2");
+    expect(api.uploadArtifact).toHaveBeenCalledWith("c1", "i1", expect.any(File), "v2");
+    expect(api.createArtifactEditorSession).toHaveBeenCalledWith("c1", "art-new", "v2");
     const frame = document.querySelector('[data-testid="document-panel-office-frame"]') as HTMLIFrameElement;
     expect(frame).not.toBeNull();
     expect(document.querySelector('form[action="http://collabora/edit"]')).not.toBeNull();
@@ -97,11 +99,20 @@ describe("DocumentPanelEditor for Office and other files", () => {
       );
     });
     expect(onDirty).toHaveBeenLastCalledWith("attachment:a1", true);
+    vi.unstubAllGlobals();
   });
 
-  it("falls back to the message when the file has no editable version", async () => {
-    api.listArtifacts.mockResolvedValue({ artifacts: [] });
-    await render(file("Sheet.xlsx"));
-    expect(document.body.textContent).toContain("cannot be edited here");
+  it("shows an error when an attachment has no content to import", async () => {
+    await render({ id: "attachment:a2", title: "Sheet.xlsx", issue, downloadPath: null, contentPath: null } as never);
+    const input = document.querySelector("input") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input, "v1");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Edit with OpenOffice")!;
+    await act(async () => button.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("no content");
+    expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
   });
 });

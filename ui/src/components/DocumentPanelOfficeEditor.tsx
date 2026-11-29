@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import type { CompanyArtifact } from "../api/artifacts";
 import { issuesApi } from "../api/issues";
-import { queryKeys } from "../lib/queryKeys";
 import { OfficeEditorEmbed, type OfficeEditorSession } from "./OfficeEditorEmbed";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +33,9 @@ export function UnsupportedFile({ artifact }: { artifact: CompanyArtifact }) {
   );
 }
 
+/** Versioned artifact id made from each pane file the first time it is opened, so reopening does not import it again. */
+const importedVersionedIds = new Map<string, string>();
+
 export interface DocumentPanelOfficeEditorProps {
   artifact: CompanyArtifact;
   companyId: string | null | undefined;
@@ -47,21 +49,28 @@ export function DocumentPanelOfficeEditor({ artifact, companyId, onDirtyChange }
   const [session, setSession] = useState<OfficeEditorSession | null>(null);
   const [dirty, setDirty] = useState(false);
 
-  const listQuery = useQuery({
-    queryKey: queryKeys.issues.artifacts(companyId ?? "", issueId),
-    queryFn: () => issuesApi.listArtifacts(companyId!, issueId),
-    enabled: Boolean(companyId),
-  });
-  // The WOPI editor works on the versioned file of the task; the pane's file is matched to it by name.
-  const entity =
-    listQuery.data?.artifacts.find(
-      (item) => item.name === artifact.title && (item.format === "docx" || item.format === "xlsx"),
-    ) ?? null;
-
   const open = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!versionName.trim()) throw new Error("Version name is required for DOCX/XLSX saves.");
-      return issuesApi.createArtifactEditorSession(companyId!, entity!.id, versionName.trim());
+      // The WOPI editor works on a versioned file of the task. Tree items have no versioned row,
+      // so the file's own content is imported once and the returned id is kept for this file.
+      let versionedId = importedVersionedIds.get(artifact.id);
+      if (!versionedId) {
+        const href = artifact.contentPath ?? artifact.downloadPath;
+        if (!href) throw new Error("This file has no content to open.");
+        const response = await fetch(href, { credentials: "include" });
+        if (!response.ok) throw new Error("Could not read the file.");
+        const blob = await response.blob();
+        const imported = await issuesApi.uploadArtifact(
+          companyId!,
+          issueId,
+          new File([blob], artifact.title, { type: blob.type || artifact.contentType || "application/octet-stream" }),
+          versionName.trim(),
+        );
+        versionedId = imported.id;
+        importedVersionedIds.set(artifact.id, versionedId);
+      }
+      return issuesApi.createArtifactEditorSession(companyId!, versionedId, versionName.trim());
     },
     onSuccess: (created) => setSession({ actionUrl: created.actionUrl, formParameters: created.formParameters }),
   });
@@ -73,9 +82,7 @@ export function DocumentPanelOfficeEditor({ artifact, companyId, onDirtyChange }
 
   const onModifiedChange = useCallback((modified: boolean) => setDirty(modified), []);
 
-  if (!companyId || listQuery.isLoading) return <p>Loading…</p>;
-  if (listQuery.error) return <p role="alert">Could not load the file.</p>;
-  if (!entity) return <UnsupportedFile artifact={artifact} />;
+  if (!companyId) return <p>Loading…</p>;
 
   return (
     <div className="flex min-h-(--sz-560px) flex-col gap-2">
