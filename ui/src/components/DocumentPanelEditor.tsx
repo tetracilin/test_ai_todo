@@ -5,9 +5,12 @@ import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { Button } from "@/components/ui/button";
+import { DocumentPanelOfficeEditor, UnsupportedFile, panelEditorKind } from "./DocumentPanelOfficeEditor";
 
 export interface DocumentPanelEditorProps {
   artifact: CompanyArtifact;
+  /** Needed for Word and Excel files, which are edited through the company-scoped WOPI editor. */
+  companyId?: string | null;
   /** Called whenever the unsaved state of this document changes. */
   onDirtyChange: (id: string, dirty: boolean) => void;
 }
@@ -17,8 +20,18 @@ export function artifactDocumentId(artifact: CompanyArtifact): string | null {
   return artifact.id.startsWith("document:") ? artifact.id.slice("document:".length) : null;
 }
 
-/** Edit pane editor for a Markdown task document: same MarkdownEditor and upsert (revisions) as the task page. */
-export function DocumentPanelEditor({ artifact, onDirtyChange }: DocumentPanelEditorProps) {
+/** Edit pane editor: the file type decides the editor (Markdown, WOPI for Word and Excel, or a message and download link). */
+export function DocumentPanelEditor({ artifact, companyId, onDirtyChange }: DocumentPanelEditorProps) {
+  const kind = panelEditorKind(artifact);
+  if (kind === "office") {
+    return <DocumentPanelOfficeEditor artifact={artifact} companyId={companyId} onDirtyChange={onDirtyChange} />;
+  }
+  if (kind === "unsupported") return <UnsupportedFile artifact={artifact} />;
+  return <MarkdownPanelEditor artifact={artifact} onDirtyChange={onDirtyChange} />;
+}
+
+/** Editor for a Markdown task document: same MarkdownEditor and upsert (revisions) as the task page. */
+function MarkdownPanelEditor({ artifact, onDirtyChange }: Pick<DocumentPanelEditorProps, "artifact" | "onDirtyChange">) {
   const queryClient = useQueryClient();
   const documentId = artifactDocumentId(artifact);
   const issueId = artifact.issue.id;
@@ -71,8 +84,6 @@ export function DocumentPanelEditor({ artifact, onDirtyChange }: DocumentPanelEd
     if (draftState) save.mutate(draftState);
   }
 
-  // Files that are not task documents have no editor yet: show the name only.
-  if (documentId === null) return <>{artifact.title}</>;
   if (listQuery.isLoading || docQuery.isLoading) return <p>Loading…</p>;
   if (listQuery.error || docQuery.error) return <p role="alert">Could not load the document.</p>;
   if (!summary || summary.format !== "markdown" || !doc) return <p>Only Markdown documents can be edited here.</p>;
