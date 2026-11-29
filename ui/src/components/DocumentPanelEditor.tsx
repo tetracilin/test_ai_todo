@@ -35,7 +35,9 @@ export function DocumentPanelEditor({ artifact, onDirtyChange }: DocumentPanelEd
     enabled: summary !== null && summary.format === "markdown",
   });
   const doc = docQuery.data ?? null;
-  const [draft, setDraft] = useState<string | null>(null);
+  // The draft remembers the revision it started from, so a later refetch cannot hide another writer's save.
+  const [draftState, setDraftState] = useState<{ body: string; baseRevisionId: string | null } | null>(null);
+  const draft = draftState?.body ?? null;
   const [error, setError] = useState<string | null>(null);
   const dirty = doc !== null && draft !== null && draft !== doc.body;
 
@@ -45,22 +47,29 @@ export function DocumentPanelEditor({ artifact, onDirtyChange }: DocumentPanelEd
   useEffect(() => () => onDirtyChange(artifact.id, false), [artifact.id, onDirtyChange]);
 
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (input: { body: string; baseRevisionId: string | null }) =>
       issuesApi.upsertDocument(issueId, doc!.key, {
         title: doc!.title ?? null,
         format: "markdown",
-        body: draft ?? doc!.body,
-        baseRevisionId: doc!.latestRevisionId,
+        body: input.body,
+        baseRevisionId: input.baseRevisionId,
       }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, input) => {
       setError(null);
-      setDraft(null);
+      // Keep text typed while the save was running; it now builds on the saved revision.
+      setDraftState((current) =>
+        current && current.body !== input.body ? { ...current, baseRevisionId: saved.latestRevisionId } : null,
+      );
       queryClient.setQueryData(docKey, saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.documents(issueId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.documentRevisions(issueId, saved.key) });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Could not save the document."),
   });
+
+  function startSave() {
+    if (draftState) save.mutate(draftState);
+  }
 
   // Files that are not task documents have no editor yet: show the name only.
   if (documentId === null) return <>{artifact.title}</>;
@@ -77,14 +86,16 @@ export function DocumentPanelEditor({ artifact, onDirtyChange }: DocumentPanelEd
       ) : null}
       <MarkdownEditor
         value={draft ?? doc.body}
-        onChange={setDraft}
+        onChange={(body) =>
+          setDraftState((current) => ({ body, baseRevisionId: current ? current.baseRevisionId : doc.latestRevisionId }))
+        }
         placeholder="Markdown body"
         onSubmit={() => {
-          if (dirty) save.mutate();
+          if (dirty && !save.isPending) startSave();
         }}
       />
       <div>
-        <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+        <Button size="sm" disabled={!dirty || save.isPending} onClick={startSave}>
           {save.isPending ? "Saving…" : "Save"}
         </Button>
       </div>

@@ -24,10 +24,13 @@ vi.mock("./MarkdownEditor", () => ({
 const artifact = { id: "document:d1", title: "plan", issue: { id: "i1", identifier: "T-1", title: "Task" } } as never;
 const doc = { id: "d1", key: "plan", title: null, format: "markdown", body: "old", latestRevisionId: "r1" };
 
+let client: QueryClient;
+
 async function setup(onDirtyChange = vi.fn()) {
   api.listDocuments.mockResolvedValue([doc]);
   api.getDocument.mockResolvedValue(doc);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = queryClient;
   const container = document.createElement("div");
   document.body.appendChild(container);
   await act(async () => {
@@ -81,6 +84,30 @@ describe("DocumentPanelEditor", () => {
     await act(async () => saveButton().click());
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("Conflict");
     expect((document.querySelector('[data-testid="md"]') as HTMLTextAreaElement).value).toBe("new");
+    expect(onDirty).toHaveBeenLastCalledWith("document:d1", true);
+  });
+
+  it("saves on top of the revision the edit started from, not a newer fetched one", async () => {
+    await setup();
+    await type("new");
+    const panelKey = client.getQueryCache().getAll().map((q) => q.queryKey).find((k) => k.includes("panel"))!;
+    await act(async () => {
+      client.setQueryData(panelKey, { ...doc, body: "other", latestRevisionId: "r9" });
+    });
+    api.upsertDocument.mockResolvedValue({ ...doc, body: "new", latestRevisionId: "r10" });
+    await act(async () => saveButton().click());
+    expect(api.upsertDocument).toHaveBeenCalledWith("i1", "plan", expect.objectContaining({ baseRevisionId: "r1" }));
+  });
+
+  it("keeps text typed while a save is running", async () => {
+    const onDirty = await setup();
+    await type("new");
+    let finish: (value: unknown) => void = () => {};
+    api.upsertDocument.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await act(async () => saveButton().click());
+    await type("newer");
+    await act(async () => finish({ ...doc, body: "new", latestRevisionId: "r2" }));
+    expect((document.querySelector('[data-testid="md"]') as HTMLTextAreaElement).value).toBe("newer");
     expect(onDirty).toHaveBeenLastCalledWith("document:d1", true);
   });
 });

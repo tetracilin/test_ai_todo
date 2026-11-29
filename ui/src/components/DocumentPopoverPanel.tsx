@@ -41,7 +41,6 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
   );
   const [openTabs, setOpenTabs] = useState<CompanyArtifact[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const active = openTabs.find((tab) => tab.id === activeId) ?? null;
   function closeTab(id: string): boolean {
     if (unsavedIds?.has(id) && !window.confirm(DISCARD_MESSAGE)) return false;
     const index = openTabs.findIndex((tab) => tab.id === id);
@@ -118,11 +117,12 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
             ) : (
               "Edit pane"
             )}
-            {active ? (
-              <div className="mt-3 text-foreground">
-                <DocumentPanelEditor key={active.id} artifact={active} onDirtyChange={onDirtyChange} />
+            {/* Every open tab keeps its editor mounted, so switching tabs keeps drafts and unsaved marks. */}
+            {openTabs.map((tab) => (
+              <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground">
+                <DocumentPanelEditor artifact={tab} onDirtyChange={onDirtyChange} />
               </div>
-            ) : null}
+            ))}
           </section>
         </div>
       </DialogContent>
