@@ -307,3 +307,17 @@ Key routing rules:
 - Save progress → invoke /context-save
 - Resume context → invoke /context-restore
 - Author a backlog-ready spec/issue → invoke /spec
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`tetracilin/test_ai_todo`) via the `gh` CLI. See `technical-spec/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `technical-spec/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` plus ADRs in `technical-spec/adr/` (not `docs/`, per the "Where documents live" rule). See `technical-spec/agents/domain.md`.
