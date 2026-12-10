@@ -4,7 +4,7 @@ role: design
 status: ACTIVE
 owner: tetracilin
 siblings: [roadmap.md, backlog.md]
-updated: 2026-09-01
+updated: 2026-12-10
 ---
 
 # T3 Company OS — Architecture Notes
@@ -12,7 +12,7 @@ updated: 2026-09-01
 This file is one of the three fork-owned source-of-truth (SSoT) documents, together with
 [`roadmap.md`](roadmap.md) (identity, user stories, horizons) and [`backlog.md`](backlog.md)
 (incremental work packages). This one records the architecture the roadmap and backlog
-assume. Design record: `technical-spec/designs/t3-company-os-ssot.md`.
+assume. Vocabulary follows [`GLOSSARY.md`](GLOSSARY.md). Design record: `technical-spec/designs/t3-company-os-ssot.md`.
 
 > The **UI design language** (tokens, component rules, `check:token-gates`) is a separate
 > concern and lives at [`technical-spec/designs/DESIGN-UI.md`](technical-spec/designs/DESIGN-UI.md).
@@ -29,7 +29,7 @@ business process are fixed by the K6 domain map
 ## Two-surface model
 
 - **Conversation captures.** Chat is where work arrives: job orders, evidence photos,
-  clarifications, "brief me". The agent structures what arrives into cards, dossier
+  clarifications, "brief me". The agent structures what arrives into issues, dossier
   entries, and evidence links. Field users never fill forms.
 - **The board plans.** The Paperclip board (and its Teable mirror for office staff) is
   where WPs, sequencing, approvals, and review live — the wide-screen, at-the-desk
@@ -49,21 +49,21 @@ business process are fixed by the K6 domain map
 
 One abstraction, multiple channel instances. The **Discord bridge is the shipped first
 instance**; **WhatsApp is the second**, built to the same shape (message intake →
-agent → card/evidence/dossier actions → confirmations back into chat). Channel choice is
+agent → issue/evidence/dossier actions → confirmations back into chat). Channel choice is
 a deployment concern, not an architectural one — the four bot verbs (capture, re-brief,
 PM digest, tabular records) sit above the bridge. The language boundary is implemented
 at the agent's **system prompt**: engineer-facing conversation is Vietnamese; code,
 prompts, docs, and agent internals stay English. Captured content stays verbatim
 Vietnamese (it is evidence); structure is English. Confidential (defense/B2G) projects
 are never onboarded to chat bots at all — their evidence path is the NAS drop folder,
-with cards carrying path references only; bot-side refusal is defense-in-depth, not the
+with issues carrying path references only; bot-side refusal is defense-in-depth, not the
 control.
 
 ## Teable — system of records for tabular data
 
 Flat tabular data (OEM catalogs, BOM line items, design-dossier sections) lives in
-Teable. Cards link Teable rows as external objects (provider `teable`). Two distinct
-capabilities, kept separate in the backlog: **PC-005** mirrors cards one-directionally
+Teable. Issues link Teable rows as external objects (provider `teable`). Two distinct
+capabilities, kept separate in the backlog: **PC-005** mirrors issues one-directionally
 Paperclip → Teable (board GUI for office staff); **PC-010** gives agents direct tabular
 read/write (filing an OEM row or BOM item into Teable and linking it), with its own
 write-conflict policy, schema mapping, and an explicit allowlist of agent-writable
