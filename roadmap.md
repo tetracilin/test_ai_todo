@@ -4,14 +4,14 @@ role: roadmap
 status: ACTIVE
 owner: tetracilin
 siblings: [backlog.md, design.md]
-updated: 2026-10-13
+updated: 2026-12-10
 ---
 
 # T3 Company OS — Roadmap
 
 This file is one of the three fork-owned source-of-truth (SSoT) documents, together with
 [`backlog.md`](backlog.md) (incremental work packages) and [`design.md`](design.md)
-(architecture notes). This one carries identity, high-level user stories, and horizons.
+(architecture notes). This one carries identity, high-level user stories, and horizons. Vocabulary follows [`GLOSSARY.md`](GLOSSARY.md).
 Design record: `technical-spec/designs/t3-company-os-ssot.md`. The upstream Paperclip roadmap is
 not tracked in this fork: this is a hard fork with an independent roadmap.
 
@@ -43,10 +43,10 @@ selective cherry-picks at the owner's discretion.
 ## High-level user stories
 
 - **Engineer on the move** — "I forward a job order, a photo, or a question to my agent
-  in chat (Vietnamese) and it becomes a card, filed evidence, or an answer — I never
-  fill a form, and when I start a task the agent re-briefs me: current card, open
+  in chat (Vietnamese) and it becomes an issue, filed evidence, or an answer — I never
+  fill a form, and when I start a task the agent re-briefs me: current issue, open
   evidence gaps, next task."
-- **PM as orchestrator** — "I receive a daily digest of evidence filed and cards blocked
+- **PM as orchestrator** — "I receive a daily digest of evidence filed and issues blocked
   on missing evidence, instead of doing manual data entry and writing the summary
   myself. I review, correct, and brief — the system does the recording."
 - **CTO** — "Closing a work package exports dossiers, activity, and an evidence index;
@@ -62,7 +62,7 @@ selective cherry-picks at the owner's discretion.
 
 The recorder loop with one engineer, reached through a chat evidence-and-briefing bot:
 
-- **Recorder substrate**: evidence gate on Done, dossier on every card, job-order
+- **Recorder substrate**: evidence gate on Done, dossier on every issue, job-order
   intake, evidence linking (backlog stories PC-001, PC-002, PC-004, PC-007).
 - **WP-0 four-verb chat bot** on top of the substrate — capture, re-brief, PM digest,
   tabular records (Teable read/write, PC-010). Target platform WhatsApp; the shipped
