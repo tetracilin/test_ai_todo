@@ -9,6 +9,9 @@ order before planning work: `roadmap.md` (identity, high-level user stories, hor
 owner with human confirmation) → `design.md` (architecture notes). Each carries YAML
 frontmatter (`id`, `role`, `siblings`) and links the other two.
 
+Use the vocabulary in `GLOSSARY.md` (repo root) in all docs, issues, and prompts: say "Issue", not
+"card"; "WP" means only the parent Issue labelled `WP` (a numbered `WP-n` is a backlog ID).
+
 ## Read `AGENTS.md` first
 
 `AGENTS.md` at the repo root is the canonical contributor guide (repo map, core engineering
