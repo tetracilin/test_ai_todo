@@ -1,13 +1,17 @@
 # t3-agent-sweep - keeps the merge line moving (WP-FACTORY-001).
 #
-# After every merge into develop, on a timer, and on demand:
+# After every merge into develop or beta, on a timer, and on demand:
 #   1. kill switch off  -> auto-merge is disabled on every open pull request;
-#   2. the OLDEST pull request that has auto-merge and is behind develop gets its
-#      branch updated (one per run, so pull requests merge one after another);
+#   2. the OLDEST pull request that has auto-merge and is behind its base (beta or develop)
+#      gets its branch updated (one per run, so pull requests merge one after another);
 #   3. pull requests with green t3-ci and no review verdict are sent to
 #      t3-agent-review again (covers a capped day, a reviewer outage, a draft
 #      marked ready, and automation switched back on);
-#   4. pull requests that conflict with develop are labelled for rework.
+#   4. pull requests that conflict with their base are labelled for rework.
+#
+# A merge into beta starts the sweep through `workflow_run` of t3-ci, not through a `push`
+# trigger: a push run would use the workflow file stored on beta, and this job holds the
+# factory app key. `workflow_run` always runs the file from the default branch (develop).
 #
 # GitHub-hosted runner only. Runs no model and checks out no pull request code.
 # The plan is a pure function: scripts/agent-merge-policy.mjs `sweep`.
@@ -17,6 +21,9 @@ name: t3-agent-sweep
 on:
   push:
     branches: [develop]
+  workflow_run:
+    workflows: ["t3-ci"]
+    types: [completed]
   schedule:
     - cron: "17 */3 * * *"
   workflow_dispatch:
@@ -34,6 +41,11 @@ env:
 jobs:
   sweep:
     name: sweep
+    # workflow_run fires for every t3-ci run; only a push to beta is wanted here. Pushes to
+    # develop already start the sweep through the push trigger above.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'beta')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -66,9 +78,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh pr list --repo "${REPO}" --base develop --state open --limit 100 \
-            --json number,createdAt,isDraft,isCrossRepository,mergeStateStatus,autoMergeRequest,headRefOid,labels,author \
-            > prs.json
+          # Pull requests into beta and into develop share one queue.
+          for base in beta develop; do
+            gh pr list --repo "${REPO}" --base "${base}" --state open --limit 100 \
+              --json number,createdAt,isDraft,isCrossRepository,mergeStateStatus,autoMergeRequest,headRefOid,labels,author,baseRefName
+          done | jq -s 'add' > prs.json
           : > enriched.ndjson
           jq -c '.[]' prs.json | while IFS= read -r pr; do
             sha="$(jq -r .headRefOid <<< "${pr}")"
@@ -105,19 +119,21 @@ jobs:
           jq -c '.conflicts[]' plan.json | while IFS= read -r item; do
             n="$(jq -r .number <<< "${item}")"
             label="$(jq -r .label <<< "${item}")"
+            base="$(jq -r --argjson n "${n}" '.[] | select(.number == $n) | .baseRefName' enriched.json)"
             gh pr edit "${n}" --repo "${REPO}" --add-label "${label}"
             gh pr comment "${n}" --repo "${REPO}" \
-              --body "This branch conflicts with \`develop\`. Merge \`origin/develop\` into it and resolve the conflict by reading both sides."
+              --body "This branch conflicts with \`${base}\`. Merge \`origin/${base}\` into it and resolve the conflict by reading both sides."
           done
 
           n="$(jq -r '.updateBranch // empty' plan.json)"
           if [ -n "${n}" ]; then
             # The app token (not GITHUB_TOKEN) makes the update trigger t3-ci.
+            base="$(jq -r --argjson n "${n}" '.[] | select(.number == $n) | .baseRefName' enriched.json)"
             if ! GH_TOKEN="${APP_TOKEN}" gh api -X PUT "repos/${REPO}/pulls/${n}/update-branch" > update.json 2> update.err; then
               cat update.err
               gh pr edit "${n}" --repo "${REPO}" --add-label needs-human
               gh pr comment "${n}" --repo "${REPO}" \
-                --body "The factory could not update this branch from \`develop\`. See the t3-agent-sweep run for the error."
+                --body "The factory could not update this branch from \`${base}\`. See the t3-agent-sweep run for the error."
             fi
           fi
 
