@@ -234,10 +234,20 @@ function marker({ patch = "p1", verdict = "PASS", mode = "claude", sha = SHA, da
 
 const FOUR_OK = ["unit", "build", "build-image", "server-tests"].map((name) => ({ name, conclusion: "success" }));
 
-test("gate row 1: no open pull request into develop", () => {
-  assert.deepEqual(gate(gateInput({ pr: {} })), { mode: "skip", reason: "no open pull request into develop" });
+test("gate row 1: no open pull request into beta or develop", () => {
+  assert.deepEqual(gate(gateInput({ pr: {} })), { mode: "skip", reason: "no open pull request into beta or develop" });
   assert.equal(gate(gateInput({ pr: pr({ state: "CLOSED" }) })).mode, "skip");
   assert.equal(gate(gateInput({ pr: pr({ baseRefName: "main" }) })).mode, "skip");
+  assert.equal(gate(gateInput({ pr: pr({ baseRefName: "feature/x" }) })).mode, "skip");
+});
+
+test("gate row 1: a pull request into beta is gated like one into develop", () => {
+  const beta = pr({ baseRefName: "beta" });
+  assert.deepEqual(gate(gateInput({ pr: beta, checks: FOUR_OK })), { mode: "review", reason: "" });
+  // Same later rows apply: held, draft, red CI and the daily cap behave as for develop.
+  assert.equal(gate(gateInput({ pr: pr({ baseRefName: "beta", labels: [{ name: "factory-hold" }] }), checks: FOUR_OK })).mode, "human");
+  assert.equal(gate(gateInput({ pr: pr({ baseRefName: "beta", isDraft: true }), checks: FOUR_OK })).mode, "skip");
+  assert.equal(gate(gateInput({ pr: beta, checks: FOUR_OK, reviewsToday: 12, cap: 12 })).mode, "capped");
 });
 
 test("gate row 2: override works only on dispatch", () => {
