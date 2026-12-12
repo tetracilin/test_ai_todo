@@ -187,7 +187,7 @@ Output: `{"mode": "...", "reason": "..."}`. Apply the rules in this order and st
 
 | # | Condition | Mode | Reason text |
 |---|---|---|---|
-| 1 | No pull request number, or `pr.state` is not `OPEN`, or `pr.baseRefName` is not `develop` | `skip` | `no open pull request into develop` |
+| 1 | No pull request number, or `pr.state` is not `OPEN`, or `pr.baseRefName` is not `beta` or `develop` | `skip` | `no open pull request into beta or develop` |
 | 2 | `event` is `workflow_dispatch` and `override` is `approve` | `override` | `owner override` |
 | 3 | `event` is `workflow_run` and `runSha` differs from `pr.headRefOid` | `skip` | `stale run` |
 | 4 | `drill` is `fail` or `needs-human` | `drill` | the drill value |
