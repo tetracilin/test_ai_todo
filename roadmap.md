@@ -4,7 +4,7 @@ role: roadmap
 status: ACTIVE
 owner: tetracilin
 siblings: [backlog.md, design.md]
-updated: 2026-12-10
+updated: 2026-12-15
 ---
 
 # T3 Company OS — Roadmap
@@ -79,7 +79,8 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
 - **gbrain memory** — memory source for re-briefs first; knowledge-plane depth is an
   open question.
 - **Company skill repo** — company-wide skills that version, review, and roll out
-  (hermes-agent pattern as the template).
+  (hermes-agent pattern as the template). Ideas for agent-proposed skill creation and
+  updates, reviewed before rollout: `technical-spec/plans/2026-12-15-self-improving-skills-ideas.md`.
 
 ### FUTURE
 
