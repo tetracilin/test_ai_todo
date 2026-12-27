@@ -1967,7 +1967,9 @@ export function syncSavedAgentDetail(
         && typeof query.queryKey[2] === "string"
         && refs.has(query.queryKey[2]),
     },
-    updated,
+    (cached: AgentDetailRecord | undefined) => (
+      cached?.id === updated.id ? { ...cached, ...updated } : cached
+    ),
   );
 }
 
