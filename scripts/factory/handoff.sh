@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Last check of a factory worker, before it parks its card for the GitHub factory.
 #   handoff.sh      run it in the card's worktree
-# Refuses unless the work is committed, pushed, up to date with the base branch and in an open
-# pull request. It does not change the board: Hermes blocks board changes from a worker's shell on
+# Refuses unless the work is committed, pushed, free of conflicts with the base branch and in an open
+# pull request. Each error names a step for the worker to do before it runs this again. It does not change the board: Hermes blocks board changes from a worker's shell on
 # purpose. The worker parks the card with its kanban_schedule tool, and `factoryctl.sh sync`,
 # which runs outside the worker, takes it from there.
 set -euo pipefail
@@ -16,7 +16,12 @@ card="${BASH_REMATCH[1]}"
 git fetch --quiet origin
 head="$(git rev-parse HEAD)"
 [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$branch" || true)" = "$head" ] || die "HEAD is not pushed"
-git merge-base --is-ancestor "origin/$BASE_BRANCH" HEAD || die "merge origin/$BASE_BRANCH, re-run the tests and push first"
+# Being behind the base is fine: it moves with every merge, and the GitHub factory updates the branch.
+# A conflict still prints the merged tree; any other failure prints nothing on stdout.
+if ! tree="$(git merge-tree --write-tree "origin/$BASE_BRANCH" HEAD 2>/dev/null)"; then
+  [ -n "$tree" ] || die "git merge-tree failed (it needs git 2.38 or newer); this is not a conflict, block the card"
+  die "this branch conflicts with origin/$BASE_BRANCH; merge it, solve the conflict, re-run the tests and push"
+fi
 [ "$(git rev-list --count "origin/$BASE_BRANCH..HEAD")" -gt 0 ] || die "the branch has no commits of its own"
 
 IFS=$'\t' read -r number draft pr_head < <(gh pr list -R "$GH_REPO" --head "$branch" --base "$BASE_BRANCH" --state open \
@@ -24,8 +29,10 @@ IFS=$'\t' read -r number draft pr_head < <(gh pr list -R "$GH_REPO" --head "$bra
 [ -n "${number:-}" ] || die "no open pull request from $branch into $BASE_BRANCH"
 [ "$draft" = "false" ] || die "pull request #$number is a draft"
 [ "$pr_head" = "$head" ] || die "pull request #$number shows $pr_head, not $head; wait a few seconds and retry"
+# A rejected commit may come back only when CI passed on a rerun and the verdict changed.
 if grep -qx "$head" "$FACTORY_HOME/bounced/$card" 2>/dev/null; then
-  die "the reviewer already rejected $head; push a fix first"
+  verdict="$(gh api "repos/$GH_REPO/commits/$head/statuses?per_page=100" --jq '[.[] | select(.context == "agent-review")][0].state // "none"')"
+  [ "$verdict" != "failure" ] || die "the reviewer already rejected $head; push a fix first"
 fi
 
 # With this label a FAIL returns to the worker (three rounds) instead of going to the owner.
