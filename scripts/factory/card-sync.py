@@ -48,13 +48,18 @@ def decide(pr, status, on_base, rounds, ci=None):
         return ("done", f"PR #{number} is merged") if on_base else ("wait", f"PR #{number} is merged but not on {BASE} yet")
     if pr["state"] != "OPEN":
         return "park", f"PR #{number} was closed without a merge"
-    if labels & OWNER_LABELS:
-        return "park", f"PR #{number} waits for the owner: {status.get('description') or 'see the review comment'}"
+    # Before the owner labels: in the last round GitHub sets them for a first CI failure too.
     if status.get("state") == "failure" and ci:
         if ci["status"] != "completed" or ci["conclusion"] == "success":
             return "wait", f"PR #{number}: CI runs again, or its review is on the way"
         if ci["run_attempt"] == 1:
             return "rerun", f"PR #{number}: CI failed once, running the failed jobs again"
+    # A review that is still to come decides again and may take the labels off. A PASS that merges by
+    # itself removes needs-human but leaves agent-blocked behind.
+    undecided = status.get("state") in ("pending", "error")
+    passed = status.get("state") == "success" and "needs-human" not in labels
+    if labels & OWNER_LABELS and not undecided and not passed:
+        return "park", f"PR #{number} waits for the owner: {status.get('description') or 'see the review comment'}"
     if status.get("state") == "failure":
         reason = f"PR #{number}: {status.get('description') or 'review failed'}"
     elif pr["mergeStateStatus"] == "DIRTY":

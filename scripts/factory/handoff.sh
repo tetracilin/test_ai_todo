@@ -17,8 +17,10 @@ git fetch --quiet origin
 head="$(git rev-parse HEAD)"
 [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$branch" || true)" = "$head" ] || die "HEAD is not pushed"
 # Being behind the base is fine: it moves with every merge, and the GitHub factory updates the branch.
-git merge-tree --write-tree "origin/$BASE_BRANCH" HEAD >/dev/null 2>&1 \
-  || die "this branch conflicts with origin/$BASE_BRANCH; merge it, solve the conflict, re-run the tests and push"
+conflict=0
+git merge-tree --write-tree "origin/$BASE_BRANCH" HEAD >/dev/null 2>&1 || conflict=$?
+[ "$conflict" -ne 1 ] || die "this branch conflicts with origin/$BASE_BRANCH; merge it, solve the conflict, re-run the tests and push"
+[ "$conflict" -eq 0 ] || die "git merge-tree failed (exit $conflict; it needs git 2.38 or newer); this is not a conflict, block the card"
 [ "$(git rev-list --count "origin/$BASE_BRANCH..HEAD")" -gt 0 ] || die "the branch has no commits of its own"
 
 IFS=$'\t' read -r number draft pr_head < <(gh pr list -R "$GH_REPO" --head "$branch" --base "$BASE_BRANCH" --state open \
