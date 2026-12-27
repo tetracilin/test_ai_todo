@@ -3,6 +3,7 @@
 
 For every card in `review` that is assigned to the name in FACTORY_REVIEWER:
   merged into the base branch          -> done
+  CI failed for the first time         -> run the failed CI jobs once more, then wait
   review or CI failed, or a conflict   -> back to the worker, with the findings as a comment
   closed, or GitHub asks for the owner -> blocked
   anything else                        -> wait
@@ -20,6 +21,7 @@ BOUNCED = pathlib.Path(os.environ["FACTORY_HOME"]) / "bounced"
 MAX_ROUNDS = 3
 OWNER_LABELS = {"needs-human", "agent-blocked"}
 REVIEW_BOTS = {"github-actions", "github-actions[bot]"}
+CI_WORKFLOW = "t3-ci.yml"
 
 
 def run(*cmd):
@@ -33,8 +35,12 @@ def kanban(*args):
     return run("hermes", "-p", "default", "kanban", "--board", BOARD, *args)
 
 
-def decide(pr, status, on_base, rounds):
-    """Pure decision. Returns (action, reason); action is done, rework, park or wait."""
+def decide(pr, status, on_base, rounds, ci=None):
+    """Pure decision. Returns (action, reason); action is done, rework, rerun, park or wait.
+
+    `ci` is the CI run of this commit when the factory failed it because of CI, else None. A first
+    failure can be an outage or a random test, so it does not cost the worker a round.
+    """
     if pr is None:
         return "park", "no pull request exists for this branch"
     number, labels = pr["number"], {label["name"] for label in pr["labels"]}
@@ -44,6 +50,11 @@ def decide(pr, status, on_base, rounds):
         return "park", f"PR #{number} was closed without a merge"
     if labels & OWNER_LABELS:
         return "park", f"PR #{number} waits for the owner: {status.get('description') or 'see the review comment'}"
+    if status.get("state") == "failure" and ci:
+        if ci["status"] != "completed" or ci["conclusion"] == "success":
+            return "wait", f"PR #{number}: CI runs again, or its review is on the way"
+        if ci["run_attempt"] == 1:
+            return "rerun", f"PR #{number}: CI failed once, running the failed jobs again"
     if status.get("state") == "failure":
         reason = f"PR #{number}: {status.get('description') or 'review failed'}"
     elif pr["mergeStateStatus"] == "DIRTY":
@@ -53,10 +64,25 @@ def decide(pr, status, on_base, rounds):
     return ("park", f"{reason} - {MAX_ROUNDS} rounds used") if rounds >= MAX_ROUNDS else ("rework", reason)
 
 
-def findings(number, sha):
+def review_comments(number, sha):
     comments = json.loads(run("gh", "pr", "view", str(number), "-R", REPO, "--json", "comments"))["comments"]
-    marked = [c["body"] for c in comments
-              if (c.get("author") or {}).get("login") in REVIEW_BOTS and f"t3-agent-review v1 sha={sha}" in c["body"]]
+    return [c["body"] for c in comments
+            if (c.get("author") or {}).get("login") in REVIEW_BOTS and f"t3-agent-review v1 sha={sha}" in c["body"]]
+
+
+def failed_ci(number, sha):
+    """The CI run of this commit when the last verdict came from CI, else None."""
+    marked = review_comments(number, sha)
+    if not marked or " mode=ci " not in marked[-1].rstrip().splitlines()[-1]:
+        return None
+    # Not `gh run list`: gh 2.45 cannot print the attempt number.
+    runs = json.loads(run("gh", "api", f"repos/{REPO}/actions/workflows/{CI_WORKFLOW}/runs"
+                          f"?head_sha={sha}&event=pull_request&per_page=1"))["workflow_runs"]
+    return {key: runs[0][key] for key in ("id", "status", "conclusion", "run_attempt")} if runs else None
+
+
+def findings(number, sha):
+    marked = review_comments(number, sha)
     text = marked[-1] if marked else "No review comment for this commit. Read the failed checks: gh pr checks " + str(number)
     # Hermes refuses to restart a card while a recent comment holds a pull request link.
     return re.sub(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/(\d+)", r"PR #\1", text)[:6000]
@@ -73,18 +99,22 @@ def sync(card):
     found = json.loads(run("gh", "pr", "list", "-R", REPO, "--head", branch, "--base", BASE, "--state", "all", "--limit", "1",
                            "--json", "number,state,headRefOid,mergeCommit,labels,mergeStateStatus")) if branch else []
     pr = found[0] if found else None
-    status, merged = {}, False
+    status, merged, ci = {}, False, None
     if pr and pr["state"] == "OPEN":
         rows = json.loads(run("gh", "api", f"repos/{REPO}/commits/{pr['headRefOid']}/statuses?per_page=100"))
         status = next((row for row in rows if row["context"] == "agent-review"), {})
+        if status.get("state") == "failure":
+            ci = failed_ci(pr["number"], pr["headRefOid"])
     elif pr and pr["state"] == "MERGED":
         merged = on_base(pr["mergeCommit"]["oid"])
     log = BOUNCED / task
     rounds = len(log.read_text().split()) if log.exists() else 0
-    action, reason = decide(pr, status, merged, rounds)
+    action, reason = decide(pr, status, merged, rounds, ci)
 
     if action == "done":
         kanban("complete", task, "--summary", f"{reason} into {BASE} as {pr['mergeCommit']['oid']} (reviewed head {pr['headRefOid']}).")
+    elif action == "rerun":
+        run("gh", "run", "rerun", str(ci["id"]), "-R", REPO, "--failed")
     elif action == "rework":
         note = (f"CHANGES (round {rounds + 1} of {MAX_ROUNDS}): {reason}\nFix this on the same branch and pull request. Put the line "
                 f"`T3-Agent-Round: {rounds + 1}` at the end of the commit message, push, then run handoff.sh again.\n"
