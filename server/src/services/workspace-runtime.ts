@@ -7836,8 +7836,11 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
     }
   }
 
+  // A local runtime without exposure state did not reserve a dedicated pair.
+  // Its auto-assigned port may happen to fall in that numeric range, but its
+  // own listener is an adoption candidate, not exposure-reservation drift.
   const exposureReservationDrift = await detectPersistedExposureReservationDrift({
-    rows,
+    rows: rows.filter((row) => row.exposure !== null),
     ownedListeners: ownedExposureListeners,
   });
   const companyIdByRowId = new Map(rows.map((row) => [row.id, row.companyId] as const));

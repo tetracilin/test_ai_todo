@@ -7449,7 +7449,12 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
     await resetRuntimeServicesForTests({ simulateSupervisorExit: true });
 
     const result = await reconcilePersistedRuntimeServicesOnStartup(db);
-    expect(result).toMatchObject({ reconciled: 1, adopted: 1, stopped: 0 });
+    expect(result).toMatchObject({
+      reconciled: 1,
+      adopted: 1,
+      stopped: 0,
+      exposureReservationDrift: [],
+    });
 
     const persisted = await db
       .select()
