@@ -13,6 +13,10 @@
 //     id; a test sets a wrong `sid` to prove the host drops a mismatched
 //     notification.
 //   - `exitCode`: when set, the fixture emits an exit notification after the outputs.
+//   - `exitRepeats`: how many exit notifications to emit when `exitCode` is set
+//     (default 1), so a test can prove the host bounds repeated pre-open exit frames.
+//   - `outputExtraParams`: an optional object merged into every output
+//     notification's params, so a test proves extra params fields are ignored.
 //   - `batchWithOpenReply`: when true, the fixture writes the open reply and the
 //     scripted output and exit in one stdout write. The host then reads the open
 //     reply and the notifications in one batch, so a test proves the host holds
@@ -43,6 +47,10 @@ function parseDirective(raw) {
 // batch mode writes these together with the open reply in one stdout write.
 function scriptedFrameLines(directive, workerSessionId) {
   const outputs = Array.isArray(directive.outputs) ? directive.outputs : [];
+  const extraParams =
+    directive.outputExtraParams && typeof directive.outputExtraParams === "object"
+      ? directive.outputExtraParams
+      : {};
   let lines = "";
   for (const entry of outputs) {
     lines += `${JSON.stringify({
@@ -51,15 +59,22 @@ function scriptedFrameLines(directive, workerSessionId) {
       params: {
         workerSessionId: entry.sid ?? workerSessionId,
         chunk: entry.chunk,
+        ...extraParams,
       },
     })}\n`;
   }
   if (typeof directive.exitCode === "number") {
-    lines += `${JSON.stringify({
-      jsonrpc: "2.0",
-      method: "setupTokenPty.exit",
-      params: { workerSessionId, exitCode: directive.exitCode },
-    })}\n`;
+    const repeats =
+      typeof directive.exitRepeats === "number" && directive.exitRepeats > 1
+        ? directive.exitRepeats
+        : 1;
+    for (let i = 0; i < repeats; i += 1) {
+      lines += `${JSON.stringify({
+        jsonrpc: "2.0",
+        method: "setupTokenPty.exit",
+        params: { workerSessionId, exitCode: directive.exitCode },
+      })}\n`;
+    }
   }
   return lines;
 }
@@ -143,6 +158,10 @@ rl.on("line", (line) => {
     // fixture, so a test that does not opt into batching keeps its timing.
     setImmediate(() => {
       const outputs = Array.isArray(directive.outputs) ? directive.outputs : [];
+      const extraParams =
+        directive.outputExtraParams && typeof directive.outputExtraParams === "object"
+          ? directive.outputExtraParams
+          : {};
       for (const entry of outputs) {
         send({
           jsonrpc: "2.0",
@@ -150,15 +169,22 @@ rl.on("line", (line) => {
           params: {
             workerSessionId: entry.sid ?? workerSessionId,
             chunk: entry.chunk,
+            ...extraParams,
           },
         });
       }
       if (typeof directive.exitCode === "number") {
-        send({
-          jsonrpc: "2.0",
-          method: "setupTokenPty.exit",
-          params: { workerSessionId, exitCode: directive.exitCode },
-        });
+        const repeats =
+          typeof directive.exitRepeats === "number" && directive.exitRepeats > 1
+            ? directive.exitRepeats
+            : 1;
+        for (let i = 0; i < repeats; i += 1) {
+          send({
+            jsonrpc: "2.0",
+            method: "setupTokenPty.exit",
+            params: { workerSessionId, exitCode: directive.exitCode },
+          });
+        }
       }
     });
     return;

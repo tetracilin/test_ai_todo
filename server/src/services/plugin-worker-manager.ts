@@ -142,6 +142,13 @@ const MAX_EXECUTE_LOG_TOTAL_CHARS = 128 * 1024 * 1024;
 const MAX_SETUP_TOKEN_PTY_CHUNK_CHARS = 1_000_000;
 /** Maximum cumulative output characters for one login pseudo-terminal route. */
 const MAX_SETUP_TOKEN_PTY_TOTAL_CHARS = 8 * 1024 * 1024;
+/**
+ * The default maximum number of output and exit frames the host holds for one
+ * login pseudo-terminal route before it binds. Mirrors the duplex channel
+ * pre-bind frame bound, so a worker that floods frames before it replies to the
+ * open cannot make the host hold an unbounded number of frames.
+ */
+const MAX_SETUP_TOKEN_PTY_PRE_OPEN_FRAMES = 10_000;
 /** The default open timeout for one login pseudo-terminal route, in milliseconds. */
 const SETUP_TOKEN_PTY_OPEN_TIMEOUT_MS = 30_000;
 /** The default close timeout for one login pseudo-terminal route, in milliseconds. */
@@ -373,6 +380,8 @@ export interface WorkerStartOptions {
     maxChunkChars?: number;
     /** Max cumulative output characters for one login pseudo-terminal route. */
     maxTotalChars?: number;
+    /** Max number of pre-open output and exit frames held before the route binds. */
+    maxPreOpenFrames?: number;
     /** The open timeout for one login pseudo-terminal route, in milliseconds. */
     openTimeoutMs?: number;
     /** The close timeout for one login pseudo-terminal route, in milliseconds. */
@@ -796,6 +805,8 @@ export function createPluginWorkerHandle(
     options.setupTokenPtyLimits?.maxChunkChars ?? MAX_SETUP_TOKEN_PTY_CHUNK_CHARS;
   const maxSetupTokenPtyTotalChars =
     options.setupTokenPtyLimits?.maxTotalChars ?? MAX_SETUP_TOKEN_PTY_TOTAL_CHARS;
+  const maxSetupTokenPtyPreOpenFrames =
+    options.setupTokenPtyLimits?.maxPreOpenFrames ?? MAX_SETUP_TOKEN_PTY_PRE_OPEN_FRAMES;
   const setupTokenPtyOpenTimeoutMs =
     options.setupTokenPtyLimits?.openTimeoutMs ?? SETUP_TOKEN_PTY_OPEN_TIMEOUT_MS;
   const setupTokenPtyCloseTimeoutMs =
@@ -1237,6 +1248,20 @@ export function createPluginWorkerHandle(
   }
 
   type SetupTokenPtyRouteState = RouteState;
+  // One output or exit notification held before the route binds. Keep only the
+  // checked fields, so a worker cannot grow the hold with extra params fields
+  // that the host never reads.
+  type PreOpenSetupTokenPtyFrame =
+    | {
+        method: typeof SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION;
+        workerSessionId: string;
+        chunk: string;
+      }
+    | {
+        method: typeof SETUP_TOKEN_PTY_EXIT_NOTIFICATION;
+        workerSessionId: string;
+        exitCode: number | null;
+      };
   interface SetupTokenPtyRoute {
     hostRouteId: string;
     state: SetupTokenPtyRouteState;
@@ -1249,11 +1274,12 @@ export function createPluginWorkerHandle(
     // notification before the deferred open-reply continuation flips the state
     // to `open`. The host holds these frames here and replays them in order
     // right after it binds the route, so a batched frame is never lost.
-    preOpen: JsonRpcNotification[];
+    preOpen: PreOpenSetupTokenPtyFrame[];
     preOpenChars: number;
-    // Set when a pre-open output would pass the per-route total limit. The
-    // overflowing frame and every later frame are dropped, and the route ends
-    // right after the bind and replay of the frames held before it.
+    // Set when a pre-open frame would pass the frame-count limit or a pre-open
+    // output would pass the per-route total limit. The overflowing frame and
+    // every later frame are dropped, and the route ends right after the bind and
+    // replay of the frames held before it.
     preOpenOverflow: boolean;
     deliveredChars: number;
     terminalized: boolean;
@@ -1315,18 +1341,20 @@ export function createPluginWorkerHandle(
   // The host reads the worker stdout line by line, so the open reply and the
   // first output or exit can arrive in one read batch: the host dispatches the
   // notification before the deferred open-reply continuation flips the state to
-  // `open`. Hold the frame and replay it in order right after the bind. Bound
-  // the hold by the existing setup-token limits: drop an output whose chunk is
-  // malformed or larger than the per-chunk limit, and when the held characters
-  // would pass the per-route total limit, drop that frame and every later
-  // pre-open frame and end the route right after the replay. Never log the raw
-  // bytes.
+  // `open`. Hold the frame and replay it in order right after the bind. Keep
+  // only the checked fields (method, worker session id, chunk or exit code), so
+  // a worker cannot grow the hold with extra params fields. Bound the hold by
+  // the existing setup-token limits: drop an output whose chunk is malformed or
+  // larger than the per-chunk limit, drop a frame without a non-empty worker
+  // session id, and when the held characters would pass the per-route total
+  // limit or the held frame count would pass the pre-open frame limit, drop
+  // that frame and every later pre-open frame and end the route right after the
+  // replay. Never log the raw bytes.
   function bufferPreOpenSetupTokenPtyNotification(
     route: SetupTokenPtyRoute,
     notification: JsonRpcNotification,
   ): void {
     if (route.preOpenOverflow) return;
-    let heldChars = 0;
     if (notification.method === SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION) {
       const params = isRecord(notification.params) ? notification.params : {};
       const chunk = params.chunk;
@@ -1337,17 +1365,46 @@ export function createPluginWorkerHandle(
       ) {
         return;
       }
-      heldChars = chunk.length;
-      if (route.preOpenChars + heldChars > maxSetupTokenPtyTotalChars) {
+      const workerSessionId = readNonEmptyString(params.workerSessionId);
+      if (!workerSessionId) return;
+      if (route.preOpenChars + chunk.length > maxSetupTokenPtyTotalChars) {
         // The held output would pass the per-route bound. Drop this frame and
         // every later pre-open frame, and end the route right after the bind
         // and replay, same as the cumulative bound while open.
         route.preOpenOverflow = true;
         return;
       }
+      if (route.preOpen.length >= maxSetupTokenPtyPreOpenFrames) {
+        // The hold would pass the frame-count bound. Drop this frame and every
+        // later pre-open frame, and end the route right after the bind and
+        // replay.
+        route.preOpenOverflow = true;
+        return;
+      }
+      route.preOpen.push({
+        method: SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION,
+        workerSessionId,
+        chunk,
+      });
+      route.preOpenChars += chunk.length;
+      return;
     }
-    route.preOpen.push(notification);
-    route.preOpenChars += heldChars;
+    if (notification.method === SETUP_TOKEN_PTY_EXIT_NOTIFICATION) {
+      const params = isRecord(notification.params) ? notification.params : {};
+      const workerSessionId = readNonEmptyString(params.workerSessionId);
+      if (!workerSessionId) return;
+      if (route.preOpen.length >= maxSetupTokenPtyPreOpenFrames) {
+        // Count exit frames against the same frame-count bound, so a worker
+        // that floods exit frames before the bind cannot grow the hold.
+        route.preOpenOverflow = true;
+        return;
+      }
+      route.preOpen.push({
+        method: SETUP_TOKEN_PTY_EXIT_NOTIFICATION,
+        workerSessionId,
+        exitCode: typeof params.exitCode === "number" ? params.exitCode : null,
+      });
+    }
   }
 
   // Replay the held pre-open frames in order right after the route binds. The
@@ -1355,19 +1412,27 @@ export function createPluginWorkerHandle(
   // and the per-chunk and cumulative bounds. A mismatched or malformed frame is
   // dropped. A frame that ends the route terminalizes it, and every later frame
   // is a no-op because the routing functions drop a frame when the route is not
-  // `open`. When a held output passed the per-route total limit before the
-  // bind, the route ends after the frames held before it replay.
+  // `open`. When a pre-open frame passed the total or frame-count limit before
+  // the bind, the route ends after the frames held before it replay.
   function drainPreOpenSetupTokenPtyNotifications(route: SetupTokenPtyRoute): void {
     const pending = route.preOpen;
     const overflowed = route.preOpenOverflow;
     route.preOpen = [];
     route.preOpenChars = 0;
     route.preOpenOverflow = false;
-    for (const notification of pending) {
-      if (notification.method === SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION) {
-        routeSetupTokenPtyOutput(notification);
-      } else if (notification.method === SETUP_TOKEN_PTY_EXIT_NOTIFICATION) {
-        routeSetupTokenPtyExit(notification);
+    for (const frame of pending) {
+      if (frame.method === SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION) {
+        routeSetupTokenPtyOutput({
+          jsonrpc: "2.0",
+          method: frame.method,
+          params: { workerSessionId: frame.workerSessionId, chunk: frame.chunk },
+        });
+      } else if (frame.method === SETUP_TOKEN_PTY_EXIT_NOTIFICATION) {
+        routeSetupTokenPtyExit({
+          jsonrpc: "2.0",
+          method: frame.method,
+          params: { workerSessionId: frame.workerSessionId, exitCode: frame.exitCode },
+        });
       }
     }
     if (overflowed && route.state === "open") {
