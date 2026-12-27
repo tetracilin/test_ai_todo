@@ -13,6 +13,10 @@
 //     id; a test sets a wrong `sid` to prove the host drops a mismatched
 //     notification.
 //   - `exitCode`: when set, the fixture emits an exit notification after the outputs.
+//   - `batchWithOpenReply`: when true, the fixture writes the open reply and the
+//     scripted output and exit in one stdout write. The host then reads the open
+//     reply and the notifications in one batch, so a test proves the host holds
+//     and replays a frame that arrives before the route binds.
 //   - `closeMode`: "ack" | "bad-ack" | "no-ack" (default "ack"). It controls the
 //     close reply, so a test proves the host retires the worker on an unconfirmed
 //     close.
@@ -33,6 +37,31 @@ function parseDirective(raw) {
   } catch {
     return {};
   }
+}
+
+// Serialize the scripted output and exit frames as newline-delimited lines. The
+// batch mode writes these together with the open reply in one stdout write.
+function scriptedFrameLines(directive, workerSessionId) {
+  const outputs = Array.isArray(directive.outputs) ? directive.outputs : [];
+  let lines = "";
+  for (const entry of outputs) {
+    lines += `${JSON.stringify({
+      jsonrpc: "2.0",
+      method: "setupTokenPty.output",
+      params: {
+        workerSessionId: entry.sid ?? workerSessionId,
+        chunk: entry.chunk,
+      },
+    })}\n`;
+  }
+  if (typeof directive.exitCode === "number") {
+    lines += `${JSON.stringify({
+      jsonrpc: "2.0",
+      method: "setupTokenPty.exit",
+      params: { workerSessionId, exitCode: directive.exitCode },
+    })}\n`;
+  }
+  return lines;
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -73,12 +102,36 @@ rl.on("line", (line) => {
     }
     if (mode === "malformed-open") {
       // Reply with no worker session id, so the host terminalizes the route.
-      send({ jsonrpc: "2.0", id: message.id, result: {} });
+      // In batch mode the scripted frames ride in the same write, so they arrive
+      // before the host terminalizes the route.
+      const malformedReplyLine = `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: {},
+      })}\n`;
+      if (directive.batchWithOpenReply === true) {
+        process.stdout.write(malformedReplyLine + scriptedFrameLines(directive, workerSessionId));
+        return;
+      }
+      process.stdout.write(malformedReplyLine);
       return;
     }
 
-    const reply = () =>
-      send({ jsonrpc: "2.0", id: message.id, result: { workerSessionId } });
+    const openReplyLine = `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: message.id,
+      result: { workerSessionId },
+    })}\n`;
+
+    if (directive.batchWithOpenReply === true) {
+      // Write the open reply and the scripted output and exit in one stdout
+      // write. The host reads them in one batch, so a notification arrives
+      // before the route binds. The host must hold and replay it after the bind.
+      process.stdout.write(openReplyLine + scriptedFrameLines(directive, workerSessionId));
+      return;
+    }
+
+    const reply = () => process.stdout.write(openReplyLine);
     reply();
     if (mode === "duplicate-open-reply") {
       // Send a second open reply for the same request id. The host drops it.
@@ -86,7 +139,8 @@ rl.on("line", (line) => {
     }
 
     // Emit the scripted output and the exit after the open reply, so the host
-    // binds the route first.
+    // binds the route first. Each frame is a separate write, like the original
+    // fixture, so a test that does not opt into batching keeps its timing.
     setImmediate(() => {
       const outputs = Array.isArray(directive.outputs) ? directive.outputs : [];
       for (const entry of outputs) {

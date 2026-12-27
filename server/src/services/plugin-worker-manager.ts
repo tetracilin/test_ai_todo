@@ -1243,6 +1243,18 @@ export function createPluginWorkerHandle(
     workerSessionId: string | null;
     listener: ((chunk: string) => void) | null;
     buffered: string[];
+    // Output and exit notifications that arrive before the route binds. The host
+    // reads the worker stdout line by line. The open reply and the first output
+    // or exit can arrive in one read batch, so the host dispatches the
+    // notification before the deferred open-reply continuation flips the state
+    // to `open`. The host holds these frames here and replays them in order
+    // right after it binds the route, so a batched frame is never lost.
+    preOpen: JsonRpcNotification[];
+    preOpenChars: number;
+    // Set when a pre-open output would pass the per-route total limit. The
+    // overflowing frame and every later frame are dropped, and the route ends
+    // right after the bind and replay of the frames held before it.
+    preOpenOverflow: boolean;
     deliveredChars: number;
     terminalized: boolean;
     settleWait: (value: { exitCode: number | null }) => void;
@@ -1277,7 +1289,12 @@ export function createPluginWorkerHandle(
     route.terminalized = true;
     route.state = "closed";
     route.listener = null;
-    route.buffered = [];
+    // Drop any frame held before the route bound. Chunks already accepted into
+    // `buffered` stay so a listener that attaches after a terminal end still
+    // receives them when it drains the buffer; the route accepts no new frame.
+    route.preOpen = [];
+    route.preOpenChars = 0;
+    route.preOpenOverflow = false;
     // A terminalized route reports a null exit code, which the runner treats as a
     // failure.
     settleRouteWait(route, { exitCode: null });
@@ -1294,13 +1311,84 @@ export function createPluginWorkerHandle(
     }
   }
 
+  // Hold one output or exit notification that arrives before the route binds.
+  // The host reads the worker stdout line by line, so the open reply and the
+  // first output or exit can arrive in one read batch: the host dispatches the
+  // notification before the deferred open-reply continuation flips the state to
+  // `open`. Hold the frame and replay it in order right after the bind. Bound
+  // the hold by the existing setup-token limits: drop an output whose chunk is
+  // malformed or larger than the per-chunk limit, and when the held characters
+  // would pass the per-route total limit, drop that frame and every later
+  // pre-open frame and end the route right after the replay. Never log the raw
+  // bytes.
+  function bufferPreOpenSetupTokenPtyNotification(
+    route: SetupTokenPtyRoute,
+    notification: JsonRpcNotification,
+  ): void {
+    if (route.preOpenOverflow) return;
+    let heldChars = 0;
+    if (notification.method === SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION) {
+      const params = isRecord(notification.params) ? notification.params : {};
+      const chunk = params.chunk;
+      if (
+        typeof chunk !== "string" ||
+        chunk.length === 0 ||
+        chunk.length > maxSetupTokenPtyChunkChars
+      ) {
+        return;
+      }
+      heldChars = chunk.length;
+      if (route.preOpenChars + heldChars > maxSetupTokenPtyTotalChars) {
+        // The held output would pass the per-route bound. Drop this frame and
+        // every later pre-open frame, and end the route right after the bind
+        // and replay, same as the cumulative bound while open.
+        route.preOpenOverflow = true;
+        return;
+      }
+    }
+    route.preOpen.push(notification);
+    route.preOpenChars += heldChars;
+  }
+
+  // Replay the held pre-open frames in order right after the route binds. The
+  // route is `open` now, so each frame passes through the normal session match
+  // and the per-chunk and cumulative bounds. A mismatched or malformed frame is
+  // dropped. A frame that ends the route terminalizes it, and every later frame
+  // is a no-op because the routing functions drop a frame when the route is not
+  // `open`. When a held output passed the per-route total limit before the
+  // bind, the route ends after the frames held before it replay.
+  function drainPreOpenSetupTokenPtyNotifications(route: SetupTokenPtyRoute): void {
+    const pending = route.preOpen;
+    const overflowed = route.preOpenOverflow;
+    route.preOpen = [];
+    route.preOpenChars = 0;
+    route.preOpenOverflow = false;
+    for (const notification of pending) {
+      if (notification.method === SETUP_TOKEN_PTY_OUTPUT_NOTIFICATION) {
+        routeSetupTokenPtyOutput(notification);
+      } else if (notification.method === SETUP_TOKEN_PTY_EXIT_NOTIFICATION) {
+        routeSetupTokenPtyExit(notification);
+      }
+    }
+    if (overflowed && route.state === "open") {
+      void terminalizeSetupTokenPtyRoute(route);
+    }
+  }
+
   // Route one login pseudo-terminal output notification to the per-session
   // listener. Deliver only while the route is `open` and the notification carries
-  // the exact bound worker session identifier and valid bounded bytes. Drop an
-  // unknown, late, malformed, or mismatched notification. Never log the raw bytes.
+  // the exact bound worker session identifier and valid bounded bytes. Hold a
+  // frame that arrives before the bind and replay it after. Drop an unknown,
+  // late, malformed, or mismatched notification. Never log the raw bytes.
   function routeSetupTokenPtyOutput(notification: JsonRpcNotification): void {
     const route = setupTokenPtyRoute;
-    if (!route || route.state !== "open") return;
+    if (!route || route.terminalized) return;
+    if (route.state === "reserved" || route.state === "opening") {
+      // The route did not bind yet. Hold the frame and replay it after the bind.
+      bufferPreOpenSetupTokenPtyNotification(route, notification);
+      return;
+    }
+    if (route.state !== "open") return;
     const params = isRecord(notification.params) ? notification.params : {};
     const workerSessionId = readNonEmptyString(params.workerSessionId);
     if (!workerSessionId || workerSessionId !== route.workerSessionId) return;
@@ -1324,10 +1412,17 @@ export function createPluginWorkerHandle(
 
   // Route one login pseudo-terminal exit notification to the login wait. Resolve
   // only while the route is `open` and the notification carries the exact bound
-  // worker session identifier.
+  // worker session identifier. Hold a frame that arrives before the bind and
+  // replay it after.
   function routeSetupTokenPtyExit(notification: JsonRpcNotification): void {
     const route = setupTokenPtyRoute;
-    if (!route || route.state !== "open") return;
+    if (!route || route.terminalized) return;
+    if (route.state === "reserved" || route.state === "opening") {
+      // The route did not bind yet. Hold the frame and replay it after the bind.
+      bufferPreOpenSetupTokenPtyNotification(route, notification);
+      return;
+    }
+    if (route.state !== "open") return;
     const params = isRecord(notification.params) ? notification.params : {};
     const workerSessionId = readNonEmptyString(params.workerSessionId);
     if (!workerSessionId || workerSessionId !== route.workerSessionId) return;
@@ -1346,6 +1441,9 @@ export function createPluginWorkerHandle(
     route.state = "closed";
     route.listener = null;
     route.buffered = [];
+    route.preOpen = [];
+    route.preOpenChars = 0;
+    route.preOpenOverflow = false;
     settleRouteWait(route, { exitCode: null });
   }
 
@@ -1379,6 +1477,9 @@ export function createPluginWorkerHandle(
       workerSessionId: null,
       listener: null,
       buffered: [],
+      preOpen: [],
+      preOpenChars: 0,
+      preOpenOverflow: false,
       deliveredChars: 0,
       terminalized: false,
       settleWait,
@@ -1417,6 +1518,12 @@ export function createPluginWorkerHandle(
     // Bind the worker session identifier one time and move the route to `open`.
     route.workerSessionId = workerSessionId;
     route.state = "open";
+
+    // Replay any output or exit frame that arrived in the open-reply read batch,
+    // before the route bound. The route is `open` now, so each replayed frame
+    // passes through the normal session match and the per-chunk and cumulative
+    // bounds.
+    drainPreOpenSetupTokenPtyNotifications(route);
 
     return {
       onData(listener: (chunk: string) => void): void {
