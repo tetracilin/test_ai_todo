@@ -130,5 +130,19 @@ class Sync(unittest.TestCase):
         self.assertFalse((card_sync.BOUNCED / "t_1").exists())
 
 
+class CloseIfMerged(unittest.TestCase):
+    def ask(self, found, on_base):
+        with mock.patch.object(card_sync, "run", return_value=json.dumps(found)), \
+                mock.patch.object(card_sync, "on_base", return_value=on_base), \
+                mock.patch.object(card_sync, "kanban") as kanban, mock.patch("builtins.print"):
+            card_sync.close_if_merged({"id": "t_1", "branch_name": "t3-factory/t_1"})
+        return [call.args[:2] for call in kanban.call_args_list]
+
+    def test_only_a_merge_that_reached_the_base_closes_the_card(self):
+        self.assertEqual(self.ask([pull(state="MERGED")], True), [("complete", "t_1")])
+        self.assertEqual(self.ask([pull(state="MERGED")], False), [])
+        self.assertEqual(self.ask([], True), [])
+
+
 if __name__ == "__main__":
     unittest.main()
