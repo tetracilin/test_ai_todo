@@ -15,7 +15,7 @@ when that card is committed, pushed and handed to review, or blocked with a reas
 - Do not wait for a human. If something is unclear, choose the **safest reversible**
   option, write `ASSUMPTION: …` in the card comment, and keep going.
 - Block only if the work would be **irreversible** (see §8) or you hit a stop limit (§7).
-- You never approve or merge your own work. A reviewer on a different model does that.
+- You never approve or merge your own work. The GitHub factory does that, on a different model.
 - If `/root/factory/STOP` exists, do nothing and exit.
 
 ## 2. Where truth lives (you have amnesia between sessions)
@@ -60,10 +60,14 @@ one embedded database.
    exact commands and the pass lines into the card. "Should work" is not evidence.
 5. **Commit and push** — follow [GIT-WORKTREE.md](GIT-WORKTREE.md) exactly
    (checkpoint commits allowed; push after each).
-6. **Hand off** — `hermes kanban request-review $HERMES_KANBAN_TASK --reviewer t3-qa`
-   (or the `kanban_request_review` tool) with a summary: what changed, why, how verified,
-   the head SHA, the PR link, assumptions made, risks.
-7. Update `PROGRESS.md`, then end the session.
+6. Update `PROGRESS.md`.
+7. **Hand off** — run `/root/factory/kit/scripts/factory/handoff.sh "<summary>"`. The summary says
+   what changed, why, how it was verified, assumptions and risks. If the script refuses, fix what it
+   names and run it again. Do not use the `kanban_request_review` or `kanban_complete` tool: they
+   start a second worker or close a card that is not merged. After it succeeds, stop.
+
+The GitHub factory then reviews and merges the pull request. If it finds a problem, the card comes
+back to you with a comment that starts with `CHANGES`. Fix it on the same branch and pull request.
 
 If you run out of time mid-card: commit `wip(<scope>): …`, push, write in `PROGRESS.md`
 "next step = …", comment on the card, and exit. The next session continues.

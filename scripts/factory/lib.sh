@@ -13,6 +13,9 @@ REPO_DIR="${FACTORY_REPO_DIR:-/root/projects/t3-paperclip-Aitodo}"
 BASE_DIR="${FACTORY_BASE_DIR:-/root/projects/t3-factory-base}"
 BASE_BRANCH="${FACTORY_BASE_BRANCH:-beta}"
 GH_REPO="${FACTORY_GH_REPO:-tetracilin/test_ai_todo}"
+# Cards that wait for GitHub carry this assignee. It must never be a real Hermes profile.
+REVIEWER="${FACTORY_REVIEWER:-github-factory}"
+HERMES_SRC="${FACTORY_HERMES_SRC:-/usr/local/lib/hermes-agent}"
 
 MAX_SPAWN="${FACTORY_MAX_SPAWN:-2}"
 RESERVE_USD="${FACTORY_RESERVE_USD:-10}"

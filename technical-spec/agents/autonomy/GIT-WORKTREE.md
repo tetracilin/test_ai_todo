@@ -12,8 +12,9 @@ original folder `/root/projects/t3-paperclip-Aitodo` directly.
 | Create the worktree + branch for a card | **Hermes kanban dispatcher** (card created with `--project t3-factory --workspace worktree`). Agents never create, move or delete worktrees. |
 | Keep the starting point fresh | `scripts/factory/factoryctl.sh tick` moves `/root/projects/t3-factory-base` to the newest `origin/beta`. New cards branch from that folder. |
 | Edit, commit, push the card branch | the assigned worker, inside `$HERMES_KANBAN_WORKSPACE` only |
-| Review | reviewer, in a **read-only detached** copy of the exact SHA |
+| Review | the GitHub workflow `t3-agent-review`, on the exact commit of the pull request |
 | Switch auto-merge on | the factory app, after the independent review passes. Never a worker. |
+| Move the card after the review | `scripts/factory/factoryctl.sh sync`: merged → done, failed → back to the worker |
 | Merge to `beta` | GitHub auto-merge, after every required check passes |
 | Remove finished worktrees | the janitor (below), never a coding agent |
 
@@ -64,28 +65,16 @@ NEVER
 If any rule blocks you, call kanban_block(reason=…) — never complete with a dirty or unpushed tree.
 ```
 
-## Reviewer prompt — paste verbatim
+## The review
 
-```
-Review the exact SHA, never the author's summary.
-  SHA=$(gh pr view <PR> --json headRefOid -q .headRefOid)
-  Work in a read-only copy: the dispatcher's worktree for your review card, then
-  git fetch origin && git checkout --detach "$SHA"
-Do not commit or push. If you need a change, request it; do not write it.
-A new commit on the PR invalidates your verdict — re-review the new SHA.
-When you finish, return the worktree to its branch: git checkout "$HERMES_KANBAN_BRANCH"
-```
+The workflow `t3-agent-review` reviews every pull request into `beta` after CI is green, and posts the
+status `agent-review`. It also posts success, without a review, when a pull request is held or
+automation is off; such a pull request is not merged automatically.
 
-## The two review statuses
+A status belongs to one commit. A new commit has no status, so it cannot merge until it is reviewed
+again. When only the base branch was merged in, the workflow carries the earlier PASS forward.
 
-| Status | Posted by | Meaning |
-|---|---|---|
-| `agent-review` | the workflow `t3-agent-review` | Independent reviewer in GitHub Actions. It also posts success, without a review, when a pull request is held or automation is off. |
-| `t3-qa-review` | the Hermes profile `t3-qa`, through `scripts/factory/qa-review.sh` | t3-qa re-ran the acceptance criteria on this exact commit. |
-
-A status belongs to one commit. A new commit has no status, so it cannot merge until it is
-reviewed again. One exception: when only the base branch was merged in and the change itself is
-identical (same `git patch-id`), `qa-review.sh carry` copies the earlier PASS to the new commit.
+`scripts/factory/qa-review.sh` can post a second status, `t3-qa-review`. It is not in use.
 
 ## Janitor (deterministic — not an LLM)
 

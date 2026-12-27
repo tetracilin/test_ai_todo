@@ -6,6 +6,8 @@
 #   factoryctl.sh drain     pause, then wait until no card is running
 #   factoryctl.sh spend     DeepSeek balance and estimated spend per profile
 #   factoryctl.sh blocked   cards that are blocked
+#   factoryctl.sh release <card>   start gate: check one triage card, then make it ready
+#   factoryctl.sh sync      read GitHub: finish merged cards, return failed ones to the worker
 #   factoryctl.sh tick      health check for cron: silent unless something changed for the worse
 set -euo pipefail
 # shellcheck source=scripts/factory/lib.sh
@@ -87,6 +89,48 @@ PY
 
 cmd_blocked() { kanban list --status blocked; }
 
+# `hermes kanban specify` also leaves triage, but it lets a model rewrite the card. This does not.
+cmd_release() {
+  [ $# -eq 1 ] || die "usage: factoryctl.sh release <card>"
+  HERMES_HOME="$HERMES_ROOT" HERMES_KANBAN_BOARD="$BOARD" "$HERMES_SRC/.venv/bin/python" - "$1" "$HERMES_SRC" "$HERMES_ROOT" <<'PY'
+import os, re, sys
+card, src, root = sys.argv[1:]
+sys.path.insert(0, src)
+from hermes_cli import kanban_db as kb, kanban_db_connect as kbc
+with kbc.connect_closing() as conn:
+    task = kb.get_task(conn, card)
+    if task is None:
+        sys.exit(f"NOT READY {card}: no such card")
+    body, problems = task.body or "", []
+    if task.status != "triage":
+        problems.append(f"status is {task.status}, not triage")
+    if not re.search(r"^GOAL: \S", body, re.M):
+        problems.append("no GOAL line")
+    criteria = re.findall(r"^\d+\. \S", body.partition("ACCEPTANCE")[2], re.M)
+    if not 2 <= len(criteria) <= 6:
+        problems.append(f"{len(criteria)} acceptance criteria, needs 2 to 6")
+    if not re.search(r"^RISK TIER: T[01]$", body, re.M):
+        problems.append("risk tier is not T0 or T1")
+    if not task.assignee or not os.path.isdir(os.path.join(root, "profiles", task.assignee)):
+        problems.append(f"assignee {task.assignee} is not a profile")
+    if task.workspace_kind != "worktree" or not task.project_id:
+        problems.append("not a worktree card of a project")
+    if problems:
+        sys.exit(f"NOT READY {card}: " + "; ".join(problems))
+    if not kb.specify_triage_task(conn, card, author="factoryctl"):
+        sys.exit(f"NOT READY {card}: the card changed while it was checked")
+    print(f"RELEASED {card}: {kb.get_task(conn, card).status}, {task.assignee}, {len(criteria)} criteria")
+PY
+}
+
+cmd_sync() {
+  local rc=0
+  BOARD="$BOARD" GH_REPO="$GH_REPO" BASE_BRANCH="$BASE_BRANCH" REPO_DIR="$REPO_DIR" REVIEWER="$REVIEWER" \
+    FACTORY_HOME="$FACTORY_HOME" python3 "$(dirname "$(readlink -f "$0")")/card-sync.py" || rc=$?
+  refresh_base
+  return "$rc"
+}
+
 cmd_tick() {
   local alerts="" balance today ram disk trees stuck last="$FACTORY_HOME/last-alerts"
   add() { alerts+="- $*"$'\n'; }
@@ -135,6 +179,6 @@ print(" ".join(r["id"] for r in rows if r.get("started_at") and time.time() - r[
 }
 
 case "${1:-}" in
-  status|pause|resume|drain|spend|blocked|tick) c="$1"; shift; "cmd_$c" "$@" ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  status|pause|resume|drain|spend|blocked|release|sync|tick) c="$1"; shift; "cmd_$c" "$@" ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
