@@ -172,7 +172,10 @@ describe("markdown work product review row", () => {
     container.remove();
   });
 
-  async function renderTab(props: { documentDeepLink?: { requestId: number; documentKey: string } | null } = {}) {
+  async function renderTab(props: {
+    documentDeepLink?: { requestId: number; documentKey: string } | null;
+    issue?: Issue;
+  } = {}) {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -181,7 +184,7 @@ describe("markdown work product review row", () => {
     await act(async () =>
       currentRoot.render(
         <QueryClientProvider client={queryClient}>
-          <IssuePropertiesArtifactsTab issue={issue} {...props} />
+          <IssuePropertiesArtifactsTab issue={props.issue ?? issue} documentDeepLink={props.documentDeepLink} />
         </QueryClientProvider>,
       ),
     );
@@ -317,6 +320,31 @@ describe("markdown work product review row", () => {
       (anchor) => anchor.textContent?.includes("loose-notes.md"),
     );
     expect(looseLink?.getAttribute("href")).toBe("/api/attachments/22222222-2222-4222-8222-222222222222/content");
+  });
+
+  it("lists a user-uploaded image after the task is done", async () => {
+    const image = {
+      ...makeMarkdownAttachment(),
+      id: "33333333-3333-4333-8333-333333333333",
+      contentType: "image/png",
+      originalFilename: "evidence.png",
+      createdByAgentId: null,
+      createdByUserId: "user-1",
+      contentPath: "/api/attachments/33333333-3333-4333-8333-333333333333/content",
+    };
+    mockIssuesApi.listAttachments.mockResolvedValue([image]);
+    await renderTab({ issue: { ...issue, status: "done" } });
+
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("evidence.png");
+    });
+    const imageLink = Array.from(container.querySelectorAll("a")).find(
+      (anchor) => anchor.textContent?.includes("evidence.png"),
+    );
+    expect(imageLink?.getAttribute("href")).toBe(image.contentPath);
+    const imagePreview = imageLink?.querySelector("img");
+    expect(imagePreview?.getAttribute("src")).toBe(image.contentPath);
+    expect(imagePreview?.getAttribute("alt")).toBe("evidence.png");
   });
 
   it("keeps non-markdown work products on the raw link row", async () => {

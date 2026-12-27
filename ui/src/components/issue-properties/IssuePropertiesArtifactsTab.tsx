@@ -33,10 +33,10 @@ import { queryKeys } from "@/lib/queryKeys";
 import { useIssueDocuments } from "@/hooks/useIssueDocuments";
 import {
   documentDisplayTitle,
-  selectAgentArtifactAttachments,
+  getAttachmentBackedWorkProductAttachmentIds,
   workProductHref,
 } from "@/lib/issue-artifacts";
-import { attachmentOpenPath } from "@/lib/issue-attachments";
+import { attachmentOpenPath, isImageAttachment } from "@/lib/issue-attachments";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import { DocumentAnnotationsCountChip, IssueDocumentAnnotations } from "@/components/IssueDocumentAnnotations";
 import { cn } from "@/lib/utils";
@@ -393,10 +393,9 @@ function DocumentRow({
  *
  * A read-only "what did this task produce" view composed from three sources:
  * work products, issue documents (also readable in the Plan tab — the
- * redundancy is intentional), and agent-created attachments. Attachments
- * already promoted to attachment-backed work products are deduped out, and
- * user uploads are excluded — those stay first-class in the conversation
- * thread.
+ * redundancy is intentional), agent-created attachments, and image evidence
+ * uploaded by a user. Attachments already promoted to attachment-backed work
+ * products are deduped out.
  */
 export function IssuePropertiesArtifactsTab({ issue, documentDeepLink }: IssuePropertiesArtifactsTabProps) {
   const {
@@ -432,7 +431,11 @@ export function IssuePropertiesArtifactsTab({ issue, documentDeepLink }: IssuePr
   // originating Work product row, never as standalone Documents rows.
   const documentRows = (documents ?? []).filter((doc) => !isArtifactReviewDocumentKey(doc.key));
   const reviewDocsByKey = new Map((documents ?? []).map((doc) => [doc.key, doc]));
-  const fileRows = selectAgentArtifactAttachments(attachments, workProducts);
+  const promotedAttachmentIds = getAttachmentBackedWorkProductAttachmentIds(workProducts);
+  const fileRows = (attachments ?? []).filter((attachment) => (
+    !promotedAttachmentIds.has(attachment.id)
+    && (attachment.createdByAgentId !== null || isImageAttachment(attachment))
+  ));
   const loadError = attachmentsLoadError ?? workProductsLoadError ?? documentsLoadError;
   const loadFailed = attachmentsError || workProductsError || documentsError;
   const accessDenied = loadError instanceof ApiError && [401, 403].includes(loadError.status);
@@ -533,7 +536,15 @@ export function IssuePropertiesArtifactsTab({ issue, documentDeepLink }: IssuePr
                   rel="noreferrer"
                   className={cn(ROW_CLASS, "hover:bg-accent/50")}
                 >
-                  <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  {isImageAttachment(a) ? (
+                    <img
+                      src={a.contentPath}
+                      alt={a.originalFilename ?? "attachment"}
+                      className="h-8 w-8 shrink-0 rounded-sm object-cover"
+                    />
+                  ) : (
+                    <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  )}
                   <span className="min-w-0 flex-1 truncate">{a.originalFilename ?? a.objectKey}</span>
                   <span className="shrink-0 text-(length:--text-micro) text-muted-foreground">{formatBytes(a.byteSize)}</span>
                 </a>
