@@ -115,6 +115,10 @@ with kbc.connect_closing() as conn:
         problems.append(f"assignee {task.assignee} is not a profile")
     if task.workspace_kind != "worktree" or not task.project_id:
         problems.append("not a worktree card of a project")
+    if not task.max_runtime_seconds or task.max_runtime_seconds > 5400:
+        problems.append("max runtime is not set or is over 90m")
+    if task.max_retries is None or task.max_retries > 2:
+        problems.append("max retries is not set or is over 2")
     if problems:
         sys.exit(f"NOT READY {card}: " + "; ".join(problems))
     if not kb.specify_triage_task(conn, card, author="factoryctl"):
@@ -123,8 +127,28 @@ with kbc.connect_closing() as conn:
 PY
 }
 
+# Worker cards that wait for GitHub are `scheduled` without a deadline. Move them to `review` under
+# a name that is no Hermes profile, so nothing starts on them. Both steps run in one process.
+adopt_waiting_cards() {
+  HERMES_HOME="$HERMES_ROOT" HERMES_KANBAN_BOARD="$BOARD" "$HERMES_SRC/.venv/bin/python" - "$HERMES_SRC" "$REVIEWER" <<'PY'
+import sys
+src, reviewer = sys.argv[1:]
+sys.path.insert(0, src)
+from hermes_cli import kanban_db as kb, kanban_db_connect as kbc
+with kbc.connect_closing() as conn:
+    for task in kb.list_tasks(conn, status="scheduled"):
+        run = kb.latest_run(conn, task.id)
+        note = (run.summary if run else "") or ""
+        if not (task.branch_name or "").startswith("t3-factory/") or not note.startswith("WAITING FOR GITHUB"):
+            continue
+        ok = kb.unblock_task(conn, task.id) and kb.request_review(conn, task.id, summary=note, reviewer=reviewer)
+        print(f"{task.id}\t{'adopted' if ok else 'NOT adopted'}\t{note[:80]}")
+PY
+}
+
 cmd_sync() {
   local rc=0
+  adopt_waiting_cards || rc=$?
   BOARD="$BOARD" GH_REPO="$GH_REPO" BASE_BRANCH="$BASE_BRANCH" REPO_DIR="$REPO_DIR" REVIEWER="$REVIEWER" \
     FACTORY_HOME="$FACTORY_HOME" python3 "$(dirname "$(readlink -f "$0")")/card-sync.py" || rc=$?
   refresh_base
