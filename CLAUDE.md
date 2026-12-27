@@ -21,6 +21,12 @@ Also read, in order, before non-trivial changes: `technical-spec/product/GOAL.md
 `technical-spec/product/SPEC-implementation.md` (the concrete V1 build contract), `technical-spec/engineering/DEVELOPING.md`,
 `technical-spec/engineering/DATABASE.md`.
 
+## Hermes factory workers
+
+If `$HERMES_KANBAN_TASK` is set, you are an unattended factory worker. Follow
+`technical-spec/agents/autonomy/WORKER.md` and `technical-spec/agents/autonomy/GIT-WORKTREE.md`.
+Your base branch is `beta`, not `develop`. Every other rule in this file still applies.
+
 ## Where documents live
 
 All design and technical documentation lives under `technical-spec/` (index:
