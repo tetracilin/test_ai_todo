@@ -134,9 +134,9 @@ or `minio` takes Teable down.
 
 ### `honcho` — plugin backend. **Do not stop.**
 `honcho-api`, `honcho-deriver`, `honcho-redis`, `honcho-database` (pgvector). Backs a
-Paperclip **plugin**; see `docs/deploy/k14-postgres-rehearsal.md:114`, which records a restore
-rehearsal where the Honcho plugin entered an error state because plugin storage outside
-PostgreSQL was not copied.
+Paperclip **plugin**; the K14 PostgreSQL restore rehearsal note (removed in the #175 docs
+consolidation) recorded a restore rehearsal where the Honcho plugin entered an error state
+because plugin storage outside PostgreSQL was not copied.
 
 ### `t3-mvp04-candidate` — possible rollback target
 Runs `t3-paperclip:6673cb65b` — **the same image as production.** No repo references. Since
@@ -233,5 +233,5 @@ Recorded rather than guessed, so the next reader knows what was never establishe
 
 - `CICD/PLAN_CICD.md` — pipeline plan, host provisioning runbook (§3), current status (§0)
 - `technical-spec/designs/minio-nas-artifact-storage.md` — the NAS MinIO, which is *not* on this host
-- `docs/deploy/tailscale-private-access.md` — tailnet access
+- `technical-spec/architecture/DEPLOYMENT-MODES.md` — deployment/auth modes and tailnet bind presets
 - `technical-spec/fork/operating-with-claude-code.md` — how to drive deployments and PRs safely
