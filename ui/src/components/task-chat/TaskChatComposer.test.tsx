@@ -443,6 +443,33 @@ describe("TaskChatComposer", () => {
     expect(container.querySelector('[data-testid="task-chat-composer-attachments"]')).toBeNull();
   });
 
+  it("uploads a selected image once and inserts its task attachment", async () => {
+    const onAttachImage = vi.fn().mockResolvedValue({
+      contentPath: "/attachments/evidence.png",
+      originalFilename: "evidence.png",
+    });
+    render(<TaskChatComposer onAdd={vi.fn()} workMode="standard" onAttachImage={onAttachImage} />);
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const attachButton = container.querySelector<HTMLButtonElement>('[data-testid="task-chat-composer-attach"]');
+    const file = new File(["png-bytes"], "evidence.png", { type: "image/png" });
+    expect(input).not.toBeNull();
+    expect(attachButton).not.toBeNull();
+    const inputClick = vi.spyOn(input!, "click");
+    flushSync(() => attachButton!.click());
+    expect(inputClick).toHaveBeenCalledTimes(1);
+    Object.defineProperty(input!, "files", { configurable: true, value: [file] });
+
+    flushSync(() => {
+      input!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushAsync();
+
+    expect(onAttachImage).toHaveBeenCalledTimes(1);
+    expect(onAttachImage).toHaveBeenCalledWith(file);
+    expect(editable().textContent).toContain("![evidence.png](/attachments/evidence.png)");
+  });
+
   it("does not register the image plugin without an upload handler", () => {
     render(<TaskChatComposer onAdd={vi.fn()} workMode="standard" />);
     expect(mdxEditorMockState.imagePluginOptions).toBeNull();
