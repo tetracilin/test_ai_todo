@@ -31,6 +31,9 @@ export const REWORK_LABEL = "agent-rework";
 export const HOLD_LABEL = "factory-hold";
 export const CI_CHECKS = Object.freeze(["unit", "build", "build-image", "server-tests"]);
 export const MAX_DESCRIPTION = 140;
+// Branches whose pull requests the factory reviews and merges. beta is the entry branch of the
+// three-loop model (beta -> develop -> main). main joins when promotion pull requests are marked.
+export const GATED_BASES = Object.freeze(["beta", "develop"]);
 
 const TIER_RANK = { low: 0, medium: 1, high: 2, protected: 3 };
 const PROTECTED_RULES = new Set(["malformed-patch", "empty-patch", "path-escape", "symlink", "binary", "test-weakening"]);
@@ -140,8 +143,8 @@ export function checksState(checks) {
 
 export function gate(input) {
   const pr = input.pr ?? {};
-  if (!pr.number || pr.state !== "OPEN" || pr.baseRefName !== "develop") {
-    return { mode: "skip", reason: "no open pull request into develop" };
+  if (!pr.number || pr.state !== "OPEN" || !GATED_BASES.includes(pr.baseRefName)) {
+    return { mode: "skip", reason: "no open pull request into beta or develop" };
   }
   if (input.event === "workflow_dispatch" && input.override === "approve") {
     return { mode: "override", reason: "owner override" };

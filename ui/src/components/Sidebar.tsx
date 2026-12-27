@@ -26,6 +26,7 @@ import {
   MessagesSquare,
   GanttChartSquare,
   LayoutGrid,
+  StickyNote,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -50,6 +51,7 @@ import { cn, SIDEBAR_RAIL_HIDDEN_LABEL } from "../lib/utils";
 import { PluginSlotOutlet } from "@/plugins/slots";
 import { PluginLauncherOutlet } from "@/plugins/launchers";
 import { SidebarCompanyMenu } from "./SidebarCompanyMenu";
+import { AppVersion } from "./AppVersion";
 
 export function Sidebar() {
   const { openNewIssue } = useDialogActions();
@@ -229,6 +231,8 @@ export function Sidebar() {
 
         <SidebarSection label="Work" collapsible={{ open: workOpen, onOpenChange: setWorkOpen }}>
           <SidebarNavItem to="/issues" label="Tasks" icon={CircleDot} />
+          <SidebarNavItem to="/story-map" label="Story map" icon={LayoutGrid} />
+          <SidebarNavItem to="/scratch-pad" label="Scratch pad" icon={StickyNote} />
           {showCases ? (
             <SidebarNavItem to="/cases" label="Cases" icon={Layers} textBadge="beta" />
           ) : null}
@@ -297,6 +301,7 @@ export function Sidebar() {
           missingBehavior="placeholder"
         />
       </nav>
+      <AppVersion className="border-t border-border px-3 py-2" />
     </aside>
   );
 }

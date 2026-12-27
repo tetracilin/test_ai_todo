@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Artifact, ArtifactVersionSummary, ExternalStorageSource } from "@paperclipai/shared";
 import {
@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { OfficeEditorEmbed } from "@/components/OfficeEditorEmbed";
 
 function artifactContentPath(companyId: string, artifact: Artifact) {
   return `/api/companies/${companyId}/artifacts/${artifact.id}/content`;
@@ -200,8 +201,6 @@ function ArtifactEditor({ artifact, companyId, onDone }: { artifact: Artifact; c
   const [replacementFile, setReplacementFile] = useState<File | null>(null);
   const [editorSession, setEditorSession] = useState<{ actionUrl: string; formParameters: Record<string, string> } | null>(null);
   const replacementRef = useRef<HTMLInputElement>(null);
-  const editorFormRef = useRef<HTMLFormElement>(null);
-  const editorFrameName = `artifact-editor-${useId().replaceAll(":", "")}`;
   const contentPath = artifactContentPath(companyId, artifact);
   const queryClient = useQueryClient();
   const { data: versions } = useQuery({
@@ -227,9 +226,6 @@ function ArtifactEditor({ artifact, companyId, onDone }: { artifact: Artifact; c
   useEffect(() => {
     if (!open) setMarkdownLoaded(false);
   }, [open]);
-  useEffect(() => {
-    if (editorSession) editorFormRef.current?.requestSubmit();
-  }, [editorSession]);
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.artifacts(companyId, artifact.issueId) }),
@@ -317,18 +313,7 @@ function ArtifactEditor({ artifact, companyId, onDone }: { artifact: Artifact; c
                     <Button asChild variant="outline" size="sm"><a href={contentPath} download={artifact.name}><Download className="mr-1.5 h-3.5 w-3.5" />Download</a></Button>
                   </div>
                   {editorSession ? (
-                    <>
-                      <form ref={editorFormRef} action={editorSession.actionUrl} method="post" target={editorFrameName} className="hidden" aria-hidden="true">
-                        {Object.entries(editorSession.formParameters).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-                        <button type="submit">Open OpenOffice editor</button>
-                      </form>
-                      <iframe
-                        data-testid="artifact-editor-frame"
-                        name={editorFrameName}
-                        title={`OpenOffice editing area for ${artifact.name}`}
-                        className="min-h-0 flex-1 rounded-md border border-border bg-muted/20"
-                      />
-                    </>
+                    <OfficeEditorEmbed session={editorSession} artifactName={artifact.name} />
                   ) : (
                     <div className="flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed border-border bg-muted/20 p-6 text-center text-sm text-muted-foreground">
                       Select Edit with OpenOffice to start a secure browser editor session.

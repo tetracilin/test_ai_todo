@@ -1,4 +1,6 @@
-# t3-ci — merge gate. Runs on every PR into develop or main, and on pushes to them.
+# t3-ci — merge gate. Runs on every PR into beta, develop or main, and on pushes to them.
+# beta is the entry branch of the three-loop model (beta -> develop -> main); see
+# technical-spec/ and the T3-wiki design DARK-FACTORY-LOOP-MODEL-2026-12-12.
 # GitHub-hosted runners only (never kmv8): PR code is untrusted until merged.
 #
 # Required status checks for branch protection — use these EXACT names:
@@ -25,9 +27,9 @@ name: t3-ci
 
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [beta, develop, main]
   push:
-    branches: [develop, main]
+    branches: [beta, develop, main]
 
 permissions:
   contents: read

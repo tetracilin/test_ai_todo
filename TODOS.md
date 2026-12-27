@@ -6,13 +6,13 @@ Deferred work with enough context to pick up cold. Format: what / why / context 
 
 - [ ] **Backfill MCP grants for already-hired agents** (P3, human: ~1d / CC: ~2-3h)
   - What: a one-time sweep granting existing ungranted agents their role's default tool-access profile.
-  - Why: `docs/designs/ceo-agent-mcp-auto-provisioning.md` only fixes agents hired going forward; agents hired before this ships stay unprovisioned until backfilled.
+  - Why: `technical-spec/designs/ceo-agent-mcp-auto-provisioning.md` only fixes agents hired going forward; agents hired before this ships stay unprovisioned until backfilled.
   - Context: reuses the same role→profile lookup that design builds (its Open Question #2). Touches every company's existing agents — higher blast radius than a single new hire, run it deliberately, not automatically.
   - Depends on: the role→profile lookup (Open Question #2) shipping first.
 
 - [ ] **Re-sync agent MCP grant on role/profile drift** (P3, human: ~2-3d / CC: ~4-6h)
   - What: when an agent's role changes, or a `toolProfiles` definition it was granted from is later edited, re-sync the agent's MCP scope instead of leaving it fixed at hire-time.
-  - Why: `docs/designs/ceo-agent-mcp-auto-provisioning.md` explicitly deferred this (its Open Question #7) — today a grant is a one-time snapshot.
+  - Why: `technical-spec/designs/ceo-agent-mcp-auto-provisioning.md` explicitly deferred this (its Open Question #7) — today a grant is a one-time snapshot.
   - Context: needs a change-detection/event trigger on role changes and profile edits that doesn't exist yet — real scope, not a quick add.
   - Depends on: none blocking; independent follow-up.
 

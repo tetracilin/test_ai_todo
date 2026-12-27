@@ -9,6 +9,9 @@ order before planning work: `roadmap.md` (identity, high-level user stories, hor
 owner with human confirmation) → `design.md` (architecture notes). Each carries YAML
 frontmatter (`id`, `role`, `siblings`) and links the other two.
 
+Use the vocabulary in `GLOSSARY.md` (repo root) in all docs, issues, and prompts: say "Issue", not
+"card"; "WP" means only the parent Issue labelled `WP` (a numbered `WP-n` is a backlog ID).
+
 ## Read `AGENTS.md` first
 
 `AGENTS.md` at the repo root is the canonical contributor guide (repo map, core engineering
@@ -307,3 +310,17 @@ Key routing rules:
 - Save progress → invoke /context-save
 - Resume context → invoke /context-restore
 - Author a backlog-ready spec/issue → invoke /spec
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`tetracilin/test_ai_todo`) via the `gh` CLI. See `technical-spec/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `technical-spec/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` plus ADRs in `technical-spec/adr/` (not `docs/`, per the "Where documents live" rule). See `technical-spec/agents/domain.md`.

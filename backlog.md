@@ -4,7 +4,7 @@ role: backlog
 status: ACTIVE
 owner: tetracilin
 siblings: [roadmap.md, design.md]
-updated: 2026-09-01
+updated: 2026-12-10
 title: T3 Backlog — master business process as user-story specs
 project: Business Optimizer / T3 PM-IDE (WP-T3-PMIDE-MVP-001)
 repo: tetracilin/test_ai_todo (hard fork of paperclipai/paperclip; work lands on main)
@@ -27,7 +27,7 @@ metrics:
 
 This file is one of the three fork-owned source-of-truth (SSoT) documents, together with
 [`roadmap.md`](roadmap.md) (identity, user stories, horizons) and [`design.md`](design.md)
-(architecture notes). This one carries the incremental work packages. Acceptance metrics
+(architecture notes). This one carries the incremental work packages. Vocabulary follows [`GLOSSARY.md`](GLOSSARY.md). Acceptance metrics
 live in the single file-level `metrics:` map in the frontmatter above — not in per-WP
 blocks.
 
@@ -38,7 +38,7 @@ plus WP-0 (the four-verb chat bot).
 **Rules for agents working from this file:**
 - Story IDs `PC-xxx` are canonical. Branches for a story are named `PC-xxx-*` (commits auto-link as evidence, see PC-007/PC-402).
 - Do NOT invent new tables. Every binding below is an existing Paperclip service per the K6 domain map. (One sanctioned exception: `issue_evidence_links` — gate decision T3, 2026-09-02.)
-- Confidential (defense/B2G) content never enters chat bridges (Discord/WhatsApp) or this repo (AD-021, C16). NAS drop folder only; cards carry path references.
+- Confidential (defense/B2G) content never enters chat bridges (Discord/WhatsApp) or this repo (AD-021, C16). NAS drop folder only; issues carry path references.
 - When a story is filed as a GitHub issue, record the issue number next to its ID here.
 
 ## Process → Paperclip mapping
@@ -70,13 +70,13 @@ Slice 1 is staged in two layers (OV-2): **the recorder substrate first** — PC-
 (evidence gate), PC-002 (dossier), PC-004 (intake), PC-007 (evidence linking), PC-011
 (evidence provenance/wedge metric) — then
 **WP-0, the four-verb chat bot, on top of that substrate**, both inside Slice 1's
-one-engineer pilot. The bot is not staged ahead of the cards it files against.
+one-engineer pilot. The bot is not staged ahead of the issues it files against.
 PC-008/009 bridge platform → process in Slice 2.
 
 ### Substrate — build first [Slice 1]
 
 #### PC-001 Evidence gate on Done — [CTO] [Slice 1]
-As the CTO, I want the `done` transition blocked unless a card has ≥1 linked evidence artifact,
+As the CTO, I want the `done` transition blocked unless an issue has ≥1 linked evidence item,
 so that unrecorded work cannot count as finished (AD-032).
 1. `PATCH /api/issues/:id` → `done` rejected with actionable error when issue has 0 evidence links (`issue_attachments` or `issue_evidence_links` rows — the gate never counts mention rows; see PC-007 AC7 / gate decision T3).
 2. Rejection names accepted evidence types and the chat phrase to file one via the agent.
@@ -85,28 +85,28 @@ so that unrecorded work cannot count as finished (AD-032).
 5. Evidence counts per engineer per WP queryable for WP-close export.
 6. The gate sits behind a per-company feature flag (default off until pilot onboarding); disabling the flag restores the old `done` transition without a redeploy — the rollback path. Hook placement *(refined by /autoplan eng review 2026-09-02)*: the gate is enforced at the **single point where the final issue patch is committed** (post-transition, pre-write) — NOT inside `applyIssueExecutionPolicyTransition`, which is a pure function (no DB access) and can itself emit `patch.status="done"`. `done` is producible via at least three route paths (main PATCH, comment-decision approval, restore/relation), so gate tests must exercise ALL of them. *(added by /autoplan CEO review 2026-09-01)*
 8. Race safety: the evidence count is read in the same transaction as the status write (no check-then-write window against PC-007 AC6 unlink); the reopen path (done → evidence unlinked → re-done) is explicitly tested. *(added by /autoplan eng review 2026-09-02)*
-7. Junk cards (duplicate, obsolete, created by mistake) are closed as `cancelled`, which the gate does not block — the intended escape; the rejection message says so. No per-card gate override exists, deliberately. *(added by /autoplan DX review 2026-09-01)*
+7. Junk issues (duplicate, obsolete, created by mistake) are closed as `cancelled`, which the gate does not block — the intended escape; the rejection message says so. No per-issue gate override exists, deliberately. *(added by /autoplan DX review 2026-09-01)*
 - Binding: `issues.status`, `activity_log`, `issue_attachments`, `issue_evidence_links` (new, gate T3), `server/src/services/issue-execution-policy.ts`
 
-#### PC-002 Dossier document on every card — [Engineer] [Slice 1]
-As an engineer, I want my agent to maintain a dossier on every card, so that job order,
+#### PC-002 Dossier document on every issue — [Engineer] [Slice 1]
+As an engineer, I want my agent to maintain a dossier on every issue, so that job order,
 clarifications, and scope changes are recorded without me writing them up (AD-034).
-1. Every intake-created card has `issue_documents` key `dossier`, sections: Job order · Clarifications · Evidence log · Scope changes · Related Teable rows.
+1. Every intake-created issue has `issue_documents` key `dossier`, sections: Job order · Clarifications · Evidence log · Scope changes · Related Teable rows.
 2. Scope-change entries timestamped by the agent and mirrored as issue comments.
 3. Scope-change timestamps queryable — the CTO's replanning-latency signal.
-4. Dossier renders in card UI and exports cleanly as markdown.
+4. Dossier renders in issue UI and exports cleanly as markdown.
 5. One example dossier is checked in as a fixture (doubles as the export test fixture) so
    its consumers — the agent, the export, the CTO retrieval test — share one concrete
-   shape, including how a chat-message-id ↔ card correlation line reads. *(added by /autoplan DX review 2026-09-01)*
+   shape, including how a chat-message-id ↔ issue correlation line reads. *(added by /autoplan DX review 2026-09-01)*
 - Binding: `issue_documents("dossier")`, `issue_comments`, `activity_log`
 
 #### PC-004 Job-order intake via chat — [Engineer] [Slice 1]
-As an engineer, I want to forward a job order to my agent and get a card back, so that every job
-order becomes a recorded card with zero form-filling.
+As an engineer, I want to forward a job order to my agent and get an issue back, so that every job
+order becomes a recorded issue with zero form-filling.
 1. Forwarded message → issue with title, description, seeded dossier, assignee = engineer, project resolved (or triage label).
-2. Agent replies with card link and asks clarifying questions; answers land in dossier Clarifications.
+2. Agent replies with issue link and asks clarifying questions; answers land in dossier Clarifications.
 3. Confidential content refused with NAS drop-folder instructions; nothing stored (AD-021, C16).
-4. Re-forwarding does not duplicate cards (idempotency fingerprint).
+4. Re-forwarding does not duplicate issues (idempotency fingerprint).
 - Binding: chat bridge (Discord DM — pilot channel per gate decision 2026-09-02; WhatsApp/Zalo per later WP), `POST /api/companies/:id/issues`, `issue_documents("dossier")`
 
 #### PC-007 Evidence linking via agent — [Engineer] [Slice 1]
@@ -137,7 +137,7 @@ passing the gate costs one chat message.
 As the CTO, I want every evidence row to record how it arrived, so that the wedge metric
 `wp0_evidence_via_bot` is queried from the system instead of hand-tallied (design-record
 OV-5 — the pilot's pass/iterate/abort bands are unmeasurable without this).
-1. Evidence provenance is **per filing act, not per object** *(reconciled with gate T3, 2026-09-02)*: the `source text NOT NULL DEFAULT 'manual'` (`bot` | `manual`) column lives on `issue_evidence_links` (the link row IS the filing act — one object can be bot-linked on one card and manually linked on another) and on `issue_attachments`. No column on `external_objects`. Additive, backward-compatible migrations; a headline metric queries real columns, not JSONB.
+1. Evidence provenance is **per filing act, not per object** *(reconciled with gate T3, 2026-09-02)*: the `source text NOT NULL DEFAULT 'manual'` (`bot` | `manual`) column lives on `issue_evidence_links` (the link row IS the filing act — one object can be bot-linked on one issue and manually linked on another) and on `issue_attachments`. No column on `external_objects`. Additive, backward-compatible migrations; a headline metric queries real columns, not JSONB.
 2. Bot-filed evidence (PC-007 via chat) writes `source=bot`; UI/API-filed evidence defaults to `manual`.
 3. The ratio bot/(bot+manual) over a date range is queryable per engineer and per WP — one query answers the pilot band (≥80% pass / 50–79% iterate / <50% abort).
 4. The ratio is included in the PM digest (WP-0 verb 3) and the WP-close export (PC-006).
@@ -170,20 +170,20 @@ entry step.
 
 Four verbs:
 
-1. **Capture** — photo/message → agent structures into `{card, evidence_type, caption}`,
-   confirms in one line, correction path included ("wrong card? reply the number").
-2. **Re-brief** — "brief" (or proactive at task checkout): current card, open evidence
+1. **Capture** — photo/message → agent structures into `{issue, evidence_type, caption}`,
+   confirms in one line, correction path included ("wrong issue? reply the number").
+2. **Re-brief** — "brief" (or proactive at task checkout): current issue, open evidence
    gaps, next task.
-3. **PM digest** — daily summary to PM/CTO: evidence filed, cards blocked on missing
+3. **PM digest** — daily summary to PM/CTO: evidence filed, issues blocked on missing
    evidence — replacing the PM's manual summary.
 4. **Tabular records** — agent files structured data (an OEM row, a BOM item) into
-   Teable and links the row on the card (provider `teable`) — delivered by PC-010.
+   Teable and links the row on the issue (provider `teable`) — delivered by PC-010.
 
 **Language boundary:** all four verbs talk to engineers in **Vietnamese**; code,
 prompts, docs, and agent internals stay **English** — the switch lives in the agent's
 system prompt. Captured content (captions, clarifications, evidence descriptions) stays
 **verbatim Vietnamese** (it is evidence, never machine-translated at capture);
-structure (card titles, dossier section headers, story IDs) is English; the agent may
+structure (issue titles, dossier section headers, story IDs) is English; the agent may
 add an English one-line gloss on filing.
 
 **Confidential content — structural control (OV-9):** per C16, confidential
@@ -221,7 +221,7 @@ transited the chat platform's servers.
 **Known risk and abort criterion** *(reframed by gate decision 2026-09-02)*: Discord is
 not a proven adoption path — field behavior already routed around it once (the Zalo
 observation). That is now the pilot's explicit second question, cleanly separated from
-the verb question by the accuracy bar (op AC7's ≥90% card matching distinguishes "the
+the verb question by the accuracy bar (op AC7's ≥90% issue matching distinguishes "the
 verbs failed" from "the channel failed"). The abort criterion stands: **if after one
 week <50% of evidence arrives via the bot, stop and run the channel comparison
 (WhatsApp Business vs Zalo OA — usage, API capability, cost incl. the 2026-10-01
@@ -249,20 +249,20 @@ persist-and-replay guarantee holding across gateway disconnects.)*:
    existing server secrets service (named secret refs). *(hardening added by /autoplan eng review 2026-09-02)*
 2. LLM structuring fallback: when the structuring output is malformed, empty, or a
    refusal — re-prompt once, then file the raw message as an unstructured capture on a
-   triage-labeled card and tell the engineer in one line. Capture is never silently lost.
+   triage-labeled issue and tell the engineer in one line. Capture is never silently lost.
    Capture architecture *(refined by /autoplan eng review 2026-09-02)*: capture is a
    deterministic bridge-side pipeline with exactly **one bounded, schema-constrained LLM
    structuring call** — full `eng-<name>` agent sessions (max_turns=150) are reserved for
    re-brief and clarification turns, so a photo never spins an agent loop (cost, latency,
    and head-of-line blocking at 17-staff scale). Message pairing: a media message and a
    following text from the same sender within a short window (photo first, caption next —
-   the common field pattern) form ONE capture; an engineer with zero open cards routes to
-   the triage card explicitly.
+   the common field pattern) form ONE capture; an engineer with zero open issues routes to
+   the triage issue explicitly.
 3. Message content is data, not instructions: captured captions/clarifications are filed
    verbatim and never executed as agent directives. Enforcement is server-side, not
    prompt-side *(refined by /autoplan eng review 2026-09-02)*: whatever the LLM output
    names, the write target is validated against PC-003 AC2 scoping (assignee/creator)
-   and the PC-010 allowlist before any write — an injected "file to card #999" fails at
+   and the PC-010 allowlist before any write — an injected "file to issue #999" fails at
    the API, not in the prompt. The op-AC7 eval suite includes adversarial Vietnamese
    injection cases.
 4. Outbound-window handling: proactive sends (re-brief, digest) that fall outside the
@@ -276,7 +276,7 @@ persist-and-replay guarantee holding across gateway disconnects.)*:
 7. Vietnamese structuring eval set: a small checked-in eval suite exercises the capture
    verb on real-shaped Vietnamese messages (diacritics, emoji-only, photo-with-caption,
    photo-then-caption-seconds-later, forwarded-of-forwarded, adversarial injection
-   attempts) and gates prompt changes. Passing bar: **≥90% correct-card
+   attempts) and gates prompt changes. Passing bar: **≥90% correct-issue
    matching** on the eval set before pilot start; the live mis-file rate is tracked so a
    50–79% band outcome can be diagnosed as a channel problem vs an accuracy problem.
 8. Runbook deliverable: one named home — `technical-spec/fork/WP0-OPERATIONS.md` — carries all WP-0
@@ -302,7 +302,7 @@ persist-and-replay guarantee holding across gateway disconnects.)*:
     ("trợ giúp") returning the table, and the bot's 4-line Vietnamese first message to a
     newly linked engineer. The table is the PC-003 quickstart appendix. Gate rejections
     (PC-001 AC2) reaching the engineer via the agent are relayed as one Vietnamese line
-    naming the card and the filing phrase.
+    naming the issue and the filing phrase.
 11. Alert routing is named: all operator alerts (digest failure, adoption drop, webhook
     error-rate) land in one channel the maintainer demonstrably watches daily; the
     digest-failure alert is tested end-to-end (fires → seen) before pilot start.
@@ -324,12 +324,12 @@ persist-and-replay guarantee holding across gateway disconnects.)*:
 > toward them.
 As an engineer, I want my agent to read and write Teable rows directly (an OEM catalog
 row, a BOM line item, a dossier section), so that structured data is filed into the
-system of records from chat, not typed in later. PC-005 stays one-directional card
+system of records from chat, not typed in later. PC-005 stays one-directional issue
 mirroring; this story is the separate, bidirectional tabular capability.
 1. An explicit allowlist declares which Teable bases/tables are agent-writable; writes outside it are refused with an actionable message.
 2. Schema mapping is declared per table (agent field → Teable column, types validated); unmappable payloads are rejected, never partially written.
-3. Write conflict policy: agent writes never overwrite newer human edits — a conflicting write is surfaced on the card as a conflict comment for human resolution (last-writer-wins is not acceptable for human edits). Mechanism: read-before-write with row `lastModifiedTime` compare; on mismatch the write is withheld and the conflict comment links both versions. *(mechanism added by /autoplan CEO review 2026-09-01)*
-4. Every write links the created/updated row on the originating card as an external object (provider `teable`) and appends one dossier Evidence-log line.
+3. Write conflict policy: agent writes never overwrite newer human edits — a conflicting write is surfaced on the issue as a conflict comment for human resolution (last-writer-wins is not acceptable for human edits). Mechanism: read-before-write with row `lastModifiedTime` compare; on mismatch the write is withheld and the conflict comment links both versions. *(mechanism added by /autoplan CEO review 2026-09-01)*
+4. Every write links the created/updated row on the originating issue as an external object (provider `teable`) and appends one dossier Evidence-log line.
 5. Reads let the agent answer "what's in table X for Y" in chat without granting write scope.
 6. Write attribution, shared with PC-005 *(added by /autoplan eng review 2026-09-02)*: agent and mirror writes carry an attribution marker (dedicated bot account or marker field) so PC-005's "Teable-side edits flagged as conflicts" never fires on PC-010's own writes, and PC-010's `lastModifiedTime` compare never trips on PC-005 mirror writes. Known limitation, accepted at pilot scale: compare-then-write has a race window (no cross-system transaction); the conflict comment is the recovery, not prevention.
 - Binding: `external_objects(provider=teable)`, Teable REST, `issue_documents("dossier")`, `activity_log`
@@ -340,7 +340,7 @@ mirroring; this story is the separate, bidirectional tabular capability.
 As an engineer, I want a personal agent in chat bound to my Paperclip identity, so that the
 recorder works for me instead of me working for it (AD-033).
 1. Hermes profile `eng-<name>` registered through existing `hermes-gateway` adapter as an `agents` row.
-2. Chat user ↔ Paperclip user mapping; agent acts only on cards where that engineer is assignee or creator.
+2. Chat user ↔ Paperclip user mapping; agent acts only on issues where that engineer is assignee or creator.
 3. `max_turns` defaults to 150 (AD-037 spend governor).
 4. Onboarding splits into three deliverables *(split by /autoplan DX review 2026-09-01)*:
    (a) a one-time **environment pre-provisioning runbook** (Discord bot app +
@@ -355,10 +355,10 @@ recorder works for me instead of me working for it (AD-033).
 - Binding: `packages/adapters/hermes-gateway`, `agents`, chat bridge (Discord DM — pilot channel per gate decision 2026-09-02; WhatsApp/Zalo per later WP), `technical-spec/fork/hermes/HERMES_GATEWAY_ONBOARDING.md`
 
 #### PC-005 Teable row sync — [PM] [Slice 1]
-As the PM, I want cards mirrored into Teable rows, so that the Teable board stays the GUI for the
+As the PM, I want issues mirrored into Teable rows, so that the Teable board stays the GUI for the
 17 office-software staff (AD-022, AD-027).
-1. Card create/status/assignee changes propagate to base "Tecotec CN" within 5 minutes.
-2. Teable row linked on the card as external object (provider `teable`).
+1. Issue create/status/assignee changes propagate to base "Tecotec CN" within 5 minutes.
+2. Teable row linked on the issue as external object (provider `teable`).
 3. Direction Paperclip → Teable for MVP; Teable-side edits flagged as conflicts, never overwritten. (Agent-authored Teable writes are PC-010, not this story.)
 4. Sync failures surface in activity log and retry with backoff.
 - Binding: `external_objects(provider=teable)`, Teable REST, Hermes cron
@@ -366,11 +366,11 @@ As the PM, I want cards mirrored into Teable rows, so that the Teable board stay
 #### PC-006 WP-close export to T3-wiki — [CTO] [Slice 1]
 As the CTO, I want closing a WP to export dossiers, activity, and evidence index to the wiki repo,
 so that the system loop runs on records, not recollection (AD-034).
-1. Closing a parent issue labeled `WP` generates a markdown bundle: per-card dossier, activity summary, evidence index (links, hashes, counts), scope-change timeline.
+1. Closing a parent issue labeled `WP` generates a markdown bundle: per-issue dossier, activity summary, evidence index (links, hashes, counts), scope-change timeline.
 2. Bundle committed to `Tecotec-JSc/T3-wiki`; confidential = NAS path references only, never content (AD-026).
 3. CTO notified in chat with commit link within 24h of close.
 4. Export refuses while any child is neither `done` nor `cancelled`.
-5. One example export bundle (per-card dossier + evidence index + scope-change timeline)
+5. One example export bundle (per-issue dossier + evidence index + scope-change timeline)
    is checked in as a fixture — the evidence-index schema is specified by example, and
    the CTO retrieval test runs against this shape. *(added by /autoplan DX review 2026-09-01)*
 - Binding: `issues(parent, label=WP)`, `activity_log`, git push T3-wiki
@@ -378,10 +378,10 @@ so that the system loop runs on records, not recollection (AD-034).
 ### Bridge to process [Slice 2]
 
 #### PC-008 Master-process template — [PM] [Slice 2]
-As the PM, I want a new contract instantiated as a project with phase WPs and stage cards from a
+As the PM, I want a new contract instantiated as a project with phase WPs and stage issues from a
 template, so that the master process is the default shape of work.
-1. Template creates 5 phase WPs (Pre-sales · Design · Procurement · Implement & Integration · FAT) as parent issues, with this backlog's stage cards beneath each.
-2. Each stage card carries checklist + required-evidence list in its dossier.
+1. Template creates 5 phase WPs (Pre-sales · Design · Procurement · Implement & Integration · FAT) as parent issues, with this backlog's stage issues beneath each.
+2. Each stage issue carries checklist + required-evidence list in its dossier.
 3. `issue_scheduling` seeded from phase timeboxes (pre-sales ≈12mo, design 1–3mo).
 4. Template versioned in the fork repo; applies idempotently.
 - Binding: `projects`, `issues(parent_id)`, `issue_scheduling`
@@ -389,10 +389,10 @@ template, so that the master process is the default shape of work.
 #### PC-009 Approval gates for Phê duyệt diamonds — [Director] [Slice 2]
 As the Director, I want every Phê duyệt diamond recorded as an approval, so that who approved
 what, when, is never reconstructed from memory.
-1. Gate cards create `approvals` type `request_board_approval` linked via `issue_approvals`.
-2. "No" = `revision_requested` with note; reopens the loop-back card exactly as the diagram routes.
+1. Gate issues create `approvals` type `request_board_approval` linked via `issue_approvals`.
+2. "No" = `revision_requested` with note; reopens the loop-back issue exactly as the diagram routes.
 3. Customer approvals recorded by Sale on the customer's behalf with email/minutes as evidence — customers are never Paperclip users.
-4. Downstream stage cards blocked via `issue_relations(type=blocks)` until gate approved.
+4. Downstream stage issues blocked via `issue_relations(type=blocks)` until gate approved.
 - Gates: #1 khái toán/báo giá · #2 proposal · #3 hồ sơ thầu · #4 design
 - Binding: `approvals`, `issue_approvals`, `issue_relations`
 
@@ -404,15 +404,15 @@ Gợi ý → meeting → danh mục đề xuất → đề cương chi tiết �
 Defense/confidential opportunities stay OUT until C16 is resolved.
 
 ### PC-101 Opportunity intake & first meeting — [Sale]
-As Sale, I want a customer gợi ý to open an opportunity with a meeting card, so that pre-sales
+As Sale, I want a customer gợi ý to open an opportunity with a meeting issue, so that pre-sales
 work is recorded from first contact.
-1. Opportunity project (or parent card) created; meeting card (1) lists attendees from both sides.
+1. Opportunity project (or parent issue) created; meeting issue (1) lists attendees from both sides.
 2. Customer đề cương / mục tiêu chung filed into dossier when received.
 3. Meeting minutes linked before close.
 - Evidence: meeting minutes, customer đề cương
 
 ### PC-102 Danh mục đề xuất & báo giá — [Trưởng nhóm]
-As the Team lead, I want the proposal-catalog card (2) to carry its full artifact set, so that
+As the Team lead, I want the proposal-catalog issue (2) to carry its full evidence set, so that
 gate #1 judges a complete package.
 1. Cannot close without equipment list + quotation linked.
 2. Khái toán, datasheets, solution description linked as produced.
@@ -420,25 +420,25 @@ gate #1 judges a complete package.
 - Evidence: danh mục thiết bị, khái toán, datasheet, mô tả giải pháp, báo giá
 
 ### PC-103 Đề cương chi tiết — [Trưởng nhóm]
-As the Team lead, I want the detailed-outline card (3) built from the customer's objectives, so
+As the Team lead, I want the detailed-outline issue (3) built from the customer's objectives, so
 that scope is written before proposal effort is spent.
 1. Outline document ("gồm có gì") is the closing evidence.
 2. Customer clarifications captured in dossier, not private chat threads.
 - Evidence: đề cương chi tiết
 
 ### PC-104 Liên hệ với hãng — [Kỹ sư]
-As an engineer, I want vendor contact (4) recorded on its own card, so that vendor quotes and
+As an engineer, I want vendor contact (4) recorded on its own issue, so that vendor quotes and
 datasheets are evidence, not inbox archaeology.
 1. Vendor correspondence + received quotes/datasheets filed by the agent.
-2. Outcomes feed PC-102's artifact set.
+2. Outcomes feed PC-102's evidence set.
 - Evidence: vendor thread, vendor quote
 
 ### PC-105 Proposal build: concept → TSKT → proposal — [Trưởng nhóm + Kỹ sư]
 As the Team lead, I want the proposal built through its real sub-steps, so that gate #2 sees the
 concept chain, not just the final PDF.
-1. Sub-cards: tham khảo hệ thống tương tự · dựng concept · tìm OEM · làm prototype · trao đổi với OEM · làm TSKT · viết proposal.
+1. Sub-issues: tham khảo hệ thống tương tự · dựng concept · tìm OEM · làm prototype · trao đổi với OEM · làm TSKT · viết proposal.
 2. Cannot pass gate #2 without Proposal + BOM ver0 linked; TSKT + thuyết minh kỹ thuật linked as produced.
-3. Sourcing's BUC (Business Use Case) is a required sibling artifact.
+3. Sourcing's BUC (Business Use Case) is a required sibling evidence item.
 - Evidence: proposal, catalog, thuyết minh kỹ thuật, BOM ver0, TSKT, BUC
 
 ### PC-106 Đấu thầu — [Sale]
@@ -449,7 +449,7 @@ accumulate as data.
 - Evidence: hồ sơ thầu
 
 ### PC-107 Hợp đồng — [Sale + Giám đốc]
-As the Director, I want the contract card to capture the points T3 must hold for legal backup, so
+As the Director, I want the contract issue to capture the points T3 must hold for legal backup, so
 that phòng pháp chế has a record, not a rumor.
 1. Signed hợp đồng is closing evidence.
 2. Dossier records contract key points (scope per OQ-1).
@@ -468,32 +468,32 @@ buy against" always has one answer.
 - Evidence: BOM ver n (each)
 
 ### PC-202 BUC & PUC — [Giám đốc + Trưởng nhóm]
-As the Director, I want BUC and PUC as evidence-gated cards, so that business and product cases
+As the Director, I want BUC and PUC as evidence-gated issues, so that business and product cases
 exist in writing before detail design.
-1. Viết BUC (Director) and Viết PUC (Team lead) are separate cards; each closes only with its document linked.
+1. Viết BUC (Director) and Viết PUC (Team lead) are separate issues; each closes only with its document linked.
 - Evidence: BUC, PUC
 
 ### PC-203 Design dossier sections 1–6, 8 → Teable — [Trưởng nhóm]
-As the Team lead, I want one card per design-dossier section with its Teable row as evidence, so
+As the Team lead, I want one issue per design-dossier section with its Teable row as evidence, so
 that the design record lives in the system of record.
-1. Cards: S1 Mục tiêu bối cảnh · S2 Phạm vi công việc · S3 Block diagram · S4 REQ Specification · S5–6 Risk & decision · S8 Procedure/FAT.
+1. Issues: S1 Mục tiêu bối cảnh · S2 Phạm vi công việc · S3 Block diagram · S4 REQ Specification · S5–6 Risk & decision · S8 Procedure/FAT.
 2. Each closes with Teable row linked (provider `teable`) plus rendered doc where one exists.
 3. Diagram's "fibery" refs are migrated references — no Fibery writes.
 - Evidence: Teable rows S1–S6+S8, block diagram, REQ spec
 
 ### PC-204 Wiring diagram & thiết kế cơ khí — [Kỹ sư cơ khí/điện tử]
-As a mech/electronics engineer, I want design cards gated on drawings, so that the internal design
-gate reviews artifacts, not descriptions.
-1. Wiring-diagram card closes with diagram + BOM contribution linked.
-2. Mech-design card closes with BOM, 3D, 2D linked.
-3. Gate #4 "No" reopens the mech-design card per the diagram loop.
+As a mech/electronics engineer, I want design issues gated on drawings, so that the internal design
+gate reviews evidence, not descriptions.
+1. Wiring-diagram issue closes with diagram + BOM contribution linked.
+2. Mech-design issue closes with BOM, 3D, 2D linked.
+3. Gate #4 "No" reopens the mech-design issue per the diagram loop.
 - Evidence: wiring diagram, BOM, 3D, 2D
 
 ### PC-205 Chốt & handover thiết kế — [Giám đốc]
 As the Director, I want design freeze/handover as an approval that assembles the handover package
 from linked evidence, so that Implement & Integration receives one complete dossier (red note 5).
 1. Freeze requires gate #4 approved and PC-201..204 evidence complete; handover package = auto-assembled evidence index.
-2. Receiving card "Nhận chuyển giao thiết kế chi tiết" created and acknowledged by its assignee.
+2. Receiving issue "Nhận chuyển giao thiết kế chi tiết" created and acknowledged by its assignee.
 3. Dossier structure/approval authority follow OQ-2 decision.
 - Evidence: handover package (index)
 
@@ -512,7 +512,7 @@ handoff is traceable.
 - Evidence: ĐNĐH
 
 ### PC-302 Nhận hàng B1–B5 checklist — [Sourcing + Kỹ sư] [Slice 2]
-As Sourcing, I want the goods-receipt card to demand B1–B5 evidence, so that vendor disputes are
+As Sourcing, I want the goods-receipt issue to demand B1–B5 evidence, so that vendor disputes are
 settled by our records.
 1. B1: packaging condition photos (rách, móp méo, ẩm ướt).
 2. B2: unboxing photos/video + model & quantity check.
@@ -524,19 +524,19 @@ settled by our records.
 ### PC-303 Mua hàng từ BOM — [Nhóm hỗ trợ / Sourcing] [Slice 3]
 As Sourcing, I want purchases tied to the BOM lines they fulfil, so that cost actuals reconcile
 against BOM ver n.
-1. Purchase cards reference BOM version + lines; hoá đơn, phiếu thu, phiếu xuất kho linked before close.
+1. Purchase issues reference BOM version + lines; hoá đơn, phiếu thu, phiếu xuất kho linked before close.
 - Evidence: hoá đơn, phiếu thu, phiếu xuất kho
 
 ### PC-304 Đề nghị thanh toán → Kế toán — [Sourcing + Kế toán] [Slice 3]
 As Sourcing, I want payment requests and settlement recorded, so that the money trail closes on
-the same card chain as the goods.
+the same issue chain as the goods.
 1. Đề nghị thanh toán = request evidence; giấy giao nhận tiền closes the chain.
 - Evidence: đề nghị thanh toán, giấy giao nhận tiền
 
 ### PC-305 Theo dõi hàng về — [Sourcing] [Slice 3]
-As Sourcing, I want incoming-goods status visible on procurement cards, so that engineers see
+As Sourcing, I want incoming-goods status visible on procurement issues, so that engineers see
 arrival dates without asking.
-1. Status updates from phòng hợp đồng land as comments/status on the PO card; expected dates in `issue_scheduling`.
+1. Status updates from phòng hợp đồng land as comments/status on the PO issue; expected dates in `issue_scheduling`.
 
 ---
 
@@ -546,18 +546,18 @@ Red boxes in diagram part 3 (assembly, wiring, tests, integration, manual) = wea
 records; they gain the most from the gate.
 
 ### PC-401 Vẽ UI/UX — [Design UI/UX] [Slice 2]
-As the UI/UX designer, I want my card to close on the Figma link, so that design handoff is a
-recorded artifact.
+As the UI/UX designer, I want my issue to close on the Figma link, so that design handoff is a
+recorded evidence item.
 1. Figma URL linked as external object; handoff to SW/FW additionally requires flow spec per OQ-4.
 - Evidence: UI/UX on Figma
 
 ### PC-402 Dev software / firmware — [Software/Firmware] [Slice 1 · PILOT]
-As a software engineer, I want my dev card to auto-collect commits and require a complete brief
+As a software engineer, I want my dev issue to auto-collect commits and require a complete brief
 before I start, so that "no flowchart, only UI" never reaches a coder again (red note).
 1. Cannot enter `in_progress` without a linked brief (flowchart / REQ spec / PUC reference).
 2. Commits on branches `PC-xxx` auto-link as evidence (provider `git`).
 3. Close requires ≥1 commit + demo + test report linked.
-4. THIS IS THE SLICE 1 PILOT CARD TYPE — the first engineer's real job orders run through it end-to-end.
+4. THIS IS THE SLICE 1 PILOT ISSUE TYPE — the first engineer's real job orders run through it end-to-end.
 - Evidence: git commits, demo, test report
 
 ### PC-403 Gửi bản vẽ đi gia công — [Kỹ sư cơ khí] [Slice 2]
@@ -567,19 +567,19 @@ issues are arguable with photos, not memory.
 - Evidence: drawing package, QC checklist, photos
 
 ### PC-404 Lắp ráp · đi dây · test điện — [Kỹ sư cơ khí/điện tử] [Slice 2]
-As an engineer, I want assembly, wiring, and power/connectivity tests as evidence-gated cards, so
+As an engineer, I want assembly, wiring, and power/connectivity tests as evidence-gated issues, so
 that the physical build has the same record discipline as code.
-1. Three cards (lắp phần cơ khí · đi dây · test thông điện và kết nối), each closing with photos/video and test report where applicable.
+1. Three issues (lắp phần cơ khí · đi dây · test thông điện và kết nối), each closing with photos/video and test report where applicable.
 - Evidence: build photos/video, test report
 
 ### PC-405 Tích hợp hệ thống — [Software/Firmware] [Slice 2]
 As the integration owner, I want integration to close on its test report, so that FAT starts from
 a verified baseline.
-1. Integration test report linked; blocks FAT card until done.
+1. Integration test report linked; blocks FAT issue until done.
 - Evidence: integration test report
 
 ### PC-406 Viết manual — [Document writer] [Slice 2]
-As the document writer, I want the manual card fed by linked design evidence, so that the manual
+As the document writer, I want the manual issue fed by linked design evidence, so that the manual
 is written from the dossier, not interviews.
 1. Manual linked before close; source references list the evidence objects used.
 - Evidence: manual
@@ -591,7 +591,7 @@ is written from the dossier, not interviews.
 ### PC-501 FAT — [All implement lanes] [Slice 2]
 As the Team lead, I want FAT run against the S8 procedure with its report as closing evidence, so
 that acceptance is a record, not a ceremony.
-1. FAT card blocked until PC-405 closes; executes S8 procedure (PC-203).
+1. FAT issue blocked until PC-405 closes; executes S8 procedure (PC-203).
 2. FAT report linked; customer sign-off recorded as approval per PC-009.
 3. FAT close is the trigger condition for phase WP close (PC-006 export).
 - Evidence: FAT report
@@ -612,11 +612,11 @@ export, so that the performance record builds itself (AD-032).
 | OQ-1 | Contract points T3 must capture for legal backup; contract types; management rigor per work level | PC-107 final AC | Giám đốc + phòng hợp đồng |
 | OQ-2 | Design dossier structure, approval authority, handover format (red note 5) | PC-205 final AC | Viet |
 | OQ-3 | Procurement "quá sơ sài": trade terms, physical receipt, storage, payment | Epic 3 finalization | Sourcing + phòng hợp đồng |
-| OQ-4 | Is a flowchart mandatory for every SW card; UI/UX vs nguyên lý split or merge | PC-401/402 | Viet + SW lead |
+| OQ-4 | Is a flowchart mandatory for every SW issue; UI/UX vs nguyên lý split or merge | PC-401/402 | Viet + SW lead |
 | OQ-5 | Process after FAT (SAT, delivery, installation, warranty)? Needs Epic 6 if yes | scope boundary | Viet |
 | C13 | **RE-DECIDED (owner, /autoplan gate 2026-09-02): the pilot runs Discord-only** — the Discord DM surface is the wedge delivery vehicle; WhatsApp re-scopes to a later work package taken up after the four verbs prove out. The second-channel decision (WhatsApp Business vs Zalo OA) is made post-pilot on recorded evidence: pilot-human channel usage, API capability/cost snapshots, and the 2026-10-01 Meta per-message AI-reply billing change. Prior basis (2026-09-01): Discord + WhatsApp for stability/integration support; Zalo excluded on those grounds — that exclusion is now re-examined in the post-pilot comparison rather than assumed | WP-0 channel choice | PM |
 | C14 | Evidence gate needs real transition hook; cron fallback MVP-only | PC-001 AC4 | t3-backend |
-| C16 | Confidential cards excluded from MVP; confidential projects never onboarded to chat bots (structural control, see WP-0) | defense work entering backlog | Viet |
+| C16 | Confidential issues excluded from MVP; confidential projects never onboarded to chat bots (structural control, see WP-0) | defense work entering backlog | Viet |
 
 **Readings to verify** (interpretations of the diagrams): ĐNĐH = đề nghị đặt hàng; PUC = Product
 Use Case; red-filled step boxes = weakly-recorded steps; gate #3 approved by customer/tender
@@ -689,7 +689,7 @@ Codex CLI unavailable this run — all outside voices are Claude subagents `[sub
 ```
 CURRENT                          THIS PLAN                        12-MONTH IDEAL
 Discord bridge shipped but       Recorder substrate + four-verb   Every phase (pre-sales→FAT)
-field routed around it; PM   →   bot; evidence self-files; PM  →  evidence-gated on cards;
+field routed around it; PM   →   bot; evidence self-files; PM  →  evidence-gated on issues;
 does manual data entry; no       digest automates the summary;    Teable records GUI; gbrain
 evidence gate; docs now SSoT     gate enforces records            re-briefs; self-dev loop live
 ```
@@ -714,7 +714,7 @@ The plan builds the substrate every later epic depends on — moves directly tow
                 （structuring, four verbs）        │ REST /api
       ┌──────────────┬───────────────┬───────────┼──────────────┐
       ▼              ▼               ▼           ▼              ▼
-  issues (cards) issue_documents issue_attach. external_objects activity_log
+  issues         issue_documents issue_attach. external_objects activity_log
   + evidence gate  ("dossier")    (media)     (minio|git|teable|nas
   (PC-001, policy                              + source bot|manual PC-011)
    service + flag)                                   │
@@ -741,7 +741,7 @@ The plan builds the substrate every later epic depends on — moves directly tow
                                    ▼           ▼
                                  done      409 + named evidence types
                               (+activity      + chat phrase to file one
-                               log count)     (card stays in_review)
+                               log count)     (issue stays in_review)
    Invalid transitions (any → done skipping gate) prevented by: single hook in
    issue-execution-policy service — no route-level bypass path.
 ```
@@ -751,12 +751,12 @@ The plan builds the substrate every later epic depends on — moves directly tow
 ```
  WA media msg ─▶ sig verify ─▶ media fetch ─▶ LLM structure ─▶ file evidence ─▶ confirm 1-line
      │              │              │               │                │               │
- nil: text-only  fail: 401     expired URL:    malformed/refusal: MinIO fail:    wrong card:
+ nil: text-only  fail: 401     expired URL:    malformed/refusal: MinIO fail:    wrong issue:
  capture w/o     log+drop      retry, then     re-prompt once →   retry backoff, reply number →
  media OK        (alert on     ask "gửi lại    unstructured       tell engineer  re-file
  empty msg:      error-rate)   ảnh giúp mình"  capture on triage  "chưa lưu được"
- polite ignore                                 card + tell user
- dup msg/media: idempotency fingerprint (existing table) + media sha256 → no dup card
+ polite ignore                                 issue + tell user
+ dup msg/media: idempotency fingerprint (existing table) + media sha256 → no dup issue
 ```
 
 ### Error & Rescue Registry (Section 2)
@@ -765,14 +765,14 @@ The plan builds the substrate every later epic depends on — moves directly tow
 |---|---|---|---|---|
 | WA webhook intake | Invalid signature | Y (op AC1) | 401, log, error-rate alert | Nothing (attacker) |
 | WA webhook intake | Malformed payload | Y (op AC1) | 200-ack + log | Nothing |
-| WA webhook intake | Duplicate delivery | Y (PC-004 AC4) | Idempotency fingerprint | Same card link again |
+| WA webhook intake | Duplicate delivery | Y (PC-004 AC4) | Idempotency fingerprint | Same issue link again |
 | Media fetch | URL expired / fetch fail | Y (S4) | Retry; then ask resend | "gửi lại ảnh giúp mình" |
 | LLM structuring | Malformed JSON / empty / refusal | Y (op AC2) | Re-prompt once → unstructured triage capture | One-line notice |
 | MinIO upload | Timeout / unavailable | Y | Retry w/ backoff, then notify | "chưa lưu được, thử lại" |
 | Evidence gate | 0 evidence on done | Y (AC1-2) | 409 + types + chat phrase | Actionable rejection |
 | Teable write (PC-010) | 429 / timeout | Y | Backoff retry | Nothing (transparent) |
 | Teable write (PC-010) | Schema mismatch | Y (AC2) | Reject whole write | Actionable refusal |
-| Teable write (PC-010) | Conflict w/ human edit | Y (AC3) | Withhold + conflict comment | Conflict comment on card |
+| Teable write (PC-010) | Conflict w/ human edit | Y (AC3) | Withhold + conflict comment | Conflict comment on issue |
 | PM digest cron | Send failure | Y (op AC5) | Operator alert | PM told via alert path |
 | Proactive send | Outside 24h window | Y (op AC4) | Template or queue | Delayed but delivered |
 | Agent runtime down | Capture unprocessed | PARTIAL | Bridge health check + alarm (op AC6) | Bot silent — alarm fires |
@@ -801,9 +801,9 @@ No remaining unrescued GAP rows; "agent runtime down" is the watch item (alarm-c
   `issue-execution-policy.test.ts`), digest (integration + empty-day case), Teable client
   (mocked unit + 1 recorded integration), idempotency (unit incl. media sha256),
   provenance ratio query (unit).
-- 2am-confidence test: E2E forwarded message → card + dossier + evidence link + gate passes.
+- 2am-confidence test: E2E forwarded message → issue + dossier + evidence link + gate passes.
 - Hostile QA: 50MB video, long diacritic captions, emoji-only, forwarded-of-forwarded,
-  two engineers sharing a phone, card number reply out of range.
+  two engineers sharing a phone, issue number reply out of range.
 - Chaos: WhatsApp down 2h (Meta webhook retries cover; runbook op AC8), Teable down during
   digest.
 - Flakiness: digest tests must freeze time; recorded Teable integration pinned to fixture.
@@ -812,7 +812,7 @@ No remaining unrescued GAP rows; "agent runtime down" is the watch item (alarm-c
 
 Metrics: `wp0_evidence_via_bot` ratio (PC-011), captures/day, structuring-failure rate,
 digest delivery success, gate rejection count. Alerts: adoption-drop (op AC6), digest
-failure (op AC5), webhook error-rate. Debuggability: WA message id ↔ card id correlation
+failure (op AC5), webhook error-rate. Debuggability: WA message id ↔ issue id correlation
 lives in the dossier Evidence-log line (PC-007 AC5). Runbooks per op AC8.
 
 ### Deployment & rollout (Section 9)
@@ -847,7 +847,7 @@ extraction (taste decision at gate); Teable client must be a shared service modu
 | 11 | CEO voice F2 | Stage 0 Discord verb-smoke before WhatsApp build | Mechanical | P1,P6 | Decouples verb-hypothesis from channel-hypothesis at near-zero cost (bridge already shipped) | Coupled single pilot |
 | 12 | CEO voice F3 | PM observation hard-gates WP-0 build; PM engagement signal (digest ≥4/5 days) | Mechanical | P1 | Enforces the design record's own pre-code Assignment; tests championship instead of assuming it | Assuming PM champion |
 | 13 | CEO voice F4 | Band evaluation min-n=15 + mechanical band call + CTO retrieval test | Mechanical | P1 | 1 engineer × 1 week can flip bands on 2–3 items; retrieval is the actual value test | Hand-called bands on tiny n |
-| 14 | CEO voice F7 | ≥90% correct-card eval bar + live mis-file tracking | Mechanical | P1,P5 | Accuracy is verb 1's hard problem; a number makes "iterate" diagnosable | Unquantified eval gate |
+| 14 | CEO voice F7 | ≥90% correct-issue eval bar + live mis-file tracking | Mechanical | P1,P5 | Accuracy is verb 1's hard problem; a number makes "iterate" diagnosable | Unquantified eval gate |
 | 15 | CEO voice F1/F10 | C13 evidence pre-step (channel usage check + Zalo OA snapshot) — decision unchanged | Mechanical | P6 | A decided row must carry its basis; 1-hour cost | Reopening C13 unilaterally |
 | 16 | CEO voice F5 | PC-010 full machinery vs append-only pilot subset | **Taste** → gate | P1 vs P3 | Largest new-code surface, least metric-coupled; but prior review held Slice 1 scope | Auto-deciding a held-scope reversal |
 | 17 | CEO voice F8 | Competitive/moat section → task + TODOS (roadmap.md edit deferred to owner) | Mechanical | P3 | Real competitor is status quo + generic assistants; moat is the system, not the bot. Sibling-SSoT edit is outside this plan file | Editing roadmap.md unilaterally |
@@ -914,7 +914,7 @@ Single-voice critical finding F1 flagged regardless of consensus rules → Final
 ```
 
 ## Phase 2 — Design Review: SKIPPED (no UI scope detected; 1 grep match was the
-false positive "form-filling". PC-002 AC4 rides the existing issue-documents card UI.)
+false positive "form-filling". PC-002 AC4 rides the existing issue-documents issue UI.)
 
 ## Phase 2.5 — DX Review (mode: DX POLISH, `[subagent-only]`)
 
@@ -973,7 +973,7 @@ smoke (lowest-effort vehicle, doubles as the demo).
 
 ### First-Time Developer Confusion Report → all 5 confusion points addressed
 (runbook nonexistence → PC-003 split; phrase invention → op AC10; who-retries ambiguity
-→ op AC9; alert-to-nowhere → op AC11; junk-card gate trap → PC-001 AC7.)
+→ op AC9; alert-to-nowhere → op AC11; junk-issue gate trap → PC-001 AC7.)
 
 ### DX Scorecard
 
@@ -1050,7 +1050,7 @@ note added to WP-0); WhatsApp 2026-10-01 in-window AI-reply billing → op AC12 
 | 22 | DX F4/C | Agent-down persist+replay, downtime status msg, who-retries wording, fingerprint clear (op AC9) | Mechanical | P1 | Silent bot in pilot week corrupts the wedge metric and adoption | Alarm-only |
 | 23 | DX F5/F6 | Runbook home technical-spec/fork/WP0-OPERATIONS.md + named, tested alert channel (op AC8/11) | Mechanical | P5 | Alert to an unwatched channel is a silent failure in costume | Homeless runbooks |
 | 24 | DX F7 | Dossier + export fixtures (PC-002 AC5, PC-006 AC5) | Mechanical | P1 | The retrieval test needs a concrete shape; fixtures double as test fixtures | Schema by prose |
-| 25 | DX F8 | Evidence unlink/move (PC-007 AC6) + cancelled-path note (PC-001 AC7) | Mechanical | P1 | Post-hoc corrections existed nowhere; junk cards forced flag-off or junk evidence | Append-only forever |
+| 25 | DX F8 | Evidence unlink/move (PC-007 AC6) + cancelled-path note (PC-001 AC7) | Mechanical | P1 | Post-hoc corrections existed nowhere; junk issues forced flag-off or junk evidence | Append-only forever |
 | 26 | DX (session) | Honest delta note: conversational capture unshipped on all channels | Mechanical | P5 | discord-bridge README: Guilds intent only, no message content | Leaving "shipped" claim |
 | 27 | DX (session) | Op AC12 spend cap under budgets subsystem (Oct 2026 billing change) | Mechanical | P2 | In-window AI-agent replies become per-message billable; budgets exist | Unbounded spend |
 | 28 | DX | Verb interaction model: natural language + canonical phrases (hybrid) | Mechanical | P6 | Zero-command capture stays; phrases give the relayable, documentable surface | Keyword-only commands |
@@ -1066,10 +1066,10 @@ Claude subagent: 8 findings, all absorbed as spec-level amendments. 0 taste deci
 ```
 CODE PATHS                                            USER FLOWS
 [+] evidence gate (commit-point hook)                 [+] Recorder loop
-  ├── [PLAN unit] flag on/off × evidence 0/1            ├── [PLAN →E2E] job order → card → evidence
+  ├── [PLAN unit] flag on/off × evidence 0/1            ├── [PLAN →E2E] job order → issue → evidence
   ├── [PLAN unit] ALL 3 done-paths (PATCH,               │   → done gate passes (the 2am test)
-  │    comment-decision, restore)                        ├── [PLAN e2e] wrong-card correction reply
-  ├── [PLAN unit] cancelled never blocked                ├── [PLAN e2e] junk card → cancelled path
+  │    comment-decision, restore)                        ├── [PLAN e2e] wrong-issue correction reply
+  ├── [PLAN unit] cancelled never blocked                ├── [PLAN e2e] junk issue → cancelled path
   └── [PLAN unit] TOCTOU race + reopen/re-done          └── [PLAN e2e] agent-down → replay → confirm
 [+] evidence-link write path (PC-007 AC7)             [+] Onboarding
   ├── [PLAN unit] null-objectId rows never count        └── [PLAN manual-E2E] timed dry-run ≤30min
@@ -1079,10 +1079,10 @@ CODE PATHS                                            USER FLOWS
   ├── [PLAN unit] rate limit, body cap                [+] PC-010 Teable
   └── [PLAN int] dup delivery + fingerprint-clear       ├── [PLAN unit] allowlist refusal, schema reject
 [+] capture pipeline (ONE bounded LLM call)             ├── [PLAN unit] conflict withheld + comment
-  ├── [PLAN →EVAL] ≥90% card matching (VN suite,        └── [PLAN unit] attribution: no self-conflict
+  ├── [PLAN →EVAL] ≥90% issue matching (VN suite,       └── [PLAN unit] attribution: no self-conflict
   │    + injection + photo-then-caption cases)        LLM/prompts: [→EVAL] all prompt changes gated
   ├── [PLAN unit] fallback → triage capture
-  └── [PLAN unit] pairing window, zero-open-cards
+  └── [PLAN unit] pairing window, zero-open-issues
 COVERAGE TARGET: 100% of the above written WITH the feature code, not after.
 ```
 
@@ -1125,7 +1125,7 @@ Codex CLI not installed → `[subagent-only]`; Codex column N/A.
 | 34 | Eng 6 | Webhook hardening: raw-body HMAC, rate limit, body cap, media content-type allowlist | Mechanical | P1 | First internet-facing endpoint of the fork | Sig-only |
 | 35 | Eng 7 | Stage-0 honest sizing (≈1 week) + mini-ACs (privileged intent, DM auth, media, tests) | Mechanical | P5 | Shipped bridge is ~718 lines, no message/DM/media handling | "3 days of glue" |
 | 36 | Eng 8 | PC-005/PC-010 shared write-attribution AC; race window documented as accepted | Mechanical | P4 | Mirror and agent writes would flag each other as conflicts forever | Unattributed writes |
-| 37 | Eng 9 | Photo-then-caption pairing window + eval case; zero-open-cards → triage explicit | Mechanical | P1 | The common field pattern arrives as two unordered webhook events | Caption-less mis-files |
+| 37 | Eng 9 | Photo-then-caption pairing window + eval case; zero-open-issues → triage explicit | Mechanical | P1 | The common field pattern arrives as two unordered webhook events | Caption-less mis-files |
 | 38 | Eng 10/11 | Liveness no-spam test; phone-remap runbook entry | Mechanical | P1 | Static evidence rows enter refresh machinery; numbers change | Ignore |
 
 ### Eng Completion Summary

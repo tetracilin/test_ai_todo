@@ -70,6 +70,9 @@
 }
 
 :root {
+  /* Story map grid (PF-02): width of the row label column and of one task column. */
+  --story-map-row-label: 10rem;
+  --story-map-task-col: 14rem;
   color-scheme: light;
   --radius: 0.5rem;
   --background: oklch(1 0 0);
@@ -1262,6 +1265,10 @@
   font-size: inherit;
   line-height: 1.5;
   color: var(--muted-foreground);
+  /* Keep the visible prompt clickable: MarkdownEditor forwards the click to the
+     editor so clicking "Reply" focuses the reply box. */
+  pointer-events: auto;
+  cursor: text;
 }
 
 /* MDXEditor defaults placeholders to a single clipped line. The task-chat
