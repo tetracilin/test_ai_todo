@@ -130,15 +130,28 @@ def sync(card):
     print(f"{task}\t{action}\t{reason}")
 
 
+def close_if_merged(card):
+    """A blocked card is finished too when its pull request was merged, for example by the owner."""
+    found = json.loads(run("gh", "pr", "list", "-R", REPO, "--head", card["branch_name"], "--base", BASE, "--state", "merged",
+                           "--limit", "1", "--json", "number,headRefOid,mergeCommit"))
+    if found and on_base(found[0]["mergeCommit"]["oid"]):
+        pr = found[0]
+        kanban("complete", card["id"], "--summary", f"PR #{pr['number']} is merged into {BASE} as {pr['mergeCommit']['oid']}.")
+        print(f"{card['id']}\tdone\tPR #{pr['number']} is merged; the card was blocked")
+
+
+def cards(status):
+    rows = json.loads(kanban("list", "--status", status, "--json"))
+    return rows if isinstance(rows, list) else rows["tasks"]
+
+
 def main():
-    rows = json.loads(kanban("list", "--status", "review", "--json"))
-    rows = rows if isinstance(rows, list) else rows["tasks"]
+    jobs = [(sync, card) for card in cards("review") if card["assignee"] == REVIEWER]
+    jobs += [(close_if_merged, card) for card in cards("blocked") if (card["branch_name"] or "").startswith("t3-factory/")]
     failed = 0
-    for card in rows:
-        if card["assignee"] != REVIEWER:
-            continue
+    for step, card in jobs:
         try:
-            sync(card)
+            step(card)
         except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError) as error:
             failed = 1
             print(f"{card['id']}\terror\t{error}", file=sys.stderr)
