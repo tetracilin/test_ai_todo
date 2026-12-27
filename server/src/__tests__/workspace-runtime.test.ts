@@ -7441,6 +7441,7 @@ describeEmbeddedPostgres("workspace runtime startup reconciliation", () => {
     expect(service?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     await expect(fetch(service!.url!)).resolves.toMatchObject({ ok: true });
     const originalPort = service!.port;
+    expect(isAllowedRuntimeExposurePort(originalPort!)).toBe(false);
     const originalProviderRef = service!.providerRef;
 
     // Closing the parent's pipe endpoints reproduces a real control-plane exit.

@@ -13,6 +13,7 @@ import {
   DEFAULT_TAILSCALE_HTTPS_EXPOSURE,
   deriveViteHmrPort,
   forceLoopbackBindInCommand,
+  isAllowedRuntimeExposurePort,
   isRuntimeExposureAppPort,
   listWorkspaceServiceCommandDefinitions,
   RUNTIME_EXPOSURE_BIND_HOST,
@@ -4564,6 +4565,10 @@ export async function allocateRuntimeServicePort(overrides?: {
   for (let attempt = 0; attempt < PORT_ALLOCATION_ATTEMPTS; attempt += 1) {
     const candidate = await probe();
     lastCandidate = candidate;
+    // Dedicated app/HMR ranges belong to managed HTTPS exposure. An ordinary
+    // auto-port service must not be allocated there: startup drift detection
+    // rightfully treats a live listener in either range as exposure state.
+    if (isAllowedRuntimeExposurePort(candidate)) continue;
     if (!reservePortIfFree(candidate)) continue;
     const ownerPid = await portOwnerLookup(candidate);
     if (!ownerPid) return candidate;
@@ -7836,11 +7841,8 @@ export async function reconcilePersistedRuntimeServicesOnStartup(db: Db) {
     }
   }
 
-  // A local runtime without exposure state did not reserve a dedicated pair.
-  // Its auto-assigned port may happen to fall in that numeric range, but its
-  // own listener is an adoption candidate, not exposure-reservation drift.
   const exposureReservationDrift = await detectPersistedExposureReservationDrift({
-    rows: rows.filter((row) => row.exposure !== null),
+    rows,
     ownedListeners: ownedExposureListeners,
   });
   const companyIdByRowId = new Map(rows.map((row) => [row.id, row.companyId] as const));
