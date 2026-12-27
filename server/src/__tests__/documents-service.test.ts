@@ -129,6 +129,17 @@ describeEmbeddedPostgres("documentService issue documents", () => {
     });
     expect(updated.created).toBe(false);
 
+    const listedAfterUpdate = await svc.listIssueDocuments(issueId);
+    expect(listedAfterUpdate).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: created.document.id,
+        key: "agent-report",
+        body: "# Revised draft",
+        latestRevisionId: updated.document.latestRevisionId,
+        createdByAgentId: agentId,
+      }),
+    ]));
+
     const revisions = await svc.listIssueDocumentRevisions(issueId, "agent-report");
     expect(revisions).toEqual([
       expect.objectContaining({ revisionNumber: 2, body: "# Revised draft", createdByAgentId: agentId }),
