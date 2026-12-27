@@ -345,6 +345,35 @@ describe("markdown work product review row", () => {
     const imagePreview = imageLink?.querySelector("img");
     expect(imagePreview?.getAttribute("src")).toBe(image.contentPath);
     expect(imagePreview?.getAttribute("alt")).toBe("evidence.png");
+    expect(imagePreview?.getAttribute("loading")).toBe("lazy");
+  });
+
+  it("keeps legacy authorless files but excludes comment-bound user non-image uploads", async () => {
+    const legacyAttachment = {
+      ...makeMarkdownAttachment(),
+      id: "44444444-4444-4444-8444-444444444444",
+      originalFilename: "legacy-agent-output.log",
+      contentPath: "/api/attachments/44444444-4444-4444-8444-444444444444/content",
+      createdByAgentId: null,
+      createdByUserId: null,
+      issueCommentId: null,
+    };
+    const userCommentAttachment = {
+      ...makeMarkdownAttachment(),
+      id: "55555555-5555-4555-8555-555555555555",
+      originalFilename: "user-comment.txt",
+      contentPath: "/api/attachments/55555555-5555-4555-8555-555555555555/content",
+      createdByAgentId: null,
+      createdByUserId: "user-1",
+      issueCommentId: "comment-1",
+    };
+    mockIssuesApi.listAttachments.mockResolvedValue([legacyAttachment, userCommentAttachment]);
+    await renderTab();
+
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("legacy-agent-output.log");
+    });
+    expect(container.textContent).not.toContain("user-comment.txt");
   });
 
   it("keeps non-markdown work products on the raw link row", async () => {

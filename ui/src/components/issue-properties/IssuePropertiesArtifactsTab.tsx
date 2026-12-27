@@ -34,6 +34,7 @@ import { useIssueDocuments } from "@/hooks/useIssueDocuments";
 import {
   documentDisplayTitle,
   getAttachmentBackedWorkProductAttachmentIds,
+  isAgentAttachment,
   workProductHref,
 } from "@/lib/issue-artifacts";
 import { attachmentOpenPath, isImageAttachment } from "@/lib/issue-attachments";
@@ -434,7 +435,7 @@ export function IssuePropertiesArtifactsTab({ issue, documentDeepLink }: IssuePr
   const promotedAttachmentIds = getAttachmentBackedWorkProductAttachmentIds(workProducts);
   const fileRows = (attachments ?? []).filter((attachment) => (
     !promotedAttachmentIds.has(attachment.id)
-    && (attachment.createdByAgentId !== null || isImageAttachment(attachment))
+    && (isAgentAttachment(attachment) || isImageAttachment(attachment))
   ));
   const loadError = attachmentsLoadError ?? workProductsLoadError ?? documentsLoadError;
   const loadFailed = attachmentsError || workProductsError || documentsError;
@@ -540,6 +541,7 @@ export function IssuePropertiesArtifactsTab({ issue, documentDeepLink }: IssuePr
                     <img
                       src={a.contentPath}
                       alt={a.originalFilename ?? "attachment"}
+                      loading="lazy"
                       className="h-8 w-8 shrink-0 rounded-sm object-cover"
                     />
                   ) : (
