@@ -432,6 +432,53 @@ describe("IssueDocumentsSection", () => {
     queryClient.clear();
   });
 
+  it("shows an agent-created document in the selected task and refreshes it after document activity", async () => {
+    const issue = createIssue();
+    const agentDocument = createIssueDocument({
+      id: "document-agent-report",
+      key: "agent-report",
+      title: "Agent report",
+      body: "Agent-created document body",
+      createdByAgentId: "agent-1",
+      createdByUserId: null,
+      updatedByAgentId: "agent-1",
+      updatedByUserId: null,
+    });
+    let documents: IssueDocument[] = [];
+    mockIssuesApi.listDocuments.mockImplementation(async () => documents);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueDocumentsSection issue={issue} canDeleteDocuments={false} />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    await flush();
+    expect(container.textContent).not.toContain("Agent report");
+
+    documents = [agentDocument];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.issues.documents(issue.id) });
+    });
+    await flush();
+
+    expect(container.textContent).toContain("Agent report");
+    await expandAllDocuments(container);
+    expect(container.textContent).toContain("Agent-created document body");
+    expect(mockIssuesApi.listDocuments).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      root.unmount();
+    });
+    queryClient.clear();
+  });
+
   it("opens a document in a three-area pop-over panel and returns focus on close", async () => {
     const issue = createIssue();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
