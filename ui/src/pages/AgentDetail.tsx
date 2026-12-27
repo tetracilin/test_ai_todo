@@ -1949,6 +1949,28 @@ export function syncAgentRouteAfterRename(
   return true;
 }
 
+/**
+ * Agent-detail queries can be keyed by a UUID or the route's name-derived key.
+ * Keep every cached variant in sync with a successful save so the configuration
+ * page renders the mutation response instead of waiting for another GET.
+ */
+export function syncSavedAgentDetail(
+  queryClient: QueryClient,
+  updated: { id: string; urlKey?: string | null; name?: string | null },
+) {
+  const refs = new Set([updated.id, agentRouteRef(updated)]);
+  queryClient.setQueriesData(
+    {
+      predicate: (query) =>
+        query.queryKey[0] === "agents"
+        && query.queryKey[1] === "detail"
+        && typeof query.queryKey[2] === "string"
+        && refs.has(query.queryKey[2]),
+    },
+    updated,
+  );
+}
+
 function AgentConfigurePage({
   agent,
   agentId,
@@ -2124,6 +2146,7 @@ function ConfigurationTab({
       setAwaitingRefreshAfterSave(true);
     },
     onSuccess: (updated) => {
+      syncSavedAgentDetail(queryClient, updated);
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.detail(agent.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.configRevisions(agent.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(agent.companyId) });
