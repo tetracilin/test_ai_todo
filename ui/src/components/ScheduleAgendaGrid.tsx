@@ -90,7 +90,11 @@ export function ScheduleAgendaGrid({
   );
 
   const handleGridClick = (e: React.MouseEvent) => {
-    if (e.target !== e.currentTarget || !onSlotClick) return;
+    if (!onSlotClick) return;
+    // Clicks on an agenda block select it instead of scheduling a new slot;
+    // every other click inside the grid (hour lines, the empty-state hint,
+    // the wrapper around a block) means "add a task at this time".
+    if ((e.target as HTMLElement).closest?.("[data-agenda-item]")) return;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     onSlotClick(yToDate(e.clientY - rect.top));
@@ -201,6 +205,7 @@ export function ScheduleAgendaGrid({
             >
               <div
                 data-testid={`agenda-item-${item.issueId}`}
+                data-agenda-item={item.issueId}
                 draggable={!!onRescheduleItem}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = "move";
@@ -251,7 +256,7 @@ export function ScheduleAgendaGrid({
         })}
 
         {items.length === 0 && (
-          <div className="pointer-events-none absolute inset-x-0 top-4 text-center text-sm text-muted-foreground">
+          <div className="absolute inset-x-0 top-4 text-center text-sm text-muted-foreground">
             Nothing scheduled. Click the grid to add a time, or drag an item here.
           </div>
         )}
