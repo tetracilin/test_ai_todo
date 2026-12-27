@@ -36,15 +36,17 @@ On start, **always** read, in order: the card → `PROGRESS.md` (if it exists) �
 pnpm install --frozen-lockfile              # once per new worktree
 pnpm typecheck
 pnpm vitest run <path> --maxWorkers=2       # targeted tests: use this first
-pnpm test                                   # full run; the wrapper already limits its workers
 pnpm build
 ```
 
 Server tests need this once per worktree first:
 `pnpm --filter @paperclipai/plugin-sdk ensure-build-deps`.
 
-Memory limit: this host has no swap. Run tests narrowly first and never start two full runs
-at the same time. Never start `pnpm dev` on port 3100, because another worktree may own it:
+Never run the full `pnpm test` here: it takes over 30 minutes and uses up the card's time limit. CI
+runs it on the pull request. Database tests are skipped on this host, because PostgreSQL refuses to
+run as root; name them in the pull request, CI is their proof.
+
+Memory limit: this host has no swap. Run only the test files you touched. Never start `pnpm dev` on port 3100, because another worktree may own it:
 use `PORT=$((3200 + RANDOM % 600))`. Leave `DATABASE_URL` unset, and set
 `PAPERCLIP_HOME="$HERMES_KANBAN_WORKSPACE/data/paperclip"` so that two worktrees never share
 one embedded database.
@@ -59,7 +61,8 @@ one embedded database.
 4. **Verify** — typecheck + targeted tests + any test you added must pass. Paste the
    exact commands and the pass lines into the card. "Should work" is not evidence.
 5. **Commit and push** — follow [GIT-WORKTREE.md](GIT-WORKTREE.md) exactly
-   (checkpoint commits allowed; push after each).
+   (checkpoint commits allowed; push after each). Push before any check that takes over 5 minutes:
+   the run can end at its time limit, and only pushed work is safe.
 6. Update `PROGRESS.md`.
 7. **Hand off** — run `/root/factory/kit/scripts/factory/handoff.sh` in the worktree. If it refuses,
    fix what it names and run it again. When it passes, it prints the reason to use: call the
