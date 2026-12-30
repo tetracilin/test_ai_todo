@@ -498,6 +498,28 @@ function shouldHideNiceModeStderr(text: string): boolean {
   );
 }
 
+/** Latest valid timestamp among two candidates, compared with Date.parse. */
+function latestValidTs(current: string | undefined, candidate: string | undefined): string | undefined {
+  if (!candidate) return current;
+  const candidateMs = Date.parse(candidate);
+  if (!Number.isFinite(candidateMs)) return current;
+  if (!current) return candidate;
+  const currentMs = Date.parse(current);
+  if (!Number.isFinite(currentMs) || candidateMs > currentMs) return candidate;
+  return current;
+}
+
+/** Earliest valid timestamp among two candidates, compared with Date.parse. */
+function earliestValidTs(current: string | undefined, candidate: string | undefined): string | undefined {
+  if (!candidate) return current;
+  const candidateMs = Date.parse(candidate);
+  if (!Number.isFinite(candidateMs)) return current;
+  if (!current) return candidate;
+  const currentMs = Date.parse(current);
+  if (!Number.isFinite(currentMs) || candidateMs < currentMs) return candidate;
+  return current;
+}
+
 function groupCommandBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
   const grouped: TranscriptBlock[] = [];
   let pending: Array<Extract<TranscriptBlock, { type: "command_group" }>["items"][number]> = [];
@@ -519,10 +541,8 @@ function groupCommandBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
 
   for (const block of blocks) {
     if (block.type === "tool" && isCommandTool(block.name, block.input)) {
-      if (!groupTs) {
-        groupTs = block.ts;
-      }
-      groupEndTs = block.endTs ?? block.ts;
+      groupTs = groupTs ? earliestValidTs(groupTs, block.ts) ?? groupTs : block.ts;
+      groupEndTs = latestValidTs(groupEndTs, block.endTs);
       pending.push({
         ts: block.ts,
         endTs: block.endTs,
@@ -567,8 +587,8 @@ function groupToolBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
 
   for (const block of blocks) {
     if (block.type === "tool" && !isCommandTool(block.name, block.input)) {
-      if (!groupTs) groupTs = block.ts;
-      groupEndTs = block.endTs ?? block.ts;
+      groupTs = groupTs ? earliestValidTs(groupTs, block.ts) ?? groupTs : block.ts;
+      groupEndTs = latestValidTs(groupEndTs, block.endTs);
       pending.push({
         ts: block.ts,
         endTs: block.endTs,
@@ -677,7 +697,8 @@ export function normalizeTranscript(entries: TranscriptEntry[], streaming: boole
         blocks.push({
           type: "tool",
           ts: entry.ts,
-          endTs: entry.ts,
+          // No matching tool_call was seen (e.g. the live log was capped), so the
+          // start time is unknown: leave endTs unset and show no duration.
           name: entry.toolName ?? "tool",
           toolUseId: entry.toolUseId,
           input: null,

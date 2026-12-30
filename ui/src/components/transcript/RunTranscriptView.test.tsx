@@ -573,4 +573,79 @@ describe("RunTranscriptView", () => {
       cleanup();
     }
   });
+
+  it("uses the latest end time for a tool group header when calls finish out of order", () => {
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "a", input: { file: "a.ts" } },
+      { kind: "tool_call", ts: "2026-03-12T00:00:01.000Z", name: "read", toolUseId: "b", input: { file: "b.ts" } },
+      { kind: "tool_result", ts: "2026-03-12T00:00:12.400Z", toolUseId: "a", toolName: "read", content: "ok", isError: false },
+      { kind: "tool_result", ts: "2026-03-12T00:00:02.000Z", toolUseId: "b", toolName: "read", content: "ok", isError: false },
+    ]);
+    try {
+      const text = container.textContent ?? "";
+      expect(text).toContain("Used Read (2 calls)");
+      expect(text).toContain("12.4 s");
+      expect(text).not.toContain("2.0 s");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("uses the latest end time for a command group header when calls finish out of order", () => {
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "command_execution", toolUseId: "c1", input: { command: "sleep 9" } },
+      { kind: "tool_call", ts: "2026-03-12T00:00:01.000Z", name: "command_execution", toolUseId: "c2", input: { command: "true" } },
+      { kind: "tool_result", ts: "2026-03-12T00:00:12.400Z", toolUseId: "c1", toolName: "command_execution", content: "done", isError: false },
+      { kind: "tool_result", ts: "2026-03-12T00:00:02.000Z", toolUseId: "c2", toolName: "command_execution", content: "done", isError: false },
+    ]);
+    try {
+      const text = container.textContent ?? "";
+      expect(text).toContain("12.4 s");
+      expect(text).not.toContain("2.0 s");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("shows no duration for a lone tool_result whose call is missing", () => {
+    const entries: TranscriptEntry[] = [
+      { kind: "tool_result", ts: "2026-03-12T00:00:05.000Z", toolUseId: "orphan-1", toolName: "read", content: "orphan output", isError: false },
+    ];
+    const toolBlocks = normalizeTranscript(entries, false);
+    expect(toolBlocks).toHaveLength(1);
+    const grouped = toolBlocks[0];
+    expect(grouped?.type).toBe("tool_group");
+    const orphan = grouped?.type === "tool_group" ? grouped.items[0] : undefined;
+    expect(orphan?.ts).toBe("2026-03-12T00:00:05.000Z");
+    expect(orphan?.endTs).toBeUndefined();
+    expect(grouped?.type === "tool_group" ? grouped.endTs : "unexpected").toBeUndefined();
+
+    const { container, cleanup } = renderTranscript(entries);
+    try {
+      expect(container.textContent).toContain("Used Read");
+      expect(container.textContent).not.toMatch(/\d+(?:\.\d+)? (?:ms|s|min|h)\b/);
+      clickControl(container, "Expand tool details");
+      expect(container.textContent).toContain("Completed");
+      expect(container.textContent).toContain("orphan output");
+      expect(container.textContent).not.toMatch(/\d+(?:\.\d+)? (?:ms|s|min|h)\b/);
+      expect(container.textContent).not.toContain("0 ms");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("still shows 0 ms for a matched call whose start and end times are equal", () => {
+    const html = renderToStaticMarkup(
+      <ThemeProvider>
+        <RunTranscriptView
+          entries={[
+            { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "tool-1", input: { file: "README.md" } },
+            { kind: "tool_result", ts: "2026-03-12T00:00:00.000Z", toolUseId: "tool-1", toolName: "read", content: "ok", isError: false },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(html).toContain("0 ms");
+  });
 });
