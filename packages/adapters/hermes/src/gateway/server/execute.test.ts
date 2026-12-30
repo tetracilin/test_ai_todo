@@ -156,6 +156,118 @@ describe("execute", () => {
     expect(body.session_id).toBe("paperclip:company:company-1:agent:agent-1:issue:issue-1");
   });
 
+  it("records the prompt and prompt metrics on adapter metadata without changing the request body", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/runs")) {
+        return new Response(JSON.stringify({ run_id: "run-hermes-1", status: "started" }), { status: 200 });
+      }
+      if (url.endsWith("/events")) {
+        return new Response(
+          sseStream(
+            [
+              "event: run.completed",
+              "data: {\"status\":\"completed\",\"output\":\"done\"}",
+              "",
+            ].join("\n"),
+          ),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      return new Response(JSON.stringify({ status: "completed", output: "done" }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ctx = makeCtx({
+      apiBaseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret-key",
+      instructions: "Always answer briefly.",
+      timeoutSec: 5,
+    });
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(0);
+
+    const calls = fetchMock.mock.calls as Array<[RequestInfo | URL, RequestInit?]>;
+    const createInit = calls.find(([input]) => String(input).endsWith("/v1/runs"))?.[1] as RequestInit;
+    const body = JSON.parse(String(createInit.body)) as Record<string, unknown>;
+    const meta = (ctx.onMeta as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
+      prompt?: string;
+      promptMetrics?: Record<string, number>;
+    };
+
+    // The request body sent to Hermes keeps the same keys and raw values.
+    expect(Object.keys(body).sort()).toEqual(["input", "instructions", "session_id"]);
+    expect(body.instructions).toBe("Always answer briefly.");
+    expect(body.input).toContain("Do the thing");
+    expect(body.session_id).toBe("paperclip:company:company-1:agent:agent-1:issue:issue-1");
+
+    expect(meta.prompt).toBe(
+      ["## Instructions", "", "Always answer briefly.", "", "## Input", "", String(body.input)].join("\n"),
+    );
+    expect(meta.promptMetrics).toEqual({
+      promptChars: meta.prompt!.length,
+      instructionsChars: "Always answer briefly.".length,
+      inputChars: String(body.input).length,
+    });
+  });
+
+  it("redacts the api key, the session key and the authorization header from the recorded prompt", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/runs")) {
+        return new Response(JSON.stringify({ run_id: "run-hermes-1", status: "started" }), { status: 200 });
+      }
+      if (url.endsWith("/events")) {
+        return new Response(
+          sseStream(
+            [
+              "event: run.completed",
+              "data: {\"status\":\"completed\",\"output\":\"done\"}",
+              "",
+            ].join("\n"),
+          ),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      return new Response(JSON.stringify({ status: "completed", output: "done" }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const apiKey = "secret-key";
+    const sessionKey = "paperclip:company:company-1:agent:agent-1:issue:issue-1";
+    const rawInput = `Run with ${apiKey}, Authorization: Bearer ${apiKey}, and session ${sessionKey}.`;
+    const ctx = makeCtx({
+      apiBaseUrl: "http://127.0.0.1:8642",
+      apiKey,
+      timeoutSec: 5,
+      payloadTemplate: { input: rawInput },
+    });
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(0);
+
+    const calls = fetchMock.mock.calls as Array<[RequestInfo | URL, RequestInit?]>;
+    const createInit = calls.find(([input]) => String(input).endsWith("/v1/runs"))?.[1] as RequestInit;
+    const body = JSON.parse(String(createInit.body)) as { input: string };
+    const meta = (ctx.onMeta as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
+      prompt?: string;
+      promptMetrics?: Record<string, number>;
+    };
+
+    expect(meta.prompt).toContain("## Instructions");
+    expect(meta.prompt).toContain("## Input");
+    expect(meta.prompt).toContain("Run with [redacted len=10]");
+    expect(meta.prompt).toContain("Authorization: Bearer [redacted]");
+    expect(meta.prompt).toContain("[redacted-session-key]");
+    expect(meta.prompt).not.toContain(apiKey);
+    expect(meta.prompt).not.toContain(sessionKey);
+    expect(meta.prompt).not.toContain("paperclip:company:");
+    expect(meta.prompt).not.toContain(`Authorization: Bearer ${apiKey}`);
+    expect(meta.promptMetrics?.promptChars).toBe(meta.prompt!.length);
+
+    // The request body still carries the raw input; redaction is only for the recorded prompt.
+    expect(body.input).toBe(rawInput);
+  });
+
   it("sends the task brief once on fresh runs and compacts it on stable-session resumes", async () => {
     const description = "Update launch-card.svg and change the CTA to Try Team free.";
     const fullTaskMarkdown = [
