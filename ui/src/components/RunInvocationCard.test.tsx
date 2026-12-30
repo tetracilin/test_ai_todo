@@ -5,9 +5,12 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider } from "../context/ThemeContext";
+import { appendCapped, MAX_LIVE_EVENTS } from "../lib/live-log-buffer";
+import type { HeartbeatRunEvent } from "@paperclipai/shared";
 import {
   formatPromptForDisplay,
   PROMPT_PREVIEW_CHARS,
+  retainAdapterInvokePayload,
   RunInvocationCard,
 } from "../pages/AgentDetail";
 
@@ -178,5 +181,55 @@ describe("RunInvocationCard", () => {
     expect(el.textContent).toContain("/home/a****/projects/workspace");
     expect(el.textContent).not.toContain("alice");
     expect(el.textContent).toContain("tail-marker-secret");
+  });
+
+  it("keeps the adapter.invoke prompt after a long live run drops it from the capped tail", () => {
+    const makeEvent = (
+      seq: number,
+      eventType: string,
+      payload: Record<string, unknown>,
+    ): HeartbeatRunEvent => ({
+      id: seq,
+      companyId: "company-1",
+      runId: "run-1",
+      agentId: "agent-1",
+      seq,
+      eventType,
+      stream: null,
+      level: null,
+      color: null,
+      message: null,
+      payload,
+      createdAt: new Date(),
+    });
+
+    const invokeEvent = makeEvent(1, "adapter.invoke", {
+      adapterType: "codex_local",
+      prompt: "recorded prompt survives the cap",
+    });
+
+    // First render sees the invoke event and retains its payload.
+    let events = appendCapped<HeartbeatRunEvent>([], [invokeEvent], MAX_LIVE_EVENTS);
+    const retained = retainAdapterInvokePayload(null, events);
+    expect(retained).not.toBeNull();
+
+    // A long live run streams past the cap, pushing adapter.invoke out of `events`.
+    const later = Array.from({ length: MAX_LIVE_EVENTS + 25 }, (_, index) =>
+      makeEvent(index + 2, "adapter.stdout", { text: `line ${index}` }),
+    );
+    events = appendCapped(events, later, MAX_LIVE_EVENTS);
+    expect(events.some((event) => event.eventType === "adapter.invoke")).toBe(false);
+
+    // The retained payload still carries the prompt, so the card does not claim
+    // it was not captured.
+    const afterCap = retainAdapterInvokePayload(retained, events);
+    expect(afterCap).toBe(retained);
+    expect(formatPromptForDisplay(afterCap?.prompt, false)).toBe("recorded prompt survives the cap");
+    const html = renderStatic(afterCap);
+    expect(html).toContain("recorded prompt survives the cap");
+    expect(html).not.toContain("Prompt: not captured for this adapter");
+
+    // With no invoke event ever seen, the payload stays null ("not captured").
+    expect(retainAdapterInvokePayload(null, later)).toBeNull();
   });
 });

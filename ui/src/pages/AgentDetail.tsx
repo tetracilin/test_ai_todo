@@ -466,6 +466,21 @@ export function formatPromptForDisplay(prompt: unknown, censorUsernameInLogs: bo
   return JSON.stringify(redacted, null, 2);
 }
 
+/**
+ * Keeps the `adapter.invoke` payload once seen. Live runs cap the retained event
+ * tail at MAX_LIVE_EVENTS, which drops the early invoke event on long runs; the
+ * prompt card must not then claim the adapter captured no prompt.
+ */
+export function retainAdapterInvokePayload(
+  current: Record<string, unknown> | null,
+  events: readonly HeartbeatRunEvent[],
+): Record<string, unknown> | null {
+  if (current !== null) return current;
+  const evt = events.find((e) => e.eventType === "adapter.invoke");
+  if (!evt) return current;
+  return asRecord(evt.payload) ?? null;
+}
+
 export function RunInvocationCard({
   payload,
   censorUsernameInLogs,
@@ -3840,6 +3855,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
 
 function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
   const [events, setEvents] = useState<HeartbeatRunEvent[]>([]);
+  const [adapterInvokeEventPayload, setAdapterInvokeEventPayload] = useState<Record<string, unknown> | null>(null);
   const [logLines, setLogLines] = useState<Array<{ ts: string; stream: "stdout" | "stderr" | "system"; chunk: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [logLoading, setLogLoading] = useState(!!run.logRef);
@@ -3920,6 +3936,16 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
     if (initialEvents) {
       setEvents(initialEvents);
       setLoading(false);
+    }
+  }, [initialEvents]);
+
+  useEffect(() => {
+    setAdapterInvokeEventPayload(null);
+  }, [run.id]);
+
+  useEffect(() => {
+    if (initialEvents) {
+      setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, initialEvents));
     }
   }, [initialEvents]);
 
@@ -4076,6 +4102,7 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
         const newEvents = await heartbeatsApi.events(run.id, maxSeq, 100);
         if (newEvents.length > 0) {
           setEvents((prev) => appendCapped(prev, newEvents, MAX_LIVE_EVENTS));
+          setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, newEvents));
         }
       } catch {
         // ignore polling errors
@@ -4197,6 +4224,10 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
           createdAt: new Date(event.createdAt),
         };
 
+        if (liveEvent.eventType === "adapter.invoke") {
+          setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, [liveEvent]));
+        }
+
         setEvents((prev) => {
           if (prev.some((existing) => existing.seq === seq)) return prev;
           return appendCapped(prev, [liveEvent], MAX_LIVE_EVENTS);
@@ -4234,10 +4265,10 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
     queryFn: () => instanceSettingsApi.getGeneral(),
   }).data?.censorUsernameInLogs === true;
 
-  const adapterInvokePayload = useMemo(() => {
-    const evt = events.find((e) => e.eventType === "adapter.invoke");
-    return redactPathValue(asRecord(evt?.payload ?? null), censorUsernameInLogs);
-  }, [censorUsernameInLogs, events]);
+  const adapterInvokePayload = useMemo(
+    () => redactPathValue(adapterInvokeEventPayload, censorUsernameInLogs),
+    [adapterInvokeEventPayload, censorUsernameInLogs],
+  );
 
   // NOTE: adapter is NOT memoized because external adapters replace their
   // parseStdoutLine asynchronously after dynamic parser loading. Memoizing
