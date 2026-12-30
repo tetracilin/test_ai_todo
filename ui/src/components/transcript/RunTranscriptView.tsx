@@ -498,26 +498,14 @@ function shouldHideNiceModeStderr(text: string): boolean {
   );
 }
 
-/** Latest valid timestamp among two candidates, compared with Date.parse. */
-function latestValidTs(current: string | undefined, candidate: string | undefined): string | undefined {
+/** Pick the earliest or latest valid timestamp, compared with Date.parse. */
+function pickValidTs(current: string | undefined, candidate: string | undefined, wantLatest: boolean): string | undefined {
   if (!candidate) return current;
   const candidateMs = Date.parse(candidate);
   if (!Number.isFinite(candidateMs)) return current;
-  if (!current) return candidate;
-  const currentMs = Date.parse(current);
-  if (!Number.isFinite(currentMs) || candidateMs > currentMs) return candidate;
-  return current;
-}
-
-/** Earliest valid timestamp among two candidates, compared with Date.parse. */
-function earliestValidTs(current: string | undefined, candidate: string | undefined): string | undefined {
-  if (!candidate) return current;
-  const candidateMs = Date.parse(candidate);
-  if (!Number.isFinite(candidateMs)) return current;
-  if (!current) return candidate;
-  const currentMs = Date.parse(current);
-  if (!Number.isFinite(currentMs) || candidateMs < currentMs) return candidate;
-  return current;
+  const currentMs = current ? Date.parse(current) : Number.NaN;
+  if (!Number.isFinite(currentMs)) return candidate;
+  return (wantLatest ? candidateMs > currentMs : candidateMs < currentMs) ? candidate : current;
 }
 
 function groupCommandBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
@@ -541,8 +529,8 @@ function groupCommandBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
 
   for (const block of blocks) {
     if (block.type === "tool" && isCommandTool(block.name, block.input)) {
-      groupTs = groupTs ? earliestValidTs(groupTs, block.ts) ?? groupTs : block.ts;
-      groupEndTs = latestValidTs(groupEndTs, block.endTs);
+      groupTs = groupTs ? pickValidTs(groupTs, block.ts, false) ?? groupTs : block.ts;
+      groupEndTs = pickValidTs(groupEndTs, block.endTs, true);
       pending.push({
         ts: block.ts,
         endTs: block.endTs,
@@ -587,8 +575,8 @@ function groupToolBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
 
   for (const block of blocks) {
     if (block.type === "tool" && !isCommandTool(block.name, block.input)) {
-      groupTs = groupTs ? earliestValidTs(groupTs, block.ts) ?? groupTs : block.ts;
-      groupEndTs = latestValidTs(groupEndTs, block.endTs);
+      groupTs = groupTs ? pickValidTs(groupTs, block.ts, false) ?? groupTs : block.ts;
+      groupEndTs = pickValidTs(groupEndTs, block.endTs, true);
       pending.push({
         ts: block.ts,
         endTs: block.endTs,
