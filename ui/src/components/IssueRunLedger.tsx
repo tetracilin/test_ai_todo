@@ -302,7 +302,7 @@ function isActiveRun(run: Pick<LedgerRun, "status" | "isLive">) {
 }
 
 function runUsageSummary(run: LedgerRun): { tokens: string; cost: string } | null {
-  if (isActiveRun(run)) return null;
+  if (isActiveRun(run) || run.status === "scheduled_retry") return null;
   const usage = asRecord(run.usageJson);
   const result = asRecord(run.resultJson);
   const input = usageNumber(usage, "inputTokens", "input_tokens");

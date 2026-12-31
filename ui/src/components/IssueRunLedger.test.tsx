@@ -656,7 +656,7 @@ describe("IssueRunLedger", () => {
     expect(usage?.textContent).toContain("Cost not reported");
   });
 
-  it("hides tokens and cost for running and queued runs", () => {
+  it("hides tokens and cost for running, queued and scheduled-retry runs", () => {
     renderLedger({
       runs: [
         createRun({
@@ -670,6 +670,14 @@ describe("IssueRunLedger", () => {
           status: "queued",
           startedAt: null,
           finishedAt: null,
+          usageJson: { inputTokens: 500, outputTokens: 100, costUsd: 0.02 },
+        }),
+        createRun({
+          runId: "run-usage-scheduled-retry",
+          status: "scheduled_retry",
+          startedAt: null,
+          finishedAt: null,
+          livenessState: null,
           usageJson: { inputTokens: 500, outputTokens: 100, costUsd: 0.02 },
         }),
       ],
