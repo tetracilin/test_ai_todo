@@ -227,12 +227,25 @@ function readRunIssueId(context: Record<string, unknown> | null) {
 }
 
 const HEARTBEAT_RUN_LIST_ISO_DATE_PATTERN =
-  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
 function readHeartbeatRunListDate(value: unknown, parameter: "from" | "to"): Date | undefined {
   if (value === undefined) return undefined;
   const raw = typeof value === "string" ? value.trim() : "";
-  if (!raw || !HEARTBEAT_RUN_LIST_ISO_DATE_PATTERN.test(raw)) {
+  const match = raw ? HEARTBEAT_RUN_LIST_ISO_DATE_PATTERN.exec(raw) : null;
+  if (!match) {
+    throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
+  }
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarDate.getUTCFullYear() !== year ||
+    calendarDate.getUTCMonth() !== month - 1 ||
+    calendarDate.getUTCDate() !== day
+  ) {
     throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
   }
   const parsed = new Date(raw);
@@ -269,7 +282,7 @@ function readHeartbeatRunListFilters(query: Request["query"]): {
     if (!isUuidLike(raw)) {
       throw unprocessable('Invalid "issueId" filter: expected a UUID.');
     }
-    issueId = raw;
+    issueId = raw.toLowerCase();
   }
 
   const from = readHeartbeatRunListDate(query.from, "from");

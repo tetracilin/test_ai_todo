@@ -649,6 +649,8 @@ describe("agent live run routes", () => {
     ["issueId=not-a-uuid", "issueId"],
     ["from=not-a-date", "from"],
     ["to=2026-13-40", "to"],
+    ["from=2026-02-30", "from"],
+    ["to=2026-02-30", "to"],
   ])("rejects %s with 422 naming the parameter", async (query, parameter) => {
     const res = await requestApp(
       await createApp(),
@@ -658,6 +660,21 @@ describe("agent live run routes", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(String(res.body.error)).toContain(parameter);
     expect(mockHeartbeatService.list).not.toHaveBeenCalled();
+  });
+
+  it("normalizes an uppercase issueId filter to lowercase", async () => {
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl).get(
+        "/api/companies/company-1/heartbeat-runs?issueId=11111111-1111-4111-8111-11111111111A",
+      ),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", undefined, undefined, {
+      summary: false,
+      issueId: "11111111-1111-4111-8111-11111111111a",
+    });
   });
 
   it("rejects another company even when filters are present", async () => {
