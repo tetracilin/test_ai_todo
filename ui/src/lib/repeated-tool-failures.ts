@@ -53,6 +53,16 @@ export function canonicalToolInput(input: unknown): string {
   return canonicalizeValue(input, new WeakSet<object>());
 }
 
+const VOLATILE_INPUT_KEYS = new Set(["id", "toolCallId", "toolUseId", "callId", "status", "text"]);
+
+/** Drop per-call ids and status-update fields so retries of one call compare equal. */
+function comparableToolInput(name: string, input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const record = input as Record<string, unknown>;
+  if (name === "command_execution" && "command" in record) return { command: record.command };
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !VOLATILE_INPUT_KEYS.has(key)));
+}
+
 /** Merge a streamed tool_call status update into the input captured so far. */
 function mergeToolInput(previous: unknown, incoming: unknown): unknown {
   if (incoming === null || incoming === undefined) return previous;
@@ -107,7 +117,7 @@ export function findRepeatedToolFailures(
   const counts = new Map<string, { name: string; count: number }>();
   for (const [toolUseId, call] of callsByToolUseId) {
     if (resultIsErrorByToolUseId.get(toolUseId) !== true) continue;
-    const key = `${call.name}\u0000${canonicalToolInput(call.input)}`;
+    const key = `${call.name}\u0000${canonicalToolInput(comparableToolInput(call.name, call.input))}`;
     const existing = counts.get(key);
     if (existing) existing.count += 1;
     else counts.set(key, { name: call.name, count: 1 });

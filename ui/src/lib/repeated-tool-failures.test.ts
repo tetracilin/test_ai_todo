@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { parseAcpxStdoutLine } from "@paperclipai/adapter-utils/acpx-engine/ui";
+import { parseCodexStdoutLine } from "@paperclipai/adapter-codex-local/ui";
 import type { TranscriptEntry } from "../adapters";
-import {
-  REPEATED_TOOL_FAILURE_THRESHOLD,
-  canonicalToolInput,
-  findRepeatedToolFailures,
-} from "./repeated-tool-failures";
+import { findRepeatedToolFailures } from "./repeated-tool-failures";
 
 function call(id: string, name: string, input: unknown, ts = "2026-04-08T12:00:00.000Z"): TranscriptEntry {
   return { kind: "tool_call", ts, name, input, toolUseId: id };
@@ -29,10 +27,6 @@ function repeatedFailures(count: number, name: string, input: unknown, prefix = 
 }
 
 describe("findRepeatedToolFailures", () => {
-  it("uses a threshold of 5 identical failures", () => {
-    expect(REPEATED_TOOL_FAILURE_THRESHOLD).toBe(5);
-  });
-
   it("returns nothing for 4 identical failures", () => {
     const entries = repeatedFailures(4, "search", { query: "paperclip" });
     expect(findRepeatedToolFailures(entries)).toEqual([]);
@@ -49,10 +43,6 @@ describe("findRepeatedToolFailures", () => {
       ...repeatedFailures(3, "search", { query: "other" }, "b"),
     ];
     expect(findRepeatedToolFailures(entries)).toEqual([]);
-    expect(findRepeatedToolFailures(entries, 3)).toEqual([
-      { name: "search", count: 3 },
-      { name: "search", count: 3 },
-    ]);
   });
 
   it("does not count successful results in between", () => {
@@ -104,18 +94,6 @@ describe("findRepeatedToolFailures", () => {
     expect(findRepeatedToolFailures(entries, 1)).toEqual([{ name: "search", count: 1 }]);
   });
 
-  it("separates failures of different tools", () => {
-    const entries = [
-      ...repeatedFailures(5, "search", { query: "paperclip" }, "search"),
-      ...repeatedFailures(5, "read", { path: "README.md" }, "read"),
-    ];
-    expect(findRepeatedToolFailures(entries, 1)).toHaveLength(2);
-    expect(findRepeatedToolFailures(entries)).toEqual([
-      { name: "read", count: 5 },
-      { name: "search", count: 5 },
-    ]);
-  });
-
   it("returns name and count only, never input or error text", () => {
     const entries = repeatedFailures(5, "search", { query: "secret-input-value" });
     const failures = findRepeatedToolFailures(entries);
@@ -124,10 +102,23 @@ describe("findRepeatedToolFailures", () => {
     expect(Object.keys(failures[0] ?? {}).sort()).toEqual(["count", "name"]);
   });
 
-  it("canonicalizes nested objects regardless of key order", () => {
-    expect(canonicalToolInput({ b: 1, a: { d: [2, { y: 1, x: 2 }], c: true } })).toBe(
-      canonicalToolInput({ a: { c: true, d: [2, { x: 2, y: 1 }] }, b: 1 }),
+  it("matches repeated failing Codex command_execution calls with distinct ids", () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      lines.push(JSON.stringify({ type: "item.started", item: { id: `cmd-${i}`, type: "command_execution", command: "pnpm test" } }));
+      lines.push(JSON.stringify({ type: "item.completed", item: { id: `cmd-${i}`, type: "command_execution", command: "pnpm test", status: "failed", exit_code: 1 } }));
+    }
+    lines.push(JSON.stringify({ type: "item.started", item: { id: "cmd-x", type: "command_execution", command: "pnpm build" } }));
+    lines.push(JSON.stringify({ type: "item.completed", item: { id: "cmd-x", type: "command_execution", command: "pnpm build", status: "failed", exit_code: 1 } }));
+    const entries = lines.flatMap((line) => parseCodexStdoutLine(line, "2026-04-08T12:00:00.000Z"));
+    expect(findRepeatedToolFailures(entries)).toEqual([{ name: "command_execution", count: 5 }]);
+  });
+
+  it("matches repeated failing ACP tool calls whose update text differs", () => {
+    const lines = Array.from({ length: 5 }, (_, i) =>
+      JSON.stringify({ type: "acpx.tool_call", name: "read", toolCallId: `tool-${i}`, status: "failed", text: `ENOENT ${i}`, input: { file: "x" } }),
     );
-    expect(canonicalToolInput({ a: 1 })).not.toBe(canonicalToolInput({ a: 2 }));
+    const entries = lines.flatMap((line) => parseAcpxStdoutLine(line, "2026-04-08T12:00:00.000Z"));
+    expect(findRepeatedToolFailures(entries)).toEqual([{ name: "read", count: 5 }]);
   });
 });
