@@ -1,14 +1,18 @@
-# Collabora Online (CODE), the server behind the Word and Excel editor. One per host.
+# Collabora Online (CODE), the server behind the Word and Excel editor.
 #
-# It listens on 127.0.0.1:9980 only. Browsers reach it through Tailscale:
+# One server per app: it takes files from one app only. Give each its own project name and port.
+# The defaults are for staging (pbtm.t3work.cloud). The beta site has its own copy in
+# /srv/t3-office: project t3-office, port 9980, https port 8444. Do not reuse those.
+#
+# It listens on 127.0.0.1:9990 only. Browsers reach it through Tailscale:
 #   docker compose -f deploy/office/compose.yaml up -d
-#   tailscale serve --bg --https=8444 http://127.0.0.1:9980
-# Undo: tailscale serve --https=8444 off; docker compose -f deploy/office/compose.yaml down
+#   tailscale serve --bg --https=8445 http://127.0.0.1:9990
+# Undo: tailscale serve --https=8445 off; docker compose -f deploy/office/compose.yaml down
 #
 # Host networking lets it call the app back on the tailnet address; net.listen=loopback
 # keeps it off every other address. It stores no documents: each save goes to the app.
 # The admin console is off, so there is no password to keep.
-name: t3-office
+name: t3-office-staging
 
 services:
   collabora:
@@ -21,6 +25,7 @@ services:
       extra_params: >-
         --o:ssl.enable=false
         --o:ssl.termination=${OFFICE_TLS_IN_FRONT:-true}
+        --port=${OFFICE_PORT:-9990}
         --o:net.listen=loopback
         --o:net.proto=IPv4
         --o:admin_console.enable=false

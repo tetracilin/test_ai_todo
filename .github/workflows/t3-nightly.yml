@@ -213,7 +213,7 @@ jobs:
           # Word and Excel editor. Turn it on with the variable OFFICE_EDITOR_ENABLED=true on the
           # `staging` GitHub Environment, after deploy/office/compose.yaml runs on the host.
           PAPERCLIP_WOPI_STAGING_ENABLED: ${{ vars.OFFICE_EDITOR_ENABLED || 'false' }}
-          PAPERCLIP_WOPI_EDITOR_ORIGIN: https://hostinger-kvm8-host.tail9831b.ts.net:8444
+          PAPERCLIP_WOPI_EDITOR_ORIGIN: https://hostinger-kvm8-host.tail9831b.ts.net:8445
           PAPERCLIP_WOPI_CALLBACK_ORIGIN: http://100.103.41.112:33130
           # deploy/compose.yaml's secrets: block reads these two *_FILE vars,
           # not SECRETS_DIR directly — without them it falls back to a
