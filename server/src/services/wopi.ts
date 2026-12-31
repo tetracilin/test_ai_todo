@@ -10,7 +10,10 @@ const DEFAULT_WOPI_STAGING_CALLBACK_ORIGIN = "https://hostinger-kvm8-host.tail98
 export const WOPI_EDITOR_ORIGIN = process.env.PAPERCLIP_WOPI_EDITOR_ORIGIN?.trim() || DEFAULT_WOPI_EDITOR_ORIGIN;
 export const WOPI_STAGING_CALLBACK_ORIGIN =
   process.env.PAPERCLIP_WOPI_CALLBACK_ORIGIN?.trim() || DEFAULT_WOPI_STAGING_CALLBACK_ORIGIN;
-const DEFAULT_SESSION_TTL_MS = 10 * 60 * 1000;
+// The editor cannot renew its token, so the session must outlast a working day of editing;
+// saves after the end are refused and lost. A token opens one artifact, for one user, and
+// lives in memory only.
+export const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 export type WopiDocumentFormat = "docx" | "xlsx";
 export type WopiLock = { value: string; expiresAt: number };
