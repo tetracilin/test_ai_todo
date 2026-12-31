@@ -13,6 +13,7 @@ import {
   DEFAULT_TAILSCALE_HTTPS_EXPOSURE,
   deriveViteHmrPort,
   forceLoopbackBindInCommand,
+  isAllowedRuntimeExposurePort,
   isRuntimeExposureAppPort,
   listWorkspaceServiceCommandDefinitions,
   RUNTIME_EXPOSURE_BIND_HOST,
@@ -4564,6 +4565,10 @@ export async function allocateRuntimeServicePort(overrides?: {
   for (let attempt = 0; attempt < PORT_ALLOCATION_ATTEMPTS; attempt += 1) {
     const candidate = await probe();
     lastCandidate = candidate;
+    // Dedicated app/HMR ranges belong to managed HTTPS exposure. An ordinary
+    // auto-port service must not be allocated there: startup drift detection
+    // rightfully treats a live listener in either range as exposure state.
+    if (isAllowedRuntimeExposurePort(candidate)) continue;
     if (!reservePortIfFree(candidate)) continue;
     const ownerPid = await portOwnerLookup(candidate);
     if (!ownerPid) return candidate;

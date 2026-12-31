@@ -14,6 +14,7 @@ import {
   runDetailRefetchIntervalMs,
   shouldPollRunShellLog,
   syncAgentRouteAfterRename,
+  syncSavedAgentDetail,
 } from "./AgentDetail";
 
 describe("agent detail tabs", () => {
@@ -130,6 +131,64 @@ describe("runDetailRefetchIntervalMs", () => {
     expect(runDetailRefetchIntervalMs("queued")).toBe(5_000);
     expect(runDetailRefetchIntervalMs("running")).toBe(15_000);
     expect(runDetailRefetchIntervalMs("succeeded")).toBe(false);
+  });
+});
+
+describe("saved agent configuration", () => {
+  it("saves Claude CLI settings and shows them after agent detail reload", async () => {
+    const queryClient = new QueryClient();
+    const staleAgent = {
+      id: "agent-1",
+      companyId: "company-1",
+      name: "Claude Engineer",
+      urlKey: "claude-engineer",
+      adapterType: "claude_local",
+      adapterConfig: { engine: "acp", chrome: false, maxTurnsPerRun: 20 },
+      access: { canAssignTasks: true, taskAssignSource: "explicit_grant" },
+      chainOfCommand: [{ id: "manager-1", name: "Manager" }],
+    };
+    const savedAgent = {
+      id: staleAgent.id,
+      companyId: staleAgent.companyId,
+      name: staleAgent.name,
+      urlKey: staleAgent.urlKey,
+      adapterType: staleAgent.adapterType,
+      adapterConfig: { engine: "cli", chrome: true, maxTurnsPerRun: 80 },
+    };
+    const routeQuery = [...queryKeys.agents.detail("claude-engineer"), "company-1"] as const;
+    const otherCompanyRouteQuery = [...queryKeys.agents.detail("claude-engineer"), "company-2"] as const;
+    const otherCompanyAgent = { ...staleAgent, id: "agent-2", companyId: "company-2" };
+
+    queryClient.setQueryData(routeQuery, staleAgent);
+    queryClient.setQueryData(queryKeys.agents.detail("agent-1"), staleAgent);
+    queryClient.setQueryData(otherCompanyRouteQuery, otherCompanyAgent);
+
+    // Save mutation returns the changed Claude CLI config. The route query is
+    // name-keyed, while the mutation is id-keyed, so both variants must receive
+    // the saved response before the page can render it.
+    syncSavedAgentDetail(queryClient, savedAgent);
+
+    expect(queryClient.getQueryData<typeof staleAgent>(routeQuery)).toMatchObject({
+      adapterConfig: { engine: "cli", chrome: true, maxTurnsPerRun: 80 },
+      access: staleAgent.access,
+      chainOfCommand: staleAgent.chainOfCommand,
+    });
+    expect(queryClient.getQueryData(otherCompanyRouteQuery)).toEqual(otherCompanyAgent);
+
+    await queryClient.fetchQuery({
+      queryKey: routeQuery,
+      queryFn: async () => ({
+        ...savedAgent,
+        access: staleAgent.access,
+        chainOfCommand: staleAgent.chainOfCommand,
+      }),
+    });
+
+    expect(queryClient.getQueryData<typeof staleAgent>(routeQuery)).toMatchObject({
+      adapterConfig: { engine: "cli", chrome: true, maxTurnsPerRun: 80 },
+      access: staleAgent.access,
+      chainOfCommand: staleAgent.chainOfCommand,
+    });
   });
 });
 

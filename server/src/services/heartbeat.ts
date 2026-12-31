@@ -19192,10 +19192,27 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       companyId: string,
       agentId?: string,
       limit?: number,
-      options: { summary?: boolean } = {},
+      options: {
+        summary?: boolean;
+        status?: string[];
+        issueId?: string;
+        from?: Date;
+        to?: Date;
+      } = {},
     ) => {
       const safeForLegacyEncoding = await hasUnsafeTextProjectionDatabase();
       const summary = options.summary === true;
+      const conditions = [eq(heartbeatRuns.companyId, companyId)];
+      if (agentId) conditions.push(eq(heartbeatRuns.agentId, agentId));
+      if (options.status && options.status.length > 0) {
+        conditions.push(inArray(heartbeatRuns.status, options.status));
+      }
+      if (options.issueId) {
+        // Same expression as the heartbeat_runs_company_ctx_issue_created_idx index.
+        conditions.push(sql`(${heartbeatRuns.contextSnapshot} ->> 'issueId') = ${options.issueId}`);
+      }
+      if (options.from) conditions.push(gte(heartbeatRuns.createdAt, options.from));
+      if (options.to) conditions.push(lte(heartbeatRuns.createdAt, options.to));
       const query = db
         .select(
           summary
@@ -19216,11 +19233,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               },
         )
         .from(heartbeatRuns)
-        .where(
-          agentId
-            ? and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.agentId, agentId))
-            : eq(heartbeatRuns.companyId, companyId),
-        )
+        .where(and(...conditions))
         .orderBy(desc(heartbeatRuns.createdAt));
 
       const rows = limit ? await query.limit(limit) : await query;

@@ -14,6 +14,18 @@ Bridge never selects Paperclip project or user ID. Server resolves linked actor 
 
 All command replies are ephemeral. Logs exclude command bodies, message content, attachment names, credentials, link codes, and HTTP response bodies.
 
+## Account link
+
+`/paperclip link code:<code>`
+
+The user creates a one-time code in Paperclip Account Settings, then runs this command (or `/paperclip link` and Discord asks for the `code` option). The bridge sends the code, the Discord user id, and the guild id to:
+
+`POST /api/integrations/discord/link-codes/consume`
+
+The reply is ephemeral (visible only to the invoking user) and confirms that the Discord account is connected. An invalid, already used, or expired code, or a Discord account already linked to a different Paperclip user, gets a reply that says what to do next. The code is never logged and never repeated in a reply.
+
+Run `npm run register-commands` once after updating the bridge, so Discord registers the new `/paperclip link` subcommand.
+
 ## Direct messages (WP-0 pilot, F-DM-2)
 
 Gateway requests `Guilds`, `DirectMessages`, and the privileged `MessageContent` intent. Turn on **Message Content Intent** under Bot → Privileged Gateway Intents in the Discord Developer Portal. A bot in fewer than 100 servers needs no review for it. Without it, DMs arrive with empty content.
