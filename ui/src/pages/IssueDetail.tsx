@@ -2665,8 +2665,13 @@ export function IssueDetail() {
     },
   });
   const handleIssuePropertiesUpdate = useCallback((data: Record<string, unknown>) => {
-    updateIssue.mutate(data);
-  }, [updateIssue.mutate]);
+    // Return the promise so async callers (Approve dialog) can show failures.
+    // Attach a no-op catch so fire-and-forget property edits do not surface as
+    // unhandled rejections; updateIssue.onError still rolls back and toasts.
+    const pending = updateIssue.mutateAsync(data);
+    pending.catch(() => {});
+    return pending;
+  }, [updateIssue.mutateAsync]);
 
   const updateChildIssue = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => issuesApi.update(id, data),
@@ -5718,7 +5723,7 @@ export function IssueDetail() {
                 issue={issue}
                 childIssues={childIssues}
                 onAddSubIssue={openNewSubIssue}
-                onUpdate={(data) => updateIssue.mutate(data)}
+                onUpdate={handleIssuePropertiesUpdate}
                 inline
                 hasActiveRun={resolvedHasActiveRun}
                 externalObjects={externalObjectsState.isEnabled ? externalObjectsState.groups : undefined}

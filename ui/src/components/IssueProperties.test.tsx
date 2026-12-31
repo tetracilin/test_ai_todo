@@ -2528,6 +2528,229 @@ describe("IssueProperties", () => {
     act(() => root.unmount());
   });
 
+  const approveDialogTextarea = () =>
+    document.getElementById("approve-comment-issue-1") as HTMLTextAreaElement | null;
+  const taskTwoApproveTextarea = () =>
+    document.getElementById("approve-comment-issue-2") as HTMLTextAreaElement | null;
+  const findButtonByText = (text: string) =>
+    Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.trim() === text);
+  const approveProps = (
+    onUpdate: ComponentProps<typeof IssueProperties>["onUpdate"],
+    options: { overrides?: Partial<Issue>; stage?: "review" | "approval"; participantId?: string } = {},
+  ): ComponentProps<typeof IssueProperties> => ({
+    issue: createIssue({
+      status: "in_review",
+      executionState: createExecutionState({
+        status: "pending",
+        currentStageType: options.stage ?? "review",
+        currentParticipant: { type: "user", userId: options.participantId ?? "user-1", agentId: null },
+        lastDecisionOutcome: null,
+      }),
+      ...options.overrides,
+    }),
+    childIssues: [],
+    onUpdate,
+  });
+  const clickButton = async (text: string) => {
+    await act(async () => {
+      findButtonByText(text)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  };
+  const typeApproveComment = async (element: HTMLTextAreaElement | null, text: string) => {
+    expect(element).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(element!, text);
+      element!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const rerenderTask = async (
+    root: ReturnType<typeof renderPropertiesWithQueryClient>["root"],
+    queryClient: QueryClient,
+    props: ComponentProps<typeof IssueProperties>,
+  ) => {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueProperties {...props} />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+  };
+
+  it("lets the pending stage participant approve with a comment in one request", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const root = renderProperties(container, approveProps(onUpdate));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).not.toBeNull();
+    });
+    await typeApproveComment(approveDialogTextarea(), "Looks good to me");
+    await clickButton("Confirm");
+    await flush();
+
+    expect(onUpdate).toHaveBeenCalledWith({ status: "done", comment: "Looks good to me" });
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).toBeNull();
+    });
+    act(() => root.unmount());
+  });
+
+  it("approves with the default comment when the comment is left empty", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const root = renderProperties(container, approveProps(onUpdate, { stage: "approval" }));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(findButtonByText("Confirm")).not.toBeUndefined();
+    });
+    await clickButton("Confirm");
+    await flush();
+
+    expect(onUpdate).toHaveBeenCalledWith({ status: "done", comment: "Approved." });
+    act(() => root.unmount());
+  });
+
+  it("hides the Approve button from users who are not the current participant", async () => {
+    const onUpdate = vi.fn();
+    const root = renderProperties(container, approveProps(onUpdate, { participantId: "user-2" }));
+    await flush();
+
+    expect(findButtonByText("Approve")).toBeUndefined();
+    expect(onUpdate).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it("keeps the Approve dialog open with the text and shows the error when the request fails", async () => {
+    let rejectUpdate!: (error: Error) => void;
+    const onUpdate = vi.fn().mockImplementation(
+      () => new Promise<void>((_resolve, reject) => { rejectUpdate = reject; }),
+    );
+    const root = renderProperties(container, approveProps(onUpdate));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).not.toBeNull();
+    });
+    await typeApproveComment(approveDialogTextarea(), "Keep this text");
+    await clickButton("Confirm");
+    await flush();
+
+    expect(findButtonByText("Confirm")!.disabled).toBe(true);
+    await act(async () => {
+      rejectUpdate(new Error("Approval comment rejected"));
+    });
+    await flush();
+
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Approval comment rejected");
+    expect(approveDialogTextarea()?.value).toBe("Keep this text");
+    expect(findButtonByText("Confirm")?.disabled ?? true).toBe(false);
+    act(() => root.unmount());
+  });
+
+  it("clears the approval draft when the component switches to another task", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const taskProps = (id: string, identifier: string) =>
+      approveProps(onUpdate, { overrides: { id, identifier } });
+    const { root, queryClient } = renderPropertiesWithQueryClient(container, taskProps("issue-1", "PAP-1"));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).not.toBeNull();
+    });
+    await typeApproveComment(approveDialogTextarea(), "Draft meant for task one");
+    await rerenderTask(root, queryClient, taskProps("issue-2", "PAP-2"));
+
+    expect(approveDialogTextarea()).toBeNull();
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(taskTwoApproveTextarea()).not.toBeNull();
+    });
+    expect(taskTwoApproveTextarea()!.value).toBe("");
+    act(() => root.unmount());
+  });
+
+  it("ignores a late approval response from the previous task", async () => {
+    let resolveFirstUpdate!: () => void;
+    const onUpdate = vi.fn().mockImplementation(
+      () => new Promise<void>((resolve) => { resolveFirstUpdate = resolve; }),
+    );
+    const taskProps = (id: string, identifier: string) =>
+      approveProps(onUpdate, { overrides: { id, identifier } });
+    const { root, queryClient } = renderPropertiesWithQueryClient(container, taskProps("issue-1", "PAP-1"));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(findButtonByText("Confirm")).not.toBeUndefined();
+    });
+    await clickButton("Confirm");
+    await flush();
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+
+    await rerenderTask(root, queryClient, taskProps("issue-2", "PAP-2"));
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(taskTwoApproveTextarea()).not.toBeNull();
+    });
+    await typeApproveComment(taskTwoApproveTextarea(), "Draft for task two");
+    await act(async () => {
+      resolveFirstUpdate();
+    });
+    await flush();
+
+    expect(taskTwoApproveTextarea()?.value).toBe("Draft for task two");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(findButtonByText("Confirm")?.disabled ?? true).toBe(false);
+    act(() => root.unmount());
+  });
+
+  it("ignores a late approval failure from the previous task", async () => {
+    let rejectFirstUpdate!: (error: Error) => void;
+    const onUpdate = vi.fn().mockImplementation(
+      () => new Promise<void>((_resolve, reject) => { rejectFirstUpdate = reject; }),
+    );
+    const taskProps = (id: string, identifier: string) =>
+      approveProps(onUpdate, { overrides: { id, identifier } });
+    const { root, queryClient } = renderPropertiesWithQueryClient(container, taskProps("issue-1", "PAP-1"));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(findButtonByText("Confirm")).not.toBeUndefined();
+    });
+    await clickButton("Confirm");
+    await flush();
+
+    await rerenderTask(root, queryClient, taskProps("issue-2", "PAP-2"));
+    await clickButton("Approve");
+    await waitForAssertion(() => {
+      expect(taskTwoApproveTextarea()).not.toBeNull();
+    });
+    await typeApproveComment(taskTwoApproveTextarea(), "Draft for task two");
+    await act(async () => {
+      rejectFirstUpdate(new Error("Stale task failure"));
+    });
+    await flush();
+
+    expect(taskTwoApproveTextarea()?.value).toBe("Draft for task two");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(findButtonByText("Confirm")?.disabled ?? true).toBe(false);
+    act(() => root.unmount());
+  });
+
   it("renders monitor controls and clears an existing monitor", async () => {
     const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(new Date("2026-04-11T10:00:00.000Z").getTime());
     const onUpdate = vi.fn();

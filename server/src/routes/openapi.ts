@@ -4528,8 +4528,19 @@ registry.registerPath({
   path: "/api/companies/{companyId}/heartbeat-runs",
   tags: ["runs"],
   summary: "List heartbeat runs for a company",
-  request: { params: z.object({ companyId: z.string() }) },
-  responses: { 200: r.ok(), 401: r.unauthorized },
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({
+      agentId: z.string().guid().optional(),
+      limit: z.coerce.number().int().min(1).max(1000).optional(),
+      summary: z.enum(["true", "1"]).optional(),
+      status: z.string().optional().describe("Comma-separated run statuses to include."),
+      issueId: z.string().guid().optional().describe("Only runs whose context snapshot names this issue."),
+      from: z.string().optional().describe("ISO 8601 date or datetime, inclusive lower bound on createdAt."),
+      to: z.string().optional().describe("ISO 8601 date or datetime, inclusive upper bound on createdAt."),
+    }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 422: r.unprocessable },
 });
 
 registry.registerPath({
