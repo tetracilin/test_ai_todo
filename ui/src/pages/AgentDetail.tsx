@@ -422,38 +422,144 @@ export function runDetailRefetchIntervalMs(status: HeartbeatRun["status"]): 5000
   return false;
 }
 
+export const PROMPT_PREVIEW_CHARS = 600;
+
+const PROMPT_METRIC_LABELS: Record<string, string> = {
+  promptChars: "Prompt characters",
+  instructionsChars: "Instructions characters",
+  bootstrapPromptChars: "Bootstrap prompt characters",
+  wakePromptChars: "Wake prompt characters",
+  sessionHandoffChars: "Session handoff characters",
+  taskContextChars: "Task context characters",
+  runtimeNoteChars: "Runtime note characters",
+  heartbeatPromptChars: "Heartbeat prompt characters",
+};
+
+function promptMetricLabel(key: string): string {
+  const known = PROMPT_METRIC_LABELS[key];
+  if (known) return known;
+  const humanized = key
+    .replace(/Chars$/, " characters")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase()
+    .trim();
+  return humanized ? humanized.charAt(0).toUpperCase() + humanized.slice(1) : key;
+}
+
+export function formatPromptForDisplay(prompt: unknown, censorUsernameInLogs: boolean): string | null {
+  if (prompt === undefined || prompt === null) return null;
+  if (typeof prompt === "string") {
+    const redacted = redactPathText(prompt, censorUsernameInLogs);
+    return redacted.trim().length > 0 ? redacted : null;
+  }
+  const redacted = redactPathValue(prompt, censorUsernameInLogs);
+  if (Array.isArray(redacted) && redacted.length === 0) return null;
+  if (
+    typeof redacted === "object"
+    && redacted !== null
+    && !Array.isArray(redacted)
+    && Object.keys(redacted).length === 0
+  ) {
+    return null;
+  }
+  return JSON.stringify(redacted, null, 2);
+}
+
+/**
+ * Keeps the `adapter.invoke` payload once seen. Live runs cap the retained event
+ * tail at MAX_LIVE_EVENTS, which drops the early invoke event on long runs; the
+ * prompt card must not then claim the adapter captured no prompt.
+ */
+export function retainAdapterInvokePayload(
+  current: Record<string, unknown> | null,
+  events: readonly HeartbeatRunEvent[],
+): Record<string, unknown> | null {
+  if (current !== null) return current;
+  const evt = events.find((e) => e.eventType === "adapter.invoke");
+  if (!evt) return current;
+  return asRecord(evt.payload) ?? null;
+}
+
 export function RunInvocationCard({
   payload,
   censorUsernameInLogs,
 }: {
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> | null;
   censorUsernameInLogs: boolean;
 }) {
+  const [showFullPrompt, setShowFullPrompt] = useState(false);
+  const record = payload ?? {};
   const rawCommandLine = [
-    typeof payload.command === "string" ? payload.command : null,
-    ...(Array.isArray(payload.commandArgs)
-      ? payload.commandArgs.filter((value): value is string => typeof value === "string")
+    typeof record.command === "string" ? record.command : null,
+    ...(Array.isArray(record.commandArgs)
+      ? record.commandArgs.filter((value): value is string => typeof value === "string")
       : []),
   ]
     .filter((value): value is string => Boolean(value))
     .join(" ");
   const commandLine = rawCommandLine ? redactCommandText(rawCommandLine, censorUsernameInLogs) : "";
 
+  const promptText = formatPromptForDisplay(record.prompt, censorUsernameInLogs);
+  const isLongPrompt = promptText !== null && promptText.length > PROMPT_PREVIEW_CHARS;
+  const displayedPrompt = promptText === null
+    ? null
+    : isLongPrompt && !showFullPrompt
+      ? `${promptText.slice(0, PROMPT_PREVIEW_CHARS)}…`
+      : promptText;
+
+  const promptMetrics = record.promptMetrics;
+  const metricEntries = promptMetrics && typeof promptMetrics === "object" && !Array.isArray(promptMetrics)
+    ? Object.entries(promptMetrics as Record<string, unknown>).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]),
+      )
+    : [];
+
   const hasAdvancedDetails =
     commandLine.length > 0
-    || (Array.isArray(payload.commandNotes) && payload.commandNotes.length > 0)
-    || payload.prompt !== undefined
-    || payload.context !== undefined
-    || payload.env !== undefined;
+    || (Array.isArray(record.commandNotes) && record.commandNotes.length > 0)
+    || record.context !== undefined
+    || record.env !== undefined;
 
   return (
     <div className="rounded-lg border border-border bg-background/60 p-3 space-y-2">
       <div className="text-xs font-medium text-muted-foreground">Invocation</div>
-      {typeof payload.adapterType === "string" && (
-        <div className="text-xs"><span className="text-muted-foreground">Adapter: </span>{payload.adapterType}</div>
+      {typeof record.adapterType === "string" && (
+        <div className="text-xs"><span className="text-muted-foreground">Adapter: </span>{record.adapterType}</div>
       )}
-      {typeof payload.cwd === "string" && (
-        <div className="text-xs break-all"><span className="text-muted-foreground">Working dir: </span><span className="font-mono">{payload.cwd}</span></div>
+      {typeof record.cwd === "string" && (
+        <div className="text-xs break-all"><span className="text-muted-foreground">Working dir: </span><span className="font-mono">{record.cwd}</span></div>
+      )}
+      {promptText === null ? (
+        <div className="text-xs text-muted-foreground">Prompt: not captured for this adapter</div>
+      ) : (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-medium text-muted-foreground">Prompt</div>
+            <div className="text-xs text-muted-foreground">{promptText.length} characters</div>
+          </div>
+          {metricEntries.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {metricEntries.map(([key, value]) => (
+                <span key={key}>
+                  {promptMetricLabel(key)}: <span className="text-foreground">{value}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
+            {displayedPrompt}
+          </pre>
+          {isLongPrompt && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground underline"
+              onClick={() => setShowFullPrompt((current) => !current)}
+            >
+              {showFullPrompt ? "Show shortened prompt" : `Show full prompt (${promptText.length} characters)`}
+            </button>
+          )}
+        </div>
       )}
       {hasAdvancedDetails && (
         <Collapsible>
@@ -468,11 +574,11 @@ export function RunInvocationCard({
                 <span className="font-mono">{commandLine}</span>
               </div>
             )}
-            {Array.isArray(payload.commandNotes) && payload.commandNotes.length > 0 && (
+            {Array.isArray(record.commandNotes) && record.commandNotes.length > 0 && (
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Command notes</div>
                 <ul className="list-disc pl-5 space-y-1">
-                  {payload.commandNotes
+                  {record.commandNotes
                     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
                     .map((note, idx) => (
                       <li key={`${idx}-${note}`} className="text-xs break-all font-mono">
@@ -482,29 +588,19 @@ export function RunInvocationCard({
                 </ul>
               </div>
             )}
-            {payload.prompt !== undefined && (
-              <div>
-                <div className="text-xs text-muted-foreground mb-1">Prompt</div>
-                <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
-                  {typeof payload.prompt === "string"
-                    ? redactPathText(payload.prompt, censorUsernameInLogs)
-                    : JSON.stringify(redactPathValue(payload.prompt, censorUsernameInLogs), null, 2)}
-                </pre>
-              </div>
-            )}
-            {payload.context !== undefined && (
+            {record.context !== undefined && (
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Context</div>
                 <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
-                  {JSON.stringify(redactPathValue(payload.context, censorUsernameInLogs), null, 2)}
+                  {JSON.stringify(redactPathValue(record.context, censorUsernameInLogs), null, 2)}
                 </pre>
               </div>
             )}
-            {payload.env !== undefined && (
+            {record.env !== undefined && (
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Environment</div>
                 <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
-                  {formatEnvForDisplay(payload.env, censorUsernameInLogs)}
+                  {formatEnvForDisplay(record.env, censorUsernameInLogs)}
                 </pre>
               </div>
             )}
@@ -3759,6 +3855,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
 
 function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
   const [events, setEvents] = useState<HeartbeatRunEvent[]>([]);
+  const [adapterInvokeEventPayload, setAdapterInvokeEventPayload] = useState<Record<string, unknown> | null>(null);
   const [logLines, setLogLines] = useState<Array<{ ts: string; stream: "stdout" | "stderr" | "system"; chunk: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [logLoading, setLogLoading] = useState(!!run.logRef);
@@ -3839,6 +3936,16 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
     if (initialEvents) {
       setEvents(initialEvents);
       setLoading(false);
+    }
+  }, [initialEvents]);
+
+  useEffect(() => {
+    setAdapterInvokeEventPayload(null);
+  }, [run.id]);
+
+  useEffect(() => {
+    if (initialEvents) {
+      setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, initialEvents));
     }
   }, [initialEvents]);
 
@@ -3995,6 +4102,7 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
         const newEvents = await heartbeatsApi.events(run.id, maxSeq, 100);
         if (newEvents.length > 0) {
           setEvents((prev) => appendCapped(prev, newEvents, MAX_LIVE_EVENTS));
+          setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, newEvents));
         }
       } catch {
         // ignore polling errors
@@ -4116,6 +4224,10 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
           createdAt: new Date(event.createdAt),
         };
 
+        if (liveEvent.eventType === "adapter.invoke") {
+          setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, [liveEvent]));
+        }
+
         setEvents((prev) => {
           if (prev.some((existing) => existing.seq === seq)) return prev;
           return appendCapped(prev, [liveEvent], MAX_LIVE_EVENTS);
@@ -4153,10 +4265,10 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
     queryFn: () => instanceSettingsApi.getGeneral(),
   }).data?.censorUsernameInLogs === true;
 
-  const adapterInvokePayload = useMemo(() => {
-    const evt = events.find((e) => e.eventType === "adapter.invoke");
-    return redactPathValue(asRecord(evt?.payload ?? null), censorUsernameInLogs);
-  }, [censorUsernameInLogs, events]);
+  const adapterInvokePayload = useMemo(
+    () => redactPathValue(adapterInvokeEventPayload, censorUsernameInLogs),
+    [adapterInvokeEventPayload, censorUsernameInLogs],
+  );
 
   // NOTE: adapter is NOT memoized because external adapters replace their
   // parseStdoutLine asynchronously after dynamic parser loading. Memoizing
@@ -4190,7 +4302,12 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
   }
 
   if (events.length === 0 && logLines.length === 0 && !logError) {
-    return <p className="text-xs text-muted-foreground">No log events.</p>;
+    return (
+      <div className="space-y-3">
+        <RunInvocationCard payload={null} censorUsernameInLogs={censorUsernameInLogs} />
+        <p className="text-xs text-muted-foreground">No log events.</p>
+      </div>
+    );
   }
 
   const levelColors: Record<string, string> = {
@@ -4211,9 +4328,7 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
         operations={workspaceOperations}
         censorUsernameInLogs={censorUsernameInLogs}
       />
-      {adapterInvokePayload && (
-        <RunInvocationCard payload={adapterInvokePayload} censorUsernameInLogs={censorUsernameInLogs} />
-      )}
+      <RunInvocationCard payload={adapterInvokePayload} censorUsernameInLogs={censorUsernameInLogs} />
 
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">
