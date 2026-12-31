@@ -12,7 +12,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { queryKeys } from "../lib/queryKeys";
-import { formatDate, formatDurationMs, formatTokens, runMetrics } from "../lib/utils";
+import { formatDateTime, formatDurationMs, formatTokens, runMetrics } from "../lib/utils";
 
 const RUNS_PAGE_LIMIT = 100;
 const ERROR_RUN_STATUSES = ["failed", "timed_out"] as const;
@@ -37,7 +37,7 @@ function RunRow({ run, agentName, issueLabel }: { run: HeartbeatRun; agentName: 
         className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-xs no-underline text-inherit transition-colors hover:bg-accent/20">
         <span className="min-w-32 truncate font-medium">{agentName}</span>
         <StatusBadge status={run.status} />
-        <span className="text-muted-foreground tabular-nums">{run.startedAt ? formatDate(run.startedAt) : "-"}</span>
+        <span className="text-muted-foreground tabular-nums">{run.startedAt ? formatDateTime(run.startedAt) : "-"}</span>
         <span className="tabular-nums">{formatRunDuration(run) ?? "-"}</span>
         <span className="tabular-nums">{metrics.tokensReported ? formatTokens(metrics.totalTokens) : "-"}</span>
         <span className="tabular-nums">{metrics.costReported ? `$${metrics.cost.toFixed(4)}` : "-"}</span>
@@ -59,28 +59,24 @@ export function Runs() {
   const errorsOnly = searchParams.get("errors") === "1";
   const statuses = errorsOnly ? [...ERROR_RUN_STATUSES] : status ? [status] : [];
   const updateParams = (mutate: (params: URLSearchParams) => void) =>
-    setSearchParams((current) => {
-      const next = new URLSearchParams(current);
-      mutate(next);
-      return next;
-    }, { replace: true });
+    setSearchParams((current) => { const next = new URLSearchParams(current); mutate(next); return next; }, { replace: true });
 
-  const { data: agents = [] } = useQuery({
+  const { data: agents = [], isError: agentsError } = useQuery({
     queryKey: selectedCompanyId ? queryKeys.agents.list(selectedCompanyId) : ["agents", "__none__"],
     queryFn: () => agentsApi.list(selectedCompanyId!), enabled: Boolean(selectedCompanyId),
   });
-  const { data: issues = [] } = useQuery({
+  const { data: issues = [], isError: issuesError } = useQuery({
     queryKey: selectedCompanyId ? queryKeys.issues.list(selectedCompanyId) : ["issues", "__none__"],
     queryFn: () => issuesApi.list(selectedCompanyId!), enabled: Boolean(selectedCompanyId),
   });
   const runsQuery = useQuery({
     queryKey: [...queryKeys.heartbeats(selectedCompanyId ?? "__none__", agentId || undefined), "company-runs", statuses.join(",") || "__all__"],
-    queryFn: () =>
-      heartbeatsApi.list(selectedCompanyId!, agentId || undefined, RUNS_PAGE_LIMIT, statuses.length > 0 ? { status: statuses } : {}),
+    queryFn: () => heartbeatsApi.list(selectedCompanyId!, agentId || undefined, RUNS_PAGE_LIMIT, statuses.length > 0 ? { status: statuses } : {}),
     enabled: Boolean(selectedCompanyId),
   });
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   const issueLabels = new Map(issues.map((issue) => [issue.id, issue.identifier ?? issue.id.slice(0, 8)]));
+  const failedLookups = [agentsError && "agents", issuesError && "issues"].filter(Boolean).join(" and ");
 
   if (!selectedCompanyId) return <EmptyState icon={ListVideo} message="Select a company to view runs." />;
 
@@ -123,6 +119,7 @@ export function Runs() {
           <span>Errors only</span>
         </label>
       </div>
+      {failedLookups ? <p role="alert" className="text-sm text-destructive">Could not load the {failedLookups} list; showing short ids.</p> : null}
       {runsQuery.isLoading ? (
         <div role="status" className="space-y-2">
           <p className="text-sm text-muted-foreground">Loading runs…</p>

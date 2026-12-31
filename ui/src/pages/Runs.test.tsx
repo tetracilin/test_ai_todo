@@ -86,7 +86,7 @@ describe("Runs page", () => {
     ]);
     const root = await renderRuns();
     const row = container.querySelector('a[href="/agents/agent-1/runs/run-1"]');
-    for (const expected of ["Ada", "failed", "PAP-7", "Dec 30, 2026", "1m 30s", "$0.0123"]) {
+    for (const expected of ["Ada", "failed", "PAP-7", "Dec 30, 2026, 10:00 AM", "1m 30s", "$0.0123"]) {
       expect(row?.textContent).toContain(expected);
     }
     expect(apiMocks.heartbeatList).toHaveBeenCalledWith("company-1", undefined, 100, {});
@@ -95,7 +95,6 @@ describe("Runs page", () => {
     expect(bare?.textContent?.endsWith("-")).toBe(true);
     flushSync(() => root.unmount());
   });
-
   it("keeps the agent, status and errors-only filters in the URL and the query", async () => {
     routerMock.search = new URLSearchParams("agentId=agent-2&status=succeeded");
     const root = await renderRuns();
@@ -116,11 +115,30 @@ describe("Runs page", () => {
     expect(statusSelect.disabled).toBe(true);
     flushSync(() => root.unmount());
   });
-
   it("shows the empty state when there are no runs", async () => {
     apiMocks.heartbeatList.mockResolvedValue([]);
     const root = await renderRuns();
     expect(container.textContent).toContain("No runs found");
+    expect(container.querySelector("ul")).toBeNull();
+    flushSync(() => root.unmount());
+  });
+  it("names the failed lookups but still lists runs with short ids", async () => {
+    apiMocks.agentsList.mockRejectedValue(new Error("agents down"));
+    apiMocks.issuesList.mockRejectedValue(new Error("issues down"));
+    const root = await renderRuns();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("agents and issues");
+    const row = container.querySelector('a[href="/agents/agent-1/runs/run-1"]');
+    expect(row?.textContent).toContain("agent-1");
+    expect(row?.textContent).toContain("issue-1");
+    flushSync(() => root.unmount());
+  });
+  it("shows the runs error state when the run list fails", async () => {
+    apiMocks.heartbeatList.mockRejectedValue(new Error("runs down"));
+    const root = await renderRuns();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not load runs.");
+    expect(alert?.textContent).toContain("runs down");
     expect(container.querySelector("ul")).toBeNull();
     flushSync(() => root.unmount());
   });
