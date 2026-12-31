@@ -446,6 +446,26 @@ export function retainAdapterInvokePayload(
   return asRecord(evt.payload) ?? null;
 }
 
+/**
+ * Merge events loaded from the server into the events already held live. A
+ * reload (Retry, refetch) must not drop events that arrived over the WebSocket
+ * in the meantime, so entries are combined by `seq` (the later source wins),
+ * ordered by ascending `seq`, and capped at `max` by keeping the newest.
+ * Returns `prev` unchanged when there is nothing to add; never mutates inputs.
+ */
+export function mergeEventsBySeqCapped<T extends { seq: number }>(
+  prev: T[],
+  additions: readonly T[],
+  max: number,
+): T[] {
+  if (additions.length === 0) return prev;
+  const bySeq = new Map<number, T>();
+  for (const evt of prev) bySeq.set(evt.seq, evt);
+  for (const evt of additions) bySeq.set(evt.seq, evt);
+  const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  return merged.length > max ? merged.slice(merged.length - max) : merged;
+}
+
 export type RunPromptLoadState = "ready" | "loading" | "error";
 
 export function RunInvocationCard({
@@ -4016,8 +4036,14 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
   }, [refetchEvents]);
 
   useEffect(() => {
+    setEvents([]);
+  }, [run.id]);
+
+  useEffect(() => {
     if (initialEvents) {
-      setEvents(initialEvents);
+      // A reload must keep events that arrived live since the last load, each
+      // seq once, in seq order, still bounded by MAX_LIVE_EVENTS.
+      setEvents((prev) => mergeEventsBySeqCapped(prev, initialEvents, MAX_LIVE_EVENTS));
       setLoading(false);
     }
   }, [initialEvents]);
