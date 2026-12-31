@@ -446,12 +446,18 @@ export function retainAdapterInvokePayload(
   return asRecord(evt.payload) ?? null;
 }
 
+export type RunPromptLoadState = "ready" | "loading" | "error";
+
 export function RunInvocationCard({
   payload,
   censorUsernameInLogs,
+  promptLoadState = "ready",
+  onRetryPrompt,
 }: {
   payload: Record<string, unknown> | null;
   censorUsernameInLogs: boolean;
+  promptLoadState?: RunPromptLoadState;
+  onRetryPrompt?: () => void;
 }) {
   const [showFullPrompt, setShowFullPrompt] = useState(false);
   const record = payload ?? {};
@@ -495,7 +501,20 @@ export function RunInvocationCard({
       {typeof record.cwd === "string" && (
         <div className="text-xs break-all"><span className="text-muted-foreground">Working dir: </span><span className="font-mono">{record.cwd}</span></div>
       )}
-      {promptText === null ? (
+      {promptText === null && promptLoadState === "loading" ? (
+        <div className="text-xs text-muted-foreground">Loading prompt...</div>
+      ) : promptText === null && promptLoadState === "error" ? (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>Could not load the prompt</span>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground underline"
+            onClick={() => onRetryPrompt?.()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : promptText === null ? (
         <div className="text-xs text-muted-foreground">Prompt: not captured for this adapter</div>
       ) : (
         <div className="space-y-1">
@@ -3903,7 +3922,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
 
 /* ---- Log Viewer ---- */
 
-function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
+export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
   const [events, setEvents] = useState<HeartbeatRunEvent[]>([]);
   const [adapterInvokeEventPayload, setAdapterInvokeEventPayload] = useState<Record<string, unknown> | null>(null);
   const [logLines, setLogLines] = useState<Array<{ ts: string; stream: "stdout" | "stderr" | "system"; chunk: string }>>([]);
@@ -3977,10 +3996,24 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
   }
 
   // Fetch events
-  const { data: initialEvents } = useQuery({
+  const {
+    data: initialEvents,
+    isError: eventsError,
+    isPending: eventsPending,
+    refetch: refetchEvents,
+  } = useQuery({
     queryKey: ["run-events", run.id],
     queryFn: () => heartbeatsApi.events(run.id, 0, 200),
   });
+  // Only say the prompt was not captured once the events request succeeded.
+  const promptLoadState: RunPromptLoadState = eventsError
+    ? "error"
+    : eventsPending
+      ? "loading"
+      : "ready";
+  const retryPrompt = useCallback(() => {
+    void refetchEvents();
+  }, [refetchEvents]);
 
   useEffect(() => {
     if (initialEvents) {
@@ -4354,8 +4387,15 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
   if (events.length === 0 && logLines.length === 0 && !logError) {
     return (
       <div className="space-y-3">
-        <RunInvocationCard payload={null} censorUsernameInLogs={censorUsernameInLogs} />
-        <p className="text-xs text-muted-foreground">No log events.</p>
+        <RunInvocationCard
+          payload={null}
+          censorUsernameInLogs={censorUsernameInLogs}
+          promptLoadState={promptLoadState}
+          onRetryPrompt={retryPrompt}
+        />
+        {promptLoadState === "ready" && (
+          <p className="text-xs text-muted-foreground">No log events.</p>
+        )}
       </div>
     );
   }
@@ -4378,7 +4418,12 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
         operations={workspaceOperations}
         censorUsernameInLogs={censorUsernameInLogs}
       />
-      <RunInvocationCard payload={adapterInvokePayload} censorUsernameInLogs={censorUsernameInLogs} />
+      <RunInvocationCard
+        payload={adapterInvokePayload}
+        censorUsernameInLogs={censorUsernameInLogs}
+        promptLoadState={promptLoadState}
+        onRetryPrompt={retryPrompt}
+      />
 
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">

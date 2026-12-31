@@ -576,6 +576,37 @@ describe("execute", () => {
     expect(result.errorMessage).toContain("host.docker.internal");
   });
 
+  it("names the unreachable address, hides URL secrets, and keeps the retry family", async () => {
+    const cause = Object.assign(new Error("connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw Object.assign(new Error("fetch failed"), { cause });
+      }),
+    );
+
+    const result = await execute(makeCtx({
+      apiBaseUrl:
+        "https://alice:sup3r-secret@hermes.example:8642/private/path?token=queried-secret#frag",
+      apiKey: "secret-key",
+    }));
+
+    expect(result.exitCode).toBe(1);
+    expect(result.errorCode).toBe("hermes_gateway_connect_failed");
+    expect(result.errorFamily).toBe("transient_upstream");
+    expect(result.retryNotBefore).toBeNull();
+    expect(result.errorMessage).toMatch(
+      /^Paperclip could not reach the Hermes gateway at hermes\.example:8642/,
+    );
+    expect(result.errorMessage).toContain("apiBaseUrl");
+    expect(result.errorMessage).toContain('the "Test" button on the agent page');
+    expect(result.errorMessage).toContain("agent page");
+    expect(result.errorMessage).toMatch(/UND_ERR_CONNECT_TIMEOUT: connect timeout\)$/);
+    for (const leaked of ["alice", "sup3r-secret", "/private/path", "queried-secret"]) {
+      expect(result.errorMessage).not.toContain(leaked);
+    }
+  });
+
   it("redacts echoed auth material from HTTP error payloads", async () => {
     vi.stubGlobal(
       "fetch",
