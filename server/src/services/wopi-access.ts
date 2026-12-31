@@ -1,6 +1,6 @@
 import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { authSessions, companyMemberships } from "@paperclipai/db";
+import { authSessions, companyMemberships, instanceUserRoles } from "@paperclipai/db";
 import type { WopiSession } from "./wopi.js";
 
 /** The end of a login session that is still valid for this user, or null. */
@@ -36,5 +36,12 @@ export async function editorAccessStillValid(
         eq(companyMemberships.status, "active"),
       ),
     );
-  return membership !== undefined && membership.role !== "viewer";
+  if (!membership) return false;
+  if (membership.role !== "viewer") return true;
+  // Same rule as assertCompanyAccess: an instance admin may write with a viewer membership.
+  const [admin] = await db
+    .select({ id: instanceUserRoles.id })
+    .from(instanceUserRoles)
+    .where(and(eq(instanceUserRoles.userId, userId), eq(instanceUserRoles.role, "instance_admin")));
+  return admin !== undefined;
 }

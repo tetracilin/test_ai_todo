@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { authSessions, authUsers, companies, companyMemberships, createDb } from "@paperclipai/db";
+import { authSessions, authUsers, companies, companyMemberships, createDb, instanceUserRoles } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { activeLoginExpiry, editorAccessStillValid } from "../services/wopi-access.js";
 
@@ -22,7 +22,7 @@ describeEmbeddedPostgres("Office file access follows the login session", () => {
       { id: companyId, name: "Company A", issuePrefix: "WOA" },
       { id: otherCompanyId, name: "Company B", issuePrefix: "WOB" },
     ]);
-    for (const id of ["editor", "viewer", "former"]) {
+    for (const id of ["editor", "viewer", "former", "admin", "outside-admin"]) {
       await db.insert(authUsers).values({ id, name: id, email: `${id}@example.test`, createdAt: now, updatedAt: now });
       await db.insert(authSessions).values([
         { id: `${id}-login`, token: `${id}-t1`, userId: id, expiresAt: inOneHour, createdAt: now, updatedAt: now },
@@ -33,7 +33,12 @@ describeEmbeddedPostgres("Office file access follows the login session", () => {
     await db.insert(companyMemberships).values([
       { ...membership, principalId: "editor", membershipRole: "member" },
       { ...membership, principalId: "viewer", membershipRole: "viewer" },
+      { ...membership, principalId: "admin", membershipRole: "viewer" },
       { ...membership, principalId: "former", membershipRole: "member", status: "suspended" },
+    ]);
+    await db.insert(instanceUserRoles).values([
+      { userId: "admin", role: "instance_admin" },
+      { userId: "outside-admin", role: "instance_admin" },
     ]);
   }, 60_000);
 
@@ -59,6 +64,12 @@ describeEmbeddedPostgres("Office file access follows the login session", () => {
     expect(await allowed("viewer", "viewer-login")).toBe(false);
     expect(await allowed("former", "former-login")).toBe(false);
     expect(await allowed(null, null, companyId, true)).toBe(true);
+  });
+
+  it("follows assertCompanyAccess for instance admins", async () => {
+    expect(await allowed("admin", "admin-login")).toBe(true);
+    expect(await allowed("admin", "admin-ended")).toBe(false);
+    expect(await allowed("outside-admin", "outside-admin-login")).toBe(false);
   });
 
   it("reports the end of the login, and ends the access at sign-out", async () => {
