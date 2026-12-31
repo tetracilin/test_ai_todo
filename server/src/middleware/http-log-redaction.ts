@@ -1,3 +1,13 @@
+import { redactWorkspaceHandoffTicket } from "../auth/workspace-login-handoff.js";
+
+/**
+ * Removes bearer credentials that ride in the query string: the workspace login ticket and the
+ * `access_token` that the Office editor sends with every file callback.
+ */
+export function redactUrlCredentials(url: string): string {
+  return redactWorkspaceHandoffTicket(url).replace(/([?&]access_token=)[^&#\s]+/gi, "$1[redacted]");
+}
+
 export const HTTP_LOG_REDACT_PATHS = [
   "req.headers.authorization",
   'req.headers["proxy-authorization"]',

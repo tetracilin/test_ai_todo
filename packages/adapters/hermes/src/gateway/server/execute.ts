@@ -319,7 +319,12 @@ function buildInput(ctx: AdapterExecutionContext, paperclipApiUrl: string | null
   return lines.filter((line) => line !== null && line !== undefined).join("\n").trim();
 }
 
-function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): Record<string, unknown> {
+type HermesRunBody = Record<string, unknown> & {
+  input: string;
+  instructions: string;
+};
+
+function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): HermesRunBody {
   const paperclipApiUrl = nonEmpty(ctx.config.paperclipApiUrl);
   const payloadTemplate = parseObject(ctx.config.payloadTemplate);
   const input = nonEmpty(payloadTemplate.input) ?? buildInput(ctx, paperclipApiUrl);
@@ -332,6 +337,33 @@ function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): 
     input,
     instructions,
     ...(sessionKey ? { session_id: sessionKey } : {}),
+  };
+}
+
+export function buildRecordedPromptForTest(input: {
+  instructions: string;
+  input: string;
+  redactText?: TextRedactor;
+}): { prompt: string; promptMetrics: Record<string, number> } {
+  const redactText = input.redactText ?? sanitizeSensitiveText;
+  const instructions = redactText(input.instructions);
+  const runInput = redactText(input.input);
+  const prompt = [
+    "## Instructions",
+    "",
+    instructions,
+    "",
+    "## Input",
+    "",
+    runInput,
+  ].join("\n");
+  return {
+    prompt,
+    promptMetrics: {
+      promptChars: prompt.length,
+      instructionsChars: instructions.length,
+      inputChars: runInput.length,
+    },
   };
 }
 
@@ -365,12 +397,33 @@ function fetchFailureMessage(err: unknown): string {
   return causeCode ? `${message} (${causeCode}: ${causeMessage})` : `${message} (${causeMessage})`;
 }
 
+function safeHostAndPort(input: RequestInfo | URL): string | null {
+  const raw =
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  try {
+    const url = new URL(raw);
+    return url.port ? `${url.hostname}:${url.port}` : url.hostname;
+  } catch {
+    return null;
+  }
+}
+
+function connectFailureMessage(input: RequestInfo | URL, err: unknown): string {
+  const address = safeHostAndPort(input);
+  const target = address ? `at ${address}` : "at the configured address";
+  return (
+    `Paperclip could not reach the Hermes gateway ${target}. ` +
+    `Check apiBaseUrl in the agent settings and use the "Test" button on the agent page. ` +
+    `Cause: ${fetchFailureMessage(err)}`
+  );
+}
+
 async function fetchJson(input: RequestInfo | URL, init: RequestInit): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(input, init);
   } catch (err) {
-    const fetchErr = new Error(`Hermes gateway request failed: ${fetchFailureMessage(err)}`) as HermesHttpError;
+    const fetchErr = new Error(connectFailureMessage(input, err)) as HermesHttpError;
     fetchErr.code = "hermes_gateway_connect_failed";
     throw fetchErr;
   }
@@ -853,12 +906,19 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     runHeaders["X-Hermes-Session-Key"],
   ]);
   const body = buildRunBody(ctx, sessionKey);
+  const { prompt, promptMetrics } = buildRecordedPromptForTest({
+    instructions: body.instructions,
+    input: body.input,
+    redactText,
+  });
   const createRunUrl = apiUrl(baseUrl, "/v1/runs");
 
   await ctx.onMeta?.({
     adapterType: ADAPTER_TYPE,
     command: "POST /v1/runs",
     commandArgs: [createRunUrl],
+    prompt,
+    promptMetrics,
     context: {
       runId: ctx.runId,
       timeoutSec,

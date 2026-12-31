@@ -20,6 +20,16 @@ export interface DiscordTaskCreateResult {
   duplicate: boolean;
 }
 
+export interface DiscordLinkCodeRequest {
+  code: string;
+  discordUserId: string;
+  guildId: string | null;
+}
+
+export interface DiscordLinkCodeResult {
+  status: "linked";
+}
+
 export interface DiscordDirectMessageRequest {
   discordUserId: string;
   messageId: string;
@@ -123,6 +133,10 @@ export class DiscordIntegrationClient {
 
   async createTask(request: DiscordTaskCreateRequest): Promise<DiscordTaskCreateResult> {
     return this.request("/api/integrations/discord/commands/task-create", { method: "POST", body: JSON.stringify(request) });
+  }
+
+  async consumeLinkCode(request: DiscordLinkCodeRequest): Promise<DiscordLinkCodeResult> {
+    return this.request("/api/integrations/discord/link-codes/consume", { method: "POST", body: JSON.stringify(request) });
   }
 
   async sendDirectMessage(request: DiscordDirectMessageRequest): Promise<DiscordDirectMessageResult> {

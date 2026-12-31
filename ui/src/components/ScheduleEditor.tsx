@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { nextCronFires, parseCronExpression } from "../lib/cron-fires";
+import { browserTimeZone } from "../lib/time-zones";
 
 export type SchedulePreset = "every_minute" | "every_hour" | "every_day" | "weekdays" | "weekly" | "monthly" | "custom";
 
@@ -152,7 +153,10 @@ function ordinalSuffix(n: number): string {
 
 export { describeSchedule };
 
-export function getScheduleCronValidation(cron: string): {
+export function getScheduleCronValidation(
+  cron: string,
+  timeZone: string = browserTimeZone(),
+): {
   valid: boolean;
   message: string;
   nextFires: Date[];
@@ -183,7 +187,7 @@ export function getScheduleCronValidation(cron: string): {
     };
   }
 
-  const nextFires = nextCronFires(trimmed, 3, { timeZone: "UTC" });
+  const nextFires = nextCronFires(trimmed, 3, { timeZone });
   return {
     valid: true,
     message: nextFires.length > 0 ? "Valid cron." : "Valid cron, but no upcoming fires were found.",
@@ -191,15 +195,36 @@ export function getScheduleCronValidation(cron: string): {
   };
 }
 
+function formatNextFire(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .format(date)
+      .replace(",", "");
+  } catch {
+    return date.toISOString();
+  }
+}
+
 export function ScheduleEditor({
   value,
   onChange,
   onValidityChange,
+  timeZone,
 }: {
   value: string;
   onChange: (cron: string) => void;
   onValidityChange?: (valid: boolean) => void;
+  timeZone?: string;
 }) {
+  const zone = timeZone ?? browserTimeZone();
   const parsed = useMemo(() => parseCronToPreset(value), [value]);
   const [preset, setPreset] = useState<SchedulePreset>(parsed.preset);
   const [hour, setHour] = useState(parsed.hour);
@@ -207,7 +232,10 @@ export function ScheduleEditor({
   const [dayOfWeek, setDayOfWeek] = useState(parsed.dayOfWeek);
   const [dayOfMonth, setDayOfMonth] = useState(parsed.dayOfMonth);
   const [customCron, setCustomCron] = useState(preset === "custom" ? value : "");
-  const customValidation = useMemo(() => getScheduleCronValidation(customCron), [customCron]);
+  const customValidation = useMemo(
+    () => getScheduleCronValidation(customCron, zone),
+    [customCron, zone],
+  );
 
   useEffect(() => {
     onValidityChange?.(preset !== "custom" || customValidation.valid);
@@ -270,7 +298,7 @@ export function ScheduleEditor({
               // their submit affordance in the same render. Relying solely on the
               // effect below leaves a one-tick window where an invalid draft still
               // reads as valid to the parent.
-              const nextValidation = getScheduleCronValidation(nextCron);
+              const nextValidation = getScheduleCronValidation(nextCron, zone);
               onValidityChange?.(nextValidation.valid);
               if (nextValidation.valid) {
                 emitChange("custom", hour, minute, dayOfWeek, dayOfMonth, nextCron);
@@ -290,7 +318,7 @@ export function ScheduleEditor({
           >
             {customValidation.message}
             {customValidation.valid && customValidation.nextFires.length > 0
-              ? ` Next: ${customValidation.nextFires.map((fire) => fire.toLocaleString()).join(", ")}.`
+              ? ` Next: ${customValidation.nextFires.map((fire) => formatNextFire(fire, zone)).join(", ")} (${zone}).`
               : null}
           </p>
         </div>
