@@ -169,7 +169,7 @@ jobs:
       contents: read
       issues: read
     outputs:
-      result: ${{ steps.claude.outputs.structured_output }}
+      result: ${{ steps.pack.outputs.result }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -217,6 +217,14 @@ jobs:
             --permission-mode dontAsk
             --disallowedTools "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch,Read(//proc/**),Read(//home/runner/work/_temp/**)"
             --json-schema '${{ steps.schema.outputs.json }}'
+
+      # GitHub drops a whole job output when any part of it looks like a credential, even
+      # when the text only talks about one. Mask those shapes before the hand-over.
+      - name: Pack the answer for the next job
+        id: pack
+        env:
+          ANSWER: ${{ steps.claude.outputs.structured_output }}
+        run: node scripts/agent-answer-output.mjs pack >> "${GITHUB_OUTPUT}"
 
   publish:
     name: publish

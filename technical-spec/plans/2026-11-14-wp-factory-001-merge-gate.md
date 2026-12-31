@@ -233,6 +233,7 @@ Output fields: `state` (`success`, `failure`, `pending`, `error` or `none`), `de
 
 - The verdict comes from `review.verdict` in mode `review`, is `PASS` in mode `carry` (description `PASS carried forward - same change, branch updated`), and is the drill value in mode `drill` (`fail` gives `FAIL`, `needs-human` gives `NEEDS_HUMAN`).
 - If `review.verdict` is `PASS` but any finding has severity `blocking`, treat the verdict as `FAIL`.
+- `scripts/agent-answer-output.mjs` carries the answer from the `review` job to the `publish` job. `pack` masks credential shapes, because GitHub drops a whole job output that contains one, and sends the verdict as a separate output. `unpack-review` returns the review. When only the verdict arrived, it returns a `NEEDS_HUMAN` review that names the verdict, so a hidden answer neither merges nor retries. The issue triage uses `pack` too.
 - Rounds come from `ciRounds({messages})` in `scripts/agent-state.mjs` (commit trailer `T3-Agent-Round: <n>`, maximum 3). "Rounds used up" means `exhausted` is true.
 - `notify` is one line: `T3 factory: PR #<number> "<title>" needs you - <description>. <url>`.
 

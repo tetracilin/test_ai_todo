@@ -1,83 +1,68 @@
-# TEMPORARY measurement; removed before review. Invented values only, no secret is used.
+# TEMPORARY rehearsal; removed before review. Invented values only, no secret is used.
 name: zz-output-probe
 on:
   push:
     branches: [ci/review-answer-survives-masking]
-permissions: {}
+permissions:
+  contents: read
 jobs:
   make:
-    if: github.actor != 'nobody'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     outputs:
-      plain: ${{ steps.s.outputs.plain }}
-      bearer_word: ${{ steps.s.outputs.bearer_word }}
-      bearer_quote: ${{ steps.s.outputs.bearer_quote }}
-      bearer_lower: ${{ steps.s.outputs.bearer_lower }}
-      bearer_dash: ${{ steps.s.outputs.bearer_dash }}
-      bearer_long: ${{ steps.s.outputs.bearer_long }}
-      basic_word: ${{ steps.s.outputs.basic_word }}
-      auth_basic: ${{ steps.s.outputs.auth_basic }}
-      ghp: ${{ steps.s.outputs.ghp }}
-      anthropic: ${{ steps.s.outputs.anthropic }}
-      openai: ${{ steps.s.outputs.openai }}
-      aws: ${{ steps.s.outputs.aws }}
-      jwt: ${{ steps.s.outputs.jwt }}
-      password_eq: ${{ steps.s.outputs.password_eq }}
-      password_json: ${{ steps.s.outputs.password_json }}
-      url_creds: ${{ steps.s.outputs.url_creds }}
-      private_key: ${{ steps.s.outputs.private_key }}
-      sig_query: ${{ steps.s.outputs.sig_query }}
-      token_eq: ${{ steps.s.outputs.token_eq }}
-      apikey_hdr: ${{ steps.s.outputs.apikey_hdr }}
+      old: ${{ steps.old.outputs.result }}
+      result: ${{ steps.pack.outputs.result }}
+      verdict: ${{ steps.pack.outputs.verdict }}
+      shapes: ${{ steps.shapes.outputs.result }}
+      hidden: ${{ steps.old.outputs.result }}
+      hidden_verdict: ${{ steps.old.outputs.verdict }}
     steps:
-      - id: s
+      - uses: actions/checkout@v7
+      - id: old
         run: |
-          printf 'plain=%s\n' "$(printf '%s' 'The change is fine')" >> "$GITHUB_OUTPUT"
-          printf 'bearer_word=%s\n' "$(printf '%s' 'generic Bea' 'rer masking first')" >> "$GITHUB_OUTPUT"
-          printf 'bearer_quote=%s\n' "$(printf '%s' 'contains '\''Bea' 'rer '\'' in it')" >> "$GITHUB_OUTPUT"
-          printf 'bearer_lower=%s\n' "$(printf '%s' 'a bea' 'rer token here')" >> "$GITHUB_OUTPUT"
-          printf 'bearer_dash=%s\n' "$(printf '%s' 'the Bea' 'rer-token masking')" >> "$GITHUB_OUTPUT"
-          printf 'bearer_long=%s\n' "$(printf '%s' 'Bea' 'rer abcdefghijklmnopqrstuvwxyz0123456789')" >> "$GITHUB_OUTPUT"
-          printf 'basic_word=%s\n' "$(printf '%s' 'generic Ba' 'sic masking first')" >> "$GITHUB_OUTPUT"
-          printf 'auth_basic=%s\n' "$(printf '%s' 'Authori' 'zation: Ba' 'sic dXNlcjpwYXNzd29yZA==')" >> "$GITHUB_OUTPUT"
-          printf 'ghp=%s\n' "$(printf '%s' 'gh' 'p_' '0123456789abcdefABCDEF0123456789abcd')" >> "$GITHUB_OUTPUT"
-          printf 'anthropic=%s\n' "$(printf '%s' 'sk-' 'ant-api03-' '0123456789abcdefABCDEF0123456789')" >> "$GITHUB_OUTPUT"
-          printf 'openai=%s\n' "$(printf '%s' 'sk-' 'proj-' '0123456789abcdefABCDEF0123456789')" >> "$GITHUB_OUTPUT"
-          printf 'aws=%s\n' "$(printf '%s' 'AKI' 'A' 'IOSFODNN7ABCDEFG')" >> "$GITHUB_OUTPUT"
-          printf 'jwt=%s\n' "$(printf '%s' 'ey' 'JhbGciOiJIUzI1NiJ9.' 'ey' 'JzdWIiOiIxIn0.' 'c2lnbmF0dXJlc2lnbmF0dXJl')" >> "$GITHUB_OUTPUT"
-          printf 'password_eq=%s\n' "$(printf '%s' 'pass' 'word=hunter2hunter2')" >> "$GITHUB_OUTPUT"
-          printf 'password_json=%s\n' "$(printf '%s' '{"pass' 'word": "hunter2hunter2"}')" >> "$GITHUB_OUTPUT"
-          printf 'url_creds=%s\n' "$(printf '%s' 'https://user:' 'hunter2hunter2' '@example.com/x')" >> "$GITHUB_OUTPUT"
-          printf 'private_key=%s\n' "$(printf '%s' '-----BEGIN RSA PRI' 'VATE KEY-----')" >> "$GITHUB_OUTPUT"
-          printf 'sig_query=%s\n' "$(printf '%s' 'https://x.example/?si' 'g=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG%3D')" >> "$GITHUB_OUTPUT"
-          printf 'token_eq=%s\n' "$(printf '%s' 'to' 'ken=abcdef0123456789abcdef')" >> "$GITHUB_OUTPUT"
-          printf 'apikey_hdr=%s\n' "$(printf '%s' 'x-api-' 'key: abcdef0123456789abcdef')" >> "$GITHUB_OUTPUT"
+          node > answer.json <<'JS'
+          const s = "Bea" + "rer";
+          console.log(JSON.stringify({ verdict: "FAIL", risk: "medium", summary: "Two gaps in the masking.", user_impact: "u",
+            what_could_go_wrong: `A token that contains "${s} x" is only partly masked`, acceptance: [],
+            findings: [{ severity: "blocking", file: "execute.ts", line: 313, title: `${s} redaction runs before configured-secret redaction`,
+              detail: `A secret such as 'prefix ${s} abc suffix' no longer matches. Then apply the generic ${s} masking.` }] }));
+          JS
+          { echo "result=$(cat answer.json)"; echo "verdict=FAIL"; } >> "$GITHUB_OUTPUT"
+      - id: pack
+        run: ANSWER="$(cat answer.json)" node scripts/agent-answer-output.mjs pack >> "$GITHUB_OUTPUT"
+      - id: shapes
+        run: |
+          node > shapes.json <<'JS'
+          const j = (...p) => p.join(""); const s = "Bea" + "rer"; const t = "abcdefghijklmnopqrstuvwxyz0123456789";
+          console.log(JSON.stringify({ a: [`${s} ${t}`, `${s}   two words`, `${s} \${token}`, `${s} <token>`, `${s} $TOKEN`, `${s} [masked]`,
+            `Authorization: ${s} ${t}`, j("gh", "p_", t), j("gh", "s_", t), j("github", "_pat_", t), j("sk-", "ant-api03-", t), j("AKI", "AIOSFODNN7ABCDEFG"),
+            j("ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiIxIn0.c2lnbmF0dXJl"), j("pass", "word=hunter2hunter2"), j("pass", "word = hunter2hunter2"),
+            j("PASS", "WORD=hunter2hunter2"), j("db_pass", "word=hunter2&x=1"), j("https://user:", "hunter2hunter2", "@example.com/x"),
+            j("postgres://u:", "p4ssw0rdp4ss", "@db/x")] }));
+          JS
+          ANSWER="$(cat shapes.json)" node scripts/agent-answer-output.mjs pack >> "$GITHUB_OUTPUT"
   read:
     needs: make
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
       - env:
-          plain: ${{ needs.make.outputs.plain }}
-          bearer_word: ${{ needs.make.outputs.bearer_word }}
-          bearer_quote: ${{ needs.make.outputs.bearer_quote }}
-          bearer_lower: ${{ needs.make.outputs.bearer_lower }}
-          bearer_dash: ${{ needs.make.outputs.bearer_dash }}
-          bearer_long: ${{ needs.make.outputs.bearer_long }}
-          basic_word: ${{ needs.make.outputs.basic_word }}
-          auth_basic: ${{ needs.make.outputs.auth_basic }}
-          ghp: ${{ needs.make.outputs.ghp }}
-          anthropic: ${{ needs.make.outputs.anthropic }}
-          openai: ${{ needs.make.outputs.openai }}
-          aws: ${{ needs.make.outputs.aws }}
-          jwt: ${{ needs.make.outputs.jwt }}
-          password_eq: ${{ needs.make.outputs.password_eq }}
-          password_json: ${{ needs.make.outputs.password_json }}
-          url_creds: ${{ needs.make.outputs.url_creds }}
-          private_key: ${{ needs.make.outputs.private_key }}
-          sig_query: ${{ needs.make.outputs.sig_query }}
-          token_eq: ${{ needs.make.outputs.token_eq }}
-          apikey_hdr: ${{ needs.make.outputs.apikey_hdr }}
+          OLD: ${{ needs.make.outputs.old }}
+          NEW: ${{ needs.make.outputs.result }}
+          NEW_V: ${{ needs.make.outputs.verdict }}
+          SHAPES: ${{ needs.make.outputs.shapes }}
+          HIDDEN: ${{ needs.make.outputs.hidden }}
+          HIDDEN_V: ${{ needs.make.outputs.hidden_verdict }}
         run: |
-          for n in plain bearer_word bearer_quote bearer_lower bearer_dash bearer_long basic_word auth_basic ghp anthropic openai aws jwt password_eq password_json url_creds private_key sig_query token_eq apikey_hdr; do v="${!n}"; if [ -n "$v" ]; then echo "PROBE $n kept"; else echo "PROBE $n DROPPED"; fi; done
+          show() { if [ -n "$2" ]; then echo "PROBE $1 arrived"; else echo "PROBE $1 LOST"; fi; }
+          show old-path "$OLD"; show new-path "$NEW"; show new-verdict "$NEW_V"; show all-shapes "$SHAPES"
+          comment() {
+            jq -n --argjson review "$1" '{mode:"review",reviewJob:"success",automation:"on",dial:2,sha:("a"*40),date:"2026-12-31",messages:[],
+              pr:{number:1,title:"t",url:"https://example.test/1",labels:["agent-pr"]},policy:{tier:"low",eligible:true,reasons:[],patchId:"p"},review:$review}' > in.json
+            node scripts/agent-merge-policy.mjs decide < in.json > d.json
+            jq -r '"PROBE state=\(.state) verdict=\(.verdict) automerge=\(.enableAutoMerge) | \(.description)"' d.json
+            jq -s '{input:.[0],decision:.[1]}' in.json d.json | node scripts/agent-review-render.mjs | grep -E 'blocking|^## ' | sed 's/^/PROBE /'
+          }
+          echo "PROBE == new path"; comment "$(REVIEW_RESULT="$NEW" REVIEW_VERDICT="$NEW_V" node scripts/agent-answer-output.mjs unpack-review)"
+          echo "PROBE == text hidden by GitHub"; comment "$(REVIEW_RESULT="$HIDDEN" REVIEW_VERDICT="$HIDDEN_V" node scripts/agent-answer-output.mjs unpack-review)"
