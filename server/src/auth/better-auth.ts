@@ -63,7 +63,7 @@ export const LOGIN_SESSION_MAX_SECONDS = 8 * 60 * 60;
 export function buildBetterAuthSessionOptions() {
   return {
     expiresIn: LOGIN_SESSION_MAX_SECONDS,
-    // Without this, use of the app moves the end forward and 8 hours is not a maximum.
+    // Safeguard: use of the app must never move the end forward, whatever `updateAge` is.
     disableSessionRefresh: true,
   };
 }
