@@ -390,6 +390,52 @@ describe("execute", () => {
     expect(meta.prompt).not.toContain(`Bearer ${token}`);
     expect(meta.promptMetrics?.promptChars).toBe(meta.prompt!.length);
   });
+
+  it("masks a configured secret containing an authorization scheme word in full", async () => {
+    const password = "Bearer alpha bravo invented";
+    const config = {
+      url: "ws://127.0.0.1:9999",
+      timeoutSec: 5,
+      disableDeviceAuth: true,
+      password,
+      payloadTemplate: { message: `Password is ${password} and nothing else.` },
+    };
+    const ctx = makeCtx(config);
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(0);
+
+    expect(String(sentAgentParams().message)).toContain(password);
+
+    const meta = recordedMeta(ctx);
+    expect(meta.prompt).toContain("Password is [redacted len=");
+    expect(meta.prompt).not.toContain("alpha");
+    expect(meta.prompt).not.toContain("bravo");
+    expect(meta.prompt).not.toContain(`Bearer ${password}`);
+  });
+
+  it("masks the JSON-escaped form of a secret containing a quote or backslash", async () => {
+    const headerValue = 'inv"quoted\\secretvalue';
+    const escaped = JSON.stringify(headerValue).slice(1, -1);
+    const config = {
+      url: "ws://127.0.0.1:9999",
+      timeoutSec: 5,
+      disableDeviceAuth: true,
+      headers: { "x-openclaw-header-secret": headerValue },
+      payloadTemplate: { message: `Serialized context: ${JSON.stringify({ header: headerValue })}` },
+    };
+    const ctx = makeCtx(config);
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(0);
+
+    // The gateway still receives the raw message with the escaped secret.
+    expect(String(sentAgentParams().message)).toContain(escaped);
+
+    const meta = recordedMeta(ctx);
+    expect(meta.prompt).toContain("[redacted len=");
+    expect(meta.prompt).not.toContain("quoted");
+    expect(meta.prompt).not.toContain("secretvalue");
+    expect(meta.prompt).not.toContain(escaped);
+  });
 });
 
 describe("resolveClaimedApiKeyPath", () => {

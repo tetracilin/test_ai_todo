@@ -280,20 +280,28 @@ function sanitizeSensitiveText(value: string): string {
 }
 
 function createTextRedactor(secrets: Array<string | null | undefined>): TextRedactor {
-  const entries = Array.from(
-    new Set(
-      secrets.filter((secret): secret is string => typeof secret === "string" && secret.length > 0),
-    ),
-  )
+  const forms = new Set<string>();
+  for (const secret of secrets) {
+    if (typeof secret !== "string" || secret.length === 0) continue;
+    forms.add(secret);
+    // Wake text can embed JSON-stringified context, where quotes and backslashes
+    // appear escaped; mask the escaped form too.
+    const jsonEscaped = JSON.stringify(secret).slice(1, -1);
+    if (jsonEscaped.length > 0 && jsonEscaped !== secret) forms.add(jsonEscaped);
+  }
+  const entries = Array.from(forms)
     .sort((a, b) => b.length - a.length)
     .map((secret) => ({ secret, regex: new RegExp(escapeRegExp(secret), "g") }));
 
   return (value: string) => {
-    let result = sanitizeSensitiveText(value);
+    // Match configured secrets against the original text first so a secret that
+    // contains an authorization scheme word is masked in full, then apply the
+    // generic bearer-token masking to whatever remains.
+    let result = value;
     for (const entry of entries) {
       result = result.replace(entry.regex, `[redacted len=${entry.secret.length}]`);
     }
-    return result;
+    return sanitizeSensitiveText(result);
   };
 }
 
