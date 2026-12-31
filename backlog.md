@@ -377,10 +377,43 @@ so that the system loop runs on records, not recollection (AD-034).
 
 ### Agent operations [NEXT]
 
+#### PC-014 AI provider accounts: CLI logins, API keys, custom endpoints — [Operator/Founder] [NEXT]
+As the operator, I want one page where I connect, test, renew, replace and remove every AI
+login, so that agents do not stop because a login ended unnoticed *(owner decision
+2026-12-31, issue #356; ranks ahead of PC-013)*.
+
+*Starting point (read in code, `beta` a76894f90):* the secret store (`company_secrets`,
+versions, bindings), the browser login for `claude_local` (`setup-token-session.ts`), the
+device login for `codex_local` (`codex-device-login-service.ts`) and usage limits for both
+exist. No list of all provider accounts, no end date or last check of an AI login, and no
+warning were found.
+
+1. One page lists every provider account: provider, type (CLI login, API key, custom
+   endpoint), owner, state, last check, end date if known, and the agents that use it.
+2. Adding an account tests it first. **Test** gives one of: works, login refused, limit
+   reached, not reachable.
+3. An ended login shows "Login needed" on the account and on its agents; one new sign-in
+   repairs all of them.
+4. A warning comes before a known end date, and at once when a login is refused.
+5. Accounts are shared by the company or personal *(owner decision 2026-12-31)*. A personal
+   account serves only its owner's agents, and only the owner renews or removes it; a company
+   admin manages the shared ones.
+6. A key or token is never shown after saving and never appears in a log, a run, an error or
+   an API answer; a test proves it. Every change is recorded with user and time.
+7. Each account says whether it may be used for unattended runs; an unknown case shows
+   "check the terms".
+8. A new provider needs one definition (login type, test, limits) and no change to the page.
+- Binding: `company_secrets`, `company_secret_bindings`, `adapter_auth_sessions`,
+  `getQuotaWindows`, `ui/src/pages/Secrets.tsx` (final shape: design analysis)
+- Not in this story: model per task, fallback order, budgets.
+- Slicing: **S0** design analysis → **S1** read-only page (AC 1) → **S2** API keys and custom
+  endpoints (AC 2, 5, 6) → **S3** CLI logins (AC 3) → **S4** warnings (AC 4) → **S5** more
+  providers (AC 8). AC 6 and 7 hold in every slice.
+
 #### PC-013 Watchdog suggestions with a decision ledger — [Operator/Founder] [NEXT]
 As the operator, I want the watchdog to record what it would do about a stuck task, how sure
 it is, and why, so that I can judge its advice before it may act on its own *(owner decision
-2026-12-31, from use case UC-05 in issue #347)*.
+2026-12-31, from use case UC-05 in issue #358)*.
 
 *Starting point (read in code, `beta` a76894f90):* task watchdogs exist (`issue_watchdogs`,
 `server/src/services/task-watchdogs.ts`) and wake an agent when a watched task tree stops.
@@ -671,7 +704,8 @@ Record issue numbers here as they are filed.
 | Story | Issue # | Filed |
 |---|---|---|
 | PC-001 | [#41](https://github.com/tetracilin/test_ai_todo/issues/41) | 2026-09-02 |
-| PC-013 | [#347](https://github.com/tetracilin/test_ai_todo/issues/347) (use-case collection; slices not yet filed) | 2026-12-31 |
+| PC-013 | [#358](https://github.com/tetracilin/test_ai_todo/issues/358) (use-case collection; slices not yet filed) | 2026-12-31 |
+| PC-014 | [#356](https://github.com/tetracilin/test_ai_todo/issues/356) (slices not yet filed) | 2026-12-31 |
 
 ---
 
