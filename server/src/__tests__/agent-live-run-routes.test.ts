@@ -7,6 +7,7 @@ const mockAgentService = vi.hoisted(() => ({
 }));
 
 const mockHeartbeatService = vi.hoisted(() => ({
+  list: vi.fn(),
   buildRunOutputSilence: vi.fn(),
   decorateActiveRunStatus: vi.fn(),
   getRunIssueSummary: vi.fn(),
@@ -92,7 +93,10 @@ function registerModuleMocks() {
   }));
 }
 
-async function createApp(db: Record<string, unknown> = {}) {
+async function createApp(
+  db: Record<string, unknown> = {},
+  actorOverrides: Record<string, unknown> = {},
+) {
   const [{ agentRoutes }, { errorHandler }] = await Promise.all([
     vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js"),
     vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
@@ -106,6 +110,7 @@ async function createApp(db: Record<string, unknown> = {}) {
       companyIds: ["company-1"],
       source: "local_implicit",
       isInstanceAdmin: false,
+      ...actorOverrides,
     };
     next();
   });
@@ -237,6 +242,7 @@ describe("agent live run routes", () => {
       feedbackDataSharingPreference: "prompt",
     });
     mockInstanceSettingsService.listCompanyIds.mockResolvedValue(["company-1"]);
+    mockHeartbeatService.list.mockResolvedValue([]);
     mockHeartbeatService.buildRunOutputSilence.mockResolvedValue(null);
     mockHeartbeatService.decorateActiveRunStatus.mockImplementation((run) => ({
       ...run,
@@ -581,5 +587,117 @@ describe("agent live run routes", () => {
         actorId: "local-board",
       },
     });
+  });
+
+  function makeRunRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "run-1",
+      companyId: "company-1",
+      agentId: "agent-1",
+      status: "succeeded",
+      invocationSource: "on_demand",
+      triggerDetail: "manual",
+      createdAt: new Date("2026-04-10T09:00:00.000Z"),
+      startedAt: new Date("2026-04-10T09:00:00.000Z"),
+      finishedAt: new Date("2026-04-10T09:01:00.000Z"),
+      contextSnapshot: { issueId: "11111111-1111-4111-8111-111111111111" },
+      ...overrides,
+    };
+  }
+
+  it("keeps the heartbeat run list call and redaction unchanged without filters", async () => {
+    mockHeartbeatService.list.mockResolvedValue([makeRunRow()]);
+
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl).get("/api/companies/company-1/heartbeat-runs"),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", undefined, undefined, { summary: false });
+    expect(mockRunSecretRedactionRegistry.redactForRun).toHaveBeenCalledWith(
+      "company-1",
+      "run-1",
+      expect.objectContaining({ id: "run-1" }),
+    );
+  });
+
+  it("passes status, issueId, from and to filters alongside agentId and limit", async () => {
+    const issueId = "11111111-1111-4111-8111-111111111111";
+
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl).get(
+        `/api/companies/company-1/heartbeat-runs?agentId=agent-1&limit=25&status=succeeded,failed`
+          + `&issueId=${issueId}&from=2026-04-01&to=2026-04-30T23:59:59.000Z`,
+      ),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", "agent-1", 25, {
+      summary: false,
+      status: ["succeeded", "failed"],
+      issueId,
+      from: new Date("2026-04-01"),
+      to: new Date("2026-04-30T23:59:59.000Z"),
+    });
+  });
+
+  it.each([
+    ["status=exploded", "status"],
+    ["status=succeeded,", "status"],
+    ["issueId=not-a-uuid", "issueId"],
+    ["from=not-a-date", "from"],
+    ["to=2026-13-40", "to"],
+  ])("rejects %s with 422 naming the parameter", async (query, parameter) => {
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl).get(`/api/companies/company-1/heartbeat-runs?${query}`),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    expect(String(res.body.error)).toContain(parameter);
+    expect(mockHeartbeatService.list).not.toHaveBeenCalled();
+  });
+
+  it("rejects another company even when filters are present", async () => {
+    const res = await requestApp(
+      await createApp({}, { source: "session", companyIds: ["company-1"] }),
+      (baseUrl) => request(baseUrl).get("/api/companies/company-other/heartbeat-runs?status=failed"),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(403);
+    expect(mockHeartbeatService.list).not.toHaveBeenCalled();
+  });
+
+  it("redacts every returned run when a filter set is applied", async () => {
+    mockHeartbeatService.list.mockResolvedValue([
+      makeRunRow({ id: "run-1" }),
+      makeRunRow({ id: "run-2", status: "failed" }),
+    ]);
+
+    const res = await requestApp(
+      await createApp({}, { source: "session", companyIds: ["company-1"] }),
+      (baseUrl) => request(baseUrl).get("/api/companies/company-1/heartbeat-runs?status=failed&limit=10"),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", undefined, 10, {
+      summary: false,
+      status: ["failed"],
+    });
+    expect(mockRunSecretRedactionRegistry.redactForRun).toHaveBeenCalledTimes(2);
+    expect(mockRunSecretRedactionRegistry.redactForRun).toHaveBeenNthCalledWith(
+      1,
+      "company-1",
+      "run-1",
+      expect.objectContaining({ id: "run-1" }),
+    );
+    expect(mockRunSecretRedactionRegistry.redactForRun).toHaveBeenNthCalledWith(
+      2,
+      "company-1",
+      "run-2",
+      expect.objectContaining({ id: "run-2" }),
+    );
   });
 });
