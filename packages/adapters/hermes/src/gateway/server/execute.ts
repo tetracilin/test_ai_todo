@@ -319,7 +319,12 @@ function buildInput(ctx: AdapterExecutionContext, paperclipApiUrl: string | null
   return lines.filter((line) => line !== null && line !== undefined).join("\n").trim();
 }
 
-function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): Record<string, unknown> {
+type HermesRunBody = Record<string, unknown> & {
+  input: string;
+  instructions: string;
+};
+
+function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): HermesRunBody {
   const paperclipApiUrl = nonEmpty(ctx.config.paperclipApiUrl);
   const payloadTemplate = parseObject(ctx.config.payloadTemplate);
   const input = nonEmpty(payloadTemplate.input) ?? buildInput(ctx, paperclipApiUrl);
@@ -332,6 +337,33 @@ function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): 
     input,
     instructions,
     ...(sessionKey ? { session_id: sessionKey } : {}),
+  };
+}
+
+export function buildRecordedPromptForTest(input: {
+  instructions: string;
+  input: string;
+  redactText?: TextRedactor;
+}): { prompt: string; promptMetrics: Record<string, number> } {
+  const redactText = input.redactText ?? sanitizeSensitiveText;
+  const instructions = redactText(input.instructions);
+  const runInput = redactText(input.input);
+  const prompt = [
+    "## Instructions",
+    "",
+    instructions,
+    "",
+    "## Input",
+    "",
+    runInput,
+  ].join("\n");
+  return {
+    prompt,
+    promptMetrics: {
+      promptChars: prompt.length,
+      instructionsChars: instructions.length,
+      inputChars: runInput.length,
+    },
   };
 }
 
@@ -853,12 +885,19 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     runHeaders["X-Hermes-Session-Key"],
   ]);
   const body = buildRunBody(ctx, sessionKey);
+  const { prompt, promptMetrics } = buildRecordedPromptForTest({
+    instructions: body.instructions,
+    input: body.input,
+    redactText,
+  });
   const createRunUrl = apiUrl(baseUrl, "/v1/runs");
 
   await ctx.onMeta?.({
     adapterType: ADAPTER_TYPE,
     command: "POST /v1/runs",
     commandArgs: [createRunUrl],
+    prompt,
+    promptMetrics,
     context: {
       runId: ctx.runId,
       timeoutSec,

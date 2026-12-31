@@ -17,15 +17,18 @@ function Harness({
   initial,
   onChange,
   onValidityChange,
+  timeZone,
 }: {
   initial: string;
   onChange?: (value: string) => void;
   onValidityChange?: (valid: boolean) => void;
+  timeZone?: string;
 }) {
   const [value, setValue] = useState(initial);
   return (
     <ScheduleEditor
       value={value}
+      timeZone={timeZone}
       onValidityChange={onValidityChange}
       onChange={(cron) => {
         setValue(cron);
@@ -65,6 +68,36 @@ describe("ScheduleEditor cron helpers", () => {
     expect(validation.valid).toBe(false);
     expect(validation.message).toContain("5 fields");
   });
+
+  it("previews next fires in the requested time zone", () => {
+    const validation = getScheduleCronValidation("0 9 * * *", "Asia/Ho_Chi_Minh");
+    expect(validation.valid).toBe(true);
+    expect(validation.nextFires.length).toBeGreaterThan(0);
+    const hours = validation.nextFires.map((fire) =>
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(fire),
+    );
+    expect(hours.every((time) => time === "09:00")).toBe(true);
+  });
+
+  it("still previews next fires in UTC when asked for UTC", () => {
+    const validation = getScheduleCronValidation("0 14 * * *", "UTC");
+    expect(validation.valid).toBe(true);
+    expect(validation.nextFires.length).toBeGreaterThan(0);
+    const hours = validation.nextFires.map((fire) =>
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: "UTC",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(fire),
+    );
+    expect(hours.every((time) => time === "14:00")).toBe(true);
+  });
 });
 
 describe("ScheduleEditor", () => {
@@ -93,6 +126,19 @@ describe("ScheduleEditor", () => {
     expect(container.textContent).toContain("Custom (cron)");
     expect(cronInput()?.value).toBe("0 8-18/2 * * 1-5");
     expect(container.textContent).toContain("Valid cron.");
+
+    act(() => root.unmount());
+  });
+
+  it("shows custom preview times in the provided time zone and names it", () => {
+    const root = createRoot(container);
+    act(() => {
+      root.render(<Harness initial="0 9 * * 1,3,5" timeZone="Asia/Ho_Chi_Minh" />);
+    });
+
+    expect(container.textContent).toContain("Valid cron.");
+    expect(container.textContent).toContain("09:00");
+    expect(container.textContent).toContain("Asia/Ho_Chi_Minh");
 
     act(() => root.unmount());
   });
