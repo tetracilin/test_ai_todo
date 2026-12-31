@@ -184,7 +184,7 @@ export function visibleRunCostUsd(
   return readRunCostUsd(usage) || readRunCostUsd(result);
 }
 
-function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
+export function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
   if (!usage) return 0;
   for (const key of keys) {
     const value = usage[key];
