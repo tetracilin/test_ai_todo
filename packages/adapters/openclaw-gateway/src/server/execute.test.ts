@@ -1,5 +1,147 @@
-import { describe, expect, it } from "vitest";
-import { buildAgentParams, resolveClaimedApiKeyPath, resolveSessionKey } from "./execute.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
+import {
+  buildAgentParams,
+  buildRecordedPromptForTest,
+  execute,
+  resolveClaimedApiKeyPath,
+  resolveSessionKey,
+} from "./execute.js";
+
+const wsMock = vi.hoisted(() => ({
+  sentFrames: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("ws", () => {
+  type Listener = (...args: unknown[]) => void;
+
+  class FakeWebSocket {
+    static readonly OPEN = 1;
+    readyState = 1;
+    private listeners = new Map<string, Listener[]>();
+
+    constructor(_url: string, _options?: unknown) {
+      queueMicrotask(() => {
+        this.emit("open");
+        this.emit(
+          "message",
+          Buffer.from(
+            JSON.stringify({
+              type: "event",
+              event: "connect.challenge",
+              payload: { nonce: "test-nonce" },
+            }),
+          ),
+        );
+      });
+    }
+
+    on(event: string, listener: Listener) {
+      const entries = this.listeners.get(event) ?? [];
+      entries.push(listener);
+      this.listeners.set(event, entries);
+      return this;
+    }
+
+    once(event: string, listener: Listener) {
+      const wrapped: Listener = (...args) => {
+        this.off(event, wrapped);
+        listener(...args);
+      };
+      return this.on(event, wrapped);
+    }
+
+    off(event: string, listener: Listener) {
+      const entries = this.listeners.get(event);
+      if (!entries) return this;
+      const index = entries.indexOf(listener);
+      if (index >= 0) entries.splice(index, 1);
+      return this;
+    }
+
+    send(payload: string) {
+      const frame = JSON.parse(payload) as Record<string, unknown>;
+      wsMock.sentFrames.push(frame);
+      if (frame.method === "connect") {
+        this.respond(frame, { protocol: 4 });
+      } else if (frame.method === "agent") {
+        this.respond(frame, { status: "ok", runId: "run-123", result: { text: "done" } });
+      }
+    }
+
+    close() {
+      this.readyState = 3;
+    }
+
+    private respond(frame: Record<string, unknown>, payload: unknown) {
+      queueMicrotask(() => {
+        this.emit(
+          "message",
+          Buffer.from(JSON.stringify({ type: "res", id: frame.id, ok: true, payload })),
+        );
+      });
+    }
+
+    private emit(event: string, ...args: unknown[]) {
+      for (const listener of [...(this.listeners.get(event) ?? [])]) {
+        listener(...args);
+      }
+    }
+  }
+
+  return { WebSocket: FakeWebSocket };
+});
+
+function makeCtx(config: Record<string, unknown>): AdapterExecutionContext {
+  return {
+    runId: "pc-run-1",
+    agent: {
+      id: "agent-1",
+      companyId: "company-1",
+      name: "OpenClaw",
+      adapterType: "openclaw_gateway",
+      adapterConfig: config,
+    },
+    runtime: {
+      sessionId: null,
+      sessionParams: null,
+      sessionDisplayId: null,
+      taskKey: null,
+    },
+    config,
+    context: {
+      issueId: "issue-1",
+      wakeReason: "manual",
+      paperclipWake: {
+        issue: { identifier: "PAP-1", title: "Do the thing" },
+      },
+    },
+    onLog: vi.fn(async () => undefined),
+    onMeta: vi.fn(async () => undefined),
+  };
+}
+
+function sentAgentParams(): Record<string, unknown> {
+  const frame = wsMock.sentFrames.find((entry) => entry.method === "agent") as
+    | { params?: Record<string, unknown> }
+    | undefined;
+  return frame?.params ?? {};
+}
+
+function recordedMeta(ctx: AdapterExecutionContext): {
+  prompt?: string;
+  promptMetrics?: Record<string, number>;
+} {
+  return ((ctx.onMeta as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] ?? {}) as {
+    prompt?: string;
+    promptMetrics?: Record<string, number>;
+  };
+}
+
+afterEach(() => {
+  wsMock.sentFrames.length = 0;
+  vi.restoreAllMocks();
+});
 
 describe("resolveSessionKey", () => {
   it("prefixes run-scoped session keys with the configured agent", () => {
@@ -133,6 +275,120 @@ describe("buildAgentParams", () => {
     });
     expect(params).not.toHaveProperty("agentId");
     expect(params.timeout).toBe(7_000);
+  });
+});
+
+describe("buildRecordedPromptForTest", () => {
+  it("joins the template message and wake text and counts each part", () => {
+    const { prompt, promptMetrics } = buildRecordedPromptForTest({
+      templateMessage: "Do the thing",
+      wakeText: "wake body",
+    });
+
+    expect(prompt).toBe("Do the thing\n\nwake body");
+    expect(promptMetrics).toEqual({
+      promptChars: prompt.length,
+      templateMessageChars: "Do the thing".length,
+      wakeTextChars: "wake body".length,
+    });
+  });
+
+  it("records the wake text alone when there is no template message", () => {
+    const { prompt, promptMetrics } = buildRecordedPromptForTest({
+      templateMessage: null,
+      wakeText: "wake body",
+    });
+
+    expect(prompt).toBe("wake body");
+    expect(promptMetrics).toEqual({
+      promptChars: "wake body".length,
+      templateMessageChars: 0,
+      wakeTextChars: "wake body".length,
+    });
+  });
+});
+
+describe("execute", () => {
+  it("records the prompt and prompt metrics without changing the parameters sent to the gateway", async () => {
+    const config = {
+      url: "ws://127.0.0.1:9999",
+      timeoutSec: 5,
+      disableDeviceAuth: true,
+      payloadTemplate: { message: "Do the thing" },
+    };
+    const ctx = makeCtx(config);
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(0);
+
+    const params = sentAgentParams();
+
+    // The parameters sent to the gateway keep the same keys and raw values.
+    expect(Object.keys(params).sort()).toEqual(["idempotencyKey", "message", "sessionKey", "timeout"]);
+    expect(params).toEqual({
+      message: expect.stringContaining("Do the thing"),
+      sessionKey: "paperclip:issue:issue-1",
+      idempotencyKey: "pc-run-1",
+      timeout: 5_000,
+    });
+
+    const meta = recordedMeta(ctx);
+    expect(meta.prompt).toBe(String(params.message));
+    expect(meta.promptMetrics).toEqual({
+      promptChars: meta.prompt!.length,
+      templateMessageChars: "Do the thing".length,
+      wakeTextChars: String(params.message).length - "Do the thing".length - 2,
+    });
+  });
+
+  it("redacts tokens, passwords, the session key and header values from the recorded prompt", async () => {
+    const token = "invented-token-a1b2c3";
+    const password = "invented-password-d4e5f6";
+    const deviceToken = "invented-device-token-g7h8i9";
+    const sessionKey = "invented-session-key-j1k2l3";
+    const headerValue = "invented-header-value-m4n5o6";
+    const config = {
+      url: "ws://127.0.0.1:9999",
+      timeoutSec: 5,
+      disableDeviceAuth: true,
+      agentId: "meridian",
+      sessionKeyStrategy: "fixed",
+      sessionKey,
+      authToken: token,
+      password,
+      deviceToken,
+      headers: { "x-openclaw-header-secret": headerValue },
+      payloadTemplate: {
+        message: `Run with ${token}, password ${password}, device ${deviceToken}, session ${sessionKey}, header ${headerValue}, and Authorization: Bearer ${token}.`,
+      },
+    };
+    const ctx = makeCtx(config);
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(0);
+
+    const params = sentAgentParams();
+
+    // The gateway still receives the raw message; redaction is only for the recorded prompt.
+    expect(params.message).toContain(token);
+    expect(params.message).toContain(password);
+    expect(params.message).toContain(sessionKey);
+    expect(params.message).toContain(headerValue);
+    expect(params.agentId).toBe("meridian");
+    expect(params.sessionKey).toBe(`agent:meridian:${sessionKey}`);
+
+    const meta = recordedMeta(ctx);
+    expect(meta.prompt).toContain("Run with [redacted len=");
+    for (const secret of [
+      token,
+      password,
+      deviceToken,
+      sessionKey,
+      headerValue,
+      `agent:meridian:${sessionKey}`,
+    ]) {
+      expect(meta.prompt).not.toContain(secret);
+    }
+    expect(meta.prompt).not.toContain(`Bearer ${token}`);
+    expect(meta.promptMetrics?.promptChars).toBe(meta.prompt!.length);
   });
 });
 
