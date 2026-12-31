@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+
+import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { Agent, HeartbeatRun, Issue } from "@paperclipai/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Runs } from "./Runs";
+
+const routerMock = vi.hoisted(() => ({ search: new URLSearchParams() }));
+vi.mock("@/lib/router", async () => {
+  const React = await import("react");
+  return {
+    Link: ({ children, to, ...props }: { children: ReactNode; to: string }) => <a href={to} {...props}>{children}</a>,
+    useSearchParams: () => {
+      const [search, setSearch] = React.useState(() => routerMock.search);
+      const setSearchParams = (update: URLSearchParams | ((current: URLSearchParams) => URLSearchParams)) => {
+        routerMock.search = typeof update === "function" ? update(routerMock.search) : update;
+        setSearch(routerMock.search);
+      };
+      return [search, setSearchParams];
+    },
+  };
+});
+
+const apiMocks = vi.hoisted(() => ({ heartbeatList: vi.fn(), agentsList: vi.fn(), issuesList: vi.fn() }));
+vi.mock("../api/heartbeats", () => ({ heartbeatsApi: { list: apiMocks.heartbeatList } }));
+vi.mock("../api/agents", () => ({ agentsApi: { list: apiMocks.agentsList } }));
+vi.mock("../api/issues", () => ({ issuesApi: { list: apiMocks.issuesList } }));
+vi.mock("../context/CompanyContext", () => ({ useCompany: () => ({ selectedCompanyId: "company-1" }) }));
+vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }) }));
+
+const AGENTS = [{ id: "agent-1", name: "Ada" }, { id: "agent-2", name: "Grace" }] as Agent[];
+const ISSUES = [{ id: "issue-1", identifier: "PAP-7", title: "Fix the thing" }] as Issue[];
+
+function makeRun(overrides: Partial<HeartbeatRun> = {}): HeartbeatRun {
+  return {
+    id: "run-1", companyId: "company-1", agentId: "agent-1", status: "failed",
+    startedAt: "2026-12-30T10:00:00.000Z", finishedAt: "2026-12-30T10:01:30.000Z",
+    createdAt: "2026-12-30T10:00:00.000Z",
+    usageJson: { inputTokens: 1200, outputTokens: 300, costUsd: 0.0123 },
+    resultJson: null, error: "boom", contextSnapshot: { issueId: "issue-1" },
+    ...overrides,
+  } as HeartbeatRun;
+}
+
+async function flushReact() {
+  for (let index = 0; index < 5; index += 1) {
+    await Promise.resolve();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+  }
+  flushSync(() => {});
+}
+
+describe("Runs page", () => {
+  let container: HTMLDivElement;
+
+  async function renderRuns() {
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    flushSync(() => {
+      root.render(<QueryClientProvider client={queryClient}><Runs /></QueryClientProvider>);
+    });
+    await flushReact();
+    return root;
+  }
+
+  beforeEach(() => {
+    container = document.body.appendChild(document.createElement("div"));
+    routerMock.search = new URLSearchParams();
+    apiMocks.heartbeatList.mockResolvedValue([makeRun()]);
+    apiMocks.agentsList.mockResolvedValue(AGENTS);
+    apiMocks.issuesList.mockResolvedValue(ISSUES);
+  });
+
+  afterEach(() => {
+    container.remove();
+    document.body.innerHTML = "";
+    vi.clearAllMocks();
+  });
+  it("shows runs with agent, issue, metrics and row link, and '-' for missing values", async () => {
+    apiMocks.heartbeatList.mockResolvedValue([
+      makeRun(),
+      makeRun({ id: "run-2", startedAt: null, finishedAt: null, usageJson: null, contextSnapshot: null }),
+    ]);
+    const root = await renderRuns();
+    const row = container.querySelector('a[href="/agents/agent-1/runs/run-1"]');
+    for (const expected of ["Ada", "failed", "PAP-7", "Dec 30, 2026", "1m 30s", "$0.0123"]) {
+      expect(row?.textContent).toContain(expected);
+    }
+    expect(apiMocks.heartbeatList).toHaveBeenCalledWith("company-1", undefined, 100, {});
+    const bare = container.querySelector('a[href="/agents/agent-1/runs/run-2"]');
+    expect(bare?.textContent).not.toContain("PAP-7");
+    expect(bare?.textContent?.endsWith("-")).toBe(true);
+    flushSync(() => root.unmount());
+  });
+
+  it("keeps the agent, status and errors-only filters in the URL and the query", async () => {
+    routerMock.search = new URLSearchParams("agentId=agent-2&status=succeeded");
+    const root = await renderRuns();
+    expect(apiMocks.heartbeatList).toHaveBeenCalledWith("company-1", "agent-2", 100, { status: ["succeeded"] });
+    const agentSelect = container.querySelector('select[aria-label="Filter by agent"]') as HTMLSelectElement;
+    const statusSelect = container.querySelector('select[aria-label="Filter by status"]') as HTMLSelectElement;
+    const errorsToggle = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+
+    agentSelect.value = "agent-1";
+    flushSync(() => agentSelect.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(routerMock.search.get("agentId")).toBe("agent-1");
+
+    flushSync(() => errorsToggle.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await flushReact();
+    expect(routerMock.search.get("errors")).toBe("1");
+    expect(routerMock.search.get("status")).toBeNull();
+    expect(apiMocks.heartbeatList).toHaveBeenLastCalledWith("company-1", "agent-1", 100, { status: ["failed", "timed_out"] });
+    expect(statusSelect.disabled).toBe(true);
+    flushSync(() => root.unmount());
+  });
+
+  it("shows the empty state when there are no runs", async () => {
+    apiMocks.heartbeatList.mockResolvedValue([]);
+    const root = await renderRuns();
+    expect(container.textContent).toContain("No runs found");
+    expect(container.querySelector("ul")).toBeNull();
+    flushSync(() => root.unmount());
+  });
+});

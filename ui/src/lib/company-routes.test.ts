@@ -28,6 +28,14 @@ describe("company routes", () => {
     );
   });
 
+  it("treats /runs as a board route so links with and without the prefix resolve", () => {
+    expect(isBoardPathWithoutPrefix("/runs")).toBe(true);
+    expect(extractCompanyPrefixFromPath("/runs")).toBeNull();
+    expect(applyCompanyPrefix("/runs", "PAP")).toBe("/PAP/runs");
+    expect(applyCompanyPrefix("/PAP/runs?status=failed", "PAP")).toBe("/PAP/runs?status=failed");
+    expect(toCompanyRelativePath("/PAP/runs")).toBe("/runs");
+  });
+
   it("treats /search as a board route that needs a company prefix", () => {
     expect(isBoardPathWithoutPrefix("/search")).toBe(true);
     expect(extractCompanyPrefixFromPath("/search")).toBeNull();
