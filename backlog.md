@@ -4,7 +4,7 @@ role: backlog
 status: ACTIVE
 owner: tetracilin
 siblings: [roadmap.md, design.md]
-updated: 2026-12-10
+updated: 2026-12-31
 title: T3 Backlog — master business process as user-story specs
 project: Business Optimizer / T3 PM-IDE (WP-T3-PMIDE-MVP-001)
 repo: tetracilin/test_ai_todo (hard fork of paperclipai/paperclip; work lands on main)
@@ -375,6 +375,37 @@ so that the system loop runs on records, not recollection (AD-034).
    the CTO retrieval test runs against this shape. *(added by /autoplan DX review 2026-09-01)*
 - Binding: `issues(parent, label=WP)`, `activity_log`, git push T3-wiki
 
+### Agent operations [NEXT]
+
+#### PC-013 Watchdog suggestions with a decision ledger — [Operator/Founder] [NEXT]
+As the operator, I want the watchdog to record what it would do about a stuck task, how sure
+it is, and why, so that I can judge its advice before it may act on its own *(owner decision
+2026-12-31, from use case UC-05 in issue #347)*.
+
+*Starting point (read in code, `beta` a76894f90):* task watchdogs exist (`issue_watchdogs`,
+`server/src/services/task-watchdogs.ts`) and wake an agent when a watched task tree stops.
+That agent may already comment, change a status and reassign; it may not answer human-only
+questions or security approvals. `decisions` records options and a deciding user. No
+confidence value and no replaceable judge were found.
+
+1. Each suggestion has one action from a fixed list, a confidence from 0 to 1, a reason, and
+   the source it relies on.
+2. Making a suggestion never changes, unblocks, reassigns or closes a task.
+3. The operator sees a list of suggestions and marks each one right or wrong; the mark, the
+   user and the time are kept.
+4. The judge is replaceable behind one interface. The first version uses a model the
+   instance already runs; no task content goes to a new third party.
+5. When the judge fails or gives an invalid answer, the task stays as it is and the failure
+   is listed.
+6. Secrets and `confidential` content never appear in a suggestion (AD-021, AD-026).
+- Binding: `issue_watchdogs`, `task-watchdogs.ts`, `decisions` (storage to be settled by the
+  design analysis)
+- Open questions: (a) use `decisions` or an own store; (b) how a suggest-only watchdog and
+  the watchdog that may act today live side by side; (c) how many marks are needed before
+  automatic action is discussed. Automatic action is a new owner decision.
+- Slicing: **S0** design analysis → **S1** store and API (AC 1, 2, 5, 6) → **S2** list and
+  marks (AC 3) → **S3** judge (AC 4).
+
 ### Bridge to process [Slice 2]
 
 #### PC-008 Master-process template — [PM] [Slice 2]
@@ -640,6 +671,7 @@ Record issue numbers here as they are filed.
 | Story | Issue # | Filed |
 |---|---|---|
 | PC-001 | [#41](https://github.com/tetracilin/test_ai_todo/issues/41) | 2026-09-02 |
+| PC-013 | [#347](https://github.com/tetracilin/test_ai_todo/issues/347) (use-case collection; slices not yet filed) | 2026-12-31 |
 
 ---
 
