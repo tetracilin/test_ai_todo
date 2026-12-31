@@ -4,7 +4,7 @@ role: roadmap
 status: ACTIVE
 owner: tetracilin
 siblings: [backlog.md, design.md]
-updated: 2026-12-10
+updated: 2026-12-31
 ---
 
 # T3 Company OS — Roadmap
@@ -80,6 +80,10 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
   open question.
 - **Company skill repo** — company-wide skills that version, review, and roll out
   (hermes-agent pattern as the template).
+- **Watchdog suggestions** — for a stuck task, the watchdog records what it would do, how
+  sure it is, and which source it used; the owner marks each suggestion right or wrong.
+  Suggestions only: it changes nothing by itself (PC-013, issue #347; owner decision
+  2026-12-31). Ranks after the NOW items.
 
 ### FUTURE
 
