@@ -168,4 +168,60 @@ describe("LogViewer prompt state", () => {
     expect(container.textContent).toContain("Prompt: not captured for this adapter");
     expect(container.textContent).not.toContain("Loading prompt...");
   });
+
+  async function renderLogWithFailingToolCalls(count: number) {
+    const lines: string[] = [];
+    for (let index = 0; index < count; index += 1) {
+      lines.push(JSON.stringify({
+        ts: `2026-04-08T12:00:0${index}.000Z`,
+        stream: "stdout",
+        chunk: JSON.stringify({
+          type: "item.started",
+          item: { id: `call-${index}`, type: "tool_use", name: "search", input: { query: "secret-input" } },
+        }) + "\n",
+      }));
+      lines.push(JSON.stringify({
+        ts: `2026-04-08T12:00:0${index}.500Z`,
+        stream: "stdout",
+        chunk: JSON.stringify({
+          type: "item.completed",
+          item: {
+            id: `call-${index}`,
+            type: "tool_use",
+            name: "search",
+            status: "error",
+            content: "secret-error-detail",
+          },
+        }) + "\n",
+      }));
+    }
+    mockHeartbeatsApi.events.mockResolvedValue([]);
+    mockHeartbeatsApi.log.mockResolvedValue({ runId: "run-1", content: lines.join("\n") });
+    await renderLogViewer(makeRun({ logRef: "logs/run-1.log" }));
+  }
+
+  it("shows no repeated-failure warning for 4 identical failing tool calls", async () => {
+    await renderLogWithFailingToolCalls(4);
+
+    await waitFor(() => expect(container.textContent).toContain("Transcript"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("warns above the transcript when 5 identical tool calls fail, without input or error text", async () => {
+    await renderLogWithFailingToolCalls(5);
+
+    await waitFor(() => {
+      const alert = container.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("search");
+      expect(alert?.textContent).toContain("5");
+    });
+    const alert = container.querySelector('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).not.toContain("secret-input");
+    expect(alert.textContent).not.toContain("secret-error-detail");
+    const transcriptHeading = Array.from(container.querySelectorAll("span")).find((span) =>
+      span.textContent?.startsWith("Transcript ("),
+    );
+    expect(transcriptHeading).toBeTruthy();
+    expect(alert.compareDocumentPosition(transcriptHeading!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

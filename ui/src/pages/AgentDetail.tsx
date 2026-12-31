@@ -92,6 +92,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Input } from "@/components/ui/input";
 import { AgentIcon, AgentIconPicker } from "../components/AgentIconPicker";
 import { RunTranscriptView, type TranscriptMode } from "../components/transcript/RunTranscriptView";
+import { RepeatedToolFailureWarning } from "../components/transcript/RepeatedToolFailureWarning";
 import { AgentToolsTab } from "./AgentToolsTab";
 import {
   appendCapped,
@@ -4424,6 +4425,8 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
         promptLoadState={promptLoadState}
         onRetryPrompt={retryPrompt}
       />
+
+      <RepeatedToolFailureWarning entries={transcript} />
 
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">
