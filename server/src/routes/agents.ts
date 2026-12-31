@@ -13,6 +13,7 @@ import {
   createAgentHireSchema,
   createAgentSchema,
   deriveAgentUrlKey,
+  HEARTBEAT_RUN_STATUSES,
   isUuidLike,
   normalizeIssueIdentifier,
   resetAgentSessionSchema,
@@ -223,6 +224,76 @@ function readRunIssueId(context: Record<string, unknown> | null) {
   const paperclipIssue = readObject(context?.paperclipIssue);
   const nestedIssueId = paperclipIssue?.id;
   return typeof nestedIssueId === "string" && isUuidLike(nestedIssueId) ? nestedIssueId : null;
+}
+
+const HEARTBEAT_RUN_LIST_ISO_DATE_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function readHeartbeatRunListDate(value: unknown, parameter: "from" | "to"): Date | undefined {
+  if (value === undefined) return undefined;
+  const raw = typeof value === "string" ? value.trim() : "";
+  const match = raw ? HEARTBEAT_RUN_LIST_ISO_DATE_PATTERN.exec(raw) : null;
+  if (!match) {
+    throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
+  }
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarDate.getUTCFullYear() !== year ||
+    calendarDate.getUTCMonth() !== month - 1 ||
+    calendarDate.getUTCDate() !== day
+  ) {
+    throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
+  }
+  return parsed;
+}
+
+function readHeartbeatRunListFilters(query: Request["query"]): {
+  status?: string[];
+  issueId?: string;
+  from?: Date;
+  to?: Date;
+} {
+  let status: string[] | undefined;
+  if (query.status !== undefined) {
+    const raw = Array.isArray(query.status) ? query.status.join(",") : String(query.status);
+    const values = raw.split(",").map((value) => value.trim());
+    if (values.some((value) => value.length === 0)) {
+      throw unprocessable('Invalid "status" filter: provide one or more comma-separated run statuses.');
+    }
+    const knownStatuses: readonly string[] = HEARTBEAT_RUN_STATUSES;
+    const unknown = values.filter((value) => !knownStatuses.includes(value));
+    if (unknown.length > 0) {
+      throw unprocessable(`Invalid "status" filter value(s): ${unknown.join(", ")}.`);
+    }
+    status = Array.from(new Set(values));
+  }
+
+  let issueId: string | undefined;
+  if (query.issueId !== undefined) {
+    const raw = typeof query.issueId === "string" ? query.issueId.trim() : "";
+    if (!isUuidLike(raw)) {
+      throw unprocessable('Invalid "issueId" filter: expected a UUID.');
+    }
+    issueId = raw.toLowerCase();
+  }
+
+  const from = readHeartbeatRunListDate(query.from, "from");
+  const to = readHeartbeatRunListDate(query.to, "to");
+
+  return {
+    ...(status ? { status } : {}),
+    ...(issueId ? { issueId } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  };
 }
 
 export function agentRoutes(
@@ -4903,7 +4974,8 @@ export function agentRoutes(
     const limitParam = req.query.limit as string | undefined;
     const limit = limitParam ? Math.max(1, Math.min(1000, parseInt(limitParam, 10) || 200)) : undefined;
     const summary = req.query.summary === "true" || req.query.summary === "1";
-    const runs = await heartbeat.list(companyId, agentId, limit, { summary });
+    const filters = readHeartbeatRunListFilters(req.query);
+    const runs = await heartbeat.list(companyId, agentId, limit, { summary, ...filters });
     res.json(await Promise.all(runs.map((run) => runRedactions.redactForRun(companyId, run.id, run))));
   });
 
