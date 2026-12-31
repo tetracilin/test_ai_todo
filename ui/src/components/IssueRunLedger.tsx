@@ -13,7 +13,7 @@ import {
   type WatchdogDecisionInput,
 } from "../api/heartbeats";
 import { useToastActions } from "../context/ToastContext";
-import { cn, relativeTime } from "../lib/utils";
+import { cn, formatTokens, relativeTime, visibleRunCostUsd } from "../lib/utils";
 import { queryKeys } from "../lib/queryKeys";
 import { keepPreviousDataForSameQueryTail } from "../lib/query-placeholder-data";
 import { describeRunRetryState } from "../lib/runRetryState";
@@ -208,6 +208,15 @@ function readNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
+  if (!usage) return 0;
+  for (const key of keys) {
+    const value = readNumber(usage[key]);
+    if (value !== null) return value;
+  }
+  return 0;
+}
+
 function formatDuration(start: string | Date | null | undefined, end: string | Date | null | undefined) {
   if (!start) return null;
   const startMs = new Date(start).getTime();
@@ -290,6 +299,21 @@ function statusLabel(status: string) {
 
 function isActiveRun(run: Pick<LedgerRun, "status" | "isLive">) {
   return run.isLive || ACTIVE_RUN_STATUSES.has(run.status);
+}
+
+function runUsageSummary(run: LedgerRun): { tokens: string; cost: string } | null {
+  if (isActiveRun(run)) return null;
+  const usage = asRecord(run.usageJson);
+  const result = asRecord(run.resultJson);
+  const input = usageNumber(usage, "inputTokens", "input_tokens");
+  const cached = usageNumber(usage, "cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens");
+  const output = usageNumber(usage, "outputTokens", "output_tokens");
+  const totalTokens = input + cached + output;
+  const cost = visibleRunCostUsd(usage, result);
+  return {
+    tokens: totalTokens > 0 ? formatTokens(totalTokens) : "not reported",
+    cost: cost > 0 ? `$${cost.toFixed(4)}` : "not reported",
+  };
 }
 
 function runSummary(run: LedgerRun, agentMap: ReadonlyMap<string, Pick<Agent, "name">>) {
@@ -699,6 +723,7 @@ export function IssueRunLedgerContent({
             const liveness = livenessCopyForRun(run);
             const stopReason = stopReasonLabel(run);
             const duration = formatDuration(run.startedAt, run.finishedAt);
+            const usageSummary = runUsageSummary(run);
             const exhausted = hasExhaustedContinuation(run);
             const continuation = continuationLabel(run);
             const retryState = describeRunRetryState(run);
@@ -805,6 +830,14 @@ export function IssueRunLedgerContent({
                   <div className="min-w-0">
                     <span className="text-foreground">Elapsed</span>{" "}
                     {duration ?? "unknown"}
+                    {usageSummary ? (
+                      <span data-testid="run-usage">
+                        {" · "}
+                        <span className="text-foreground">Tokens</span> {usageSummary.tokens}
+                        {" · "}
+                        <span className="text-foreground">Cost</span> {usageSummary.cost}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="min-w-0">
                     <span className="text-foreground">Last useful action</span>{" "}
