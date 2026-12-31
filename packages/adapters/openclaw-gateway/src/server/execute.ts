@@ -497,7 +497,7 @@ function appendWakeText(baseText: string, wakeText: string): string {
   return trimmedBase.length > 0 ? `${trimmedBase}\n\n${wakeText}` : wakeText;
 }
 
-export function buildRecordedPromptForTest(input: {
+export function buildRecordedPrompt(input: {
   templateMessage: string | null;
   wakeText: string;
   redactText?: TextRedactor;
@@ -1187,7 +1187,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     sessionKey,
     ...Object.values(headers),
   ]);
-  const { prompt, promptMetrics } = buildRecordedPromptForTest({
+  const { prompt, promptMetrics } = buildRecordedPrompt({
     templateMessage,
     wakeText,
     redactText,
