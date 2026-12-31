@@ -236,8 +236,10 @@ jobs:
           github_token: ${{ github.token }}
           # The sweep (t3-agent-sweep.yml) starts this workflow with workflow_dispatch as
           # github-actions[bot]. Without this the action stops with "Workflow initiated by
-          # non-human actor" and the review is never written. Only that one bot is allowed.
-          allowed_bots: "github-actions"
+          # non-human actor" and the review is never written. The factory app
+          # (t3-factory-bot) updates branches that are behind, so CI and this review then
+          # run as that app. Only these two bots are allowed; never use "*".
+          allowed_bots: "github-actions,t3-factory-bot"
           show_full_output: true
           prompt: |
             You are the independent reviewer for pull request #${{ needs.gate.outputs.pr }} in ${{ github.repository }}.
