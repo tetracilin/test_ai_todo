@@ -191,6 +191,7 @@ Output: `{"mode": "...", "reason": "..."}`. Apply the rules in this order and st
 | 2 | `event` is `workflow_dispatch` and `override` is `approve` | `override` | `owner override` |
 | 3 | `event` is `workflow_run` and `runSha` differs from `pr.headRefOid` | `skip` | `stale run` |
 | 4 | `drill` is `fail` or `needs-human` | `drill` | the drill value |
+| 4a | Any `mode=claude` marker for `pr.headRefOid` says `FAIL` or `NEEDS_HUMAN`, regardless of patch id or later reviews | `skip` | `review already blocked this head` |
 | 5 | `automation` is not `on` | `human` | `automation off` |
 | 6 | `pr.isCrossRepository` is true | `human` | `fork pull request` |
 | 7 | `pr.author.is_bot` is true | `human` | `bot author` |
@@ -198,7 +199,7 @@ Output: `{"mode": "...", "reason": "..."}`. Apply the rules in this order and st
 | 9 | `pr.isDraft` is true | `skip` | `draft` |
 | 10 | CI is red and the pull request has the label `agent-pr` | `rework-ci` | `t3-ci failed` |
 | 11 | CI is red or not finished | `skip` | `t3-ci not green` |
-| 12 | The newest marker whose `patch` equals `policy.patchId` and whose `mode` is `claude` has `verdict=PASS`, and `policy.patchId` is not empty | `carry` | `same change as reviewed` |
+| 12 | The newest marker whose `patch` equals `policy.patchId` and whose `mode` is `claude` has `verdict=PASS`, its SHA has no blocking review under row 4a, and `policy.patchId` is not empty | `carry` | `same change as reviewed` |
 | 13 | `reviewsToday` is greater than or equal to `cap` | `capped` | `daily review cap` |
 | 14 | Otherwise | `review` | `` |
 
@@ -256,7 +257,7 @@ Output: `{"disableAutoMerge": [], "conflicts": [], "updateBranch": null, "dispat
 | Tier | `technical-spec/a.md` only is `low`. `README.md` only is `low`. `skills/x/SKILL.md` is `medium`. A small change in `server/src/x.ts` is `medium`. `packages/db/src/migrations/0001.sql` is `high`. A changed `dependencies` section in `package.json` is `high`. `pnpm-lock.yaml` is `high`. 16 files is `high`. 401 changed lines is `high`. `.github/workflows/t3-ci.yml`, `deploy/compose.yaml`, `CICD/x.md`, `scripts/agent-guard.mjs`, `.github/PULL_REQUEST_TEMPLATE.md` and `.env.example` are each `protected`. A test file with one `it(` removed is `protected`. An added `.skip` is `protected`. A binary file, a symbolic link and an empty patch are each `protected`. A migration together with a workflow file is `protected` |
 | Eligibility | All 20 combinations of dial 0 to 4 and the four tiers |
 | Patch id | The same change at different line offsets gives the same id. A different change gives a different id |
-| Gate | One case for each of the 14 rows, plus: `override` is ignored on `workflow_run`; a drill works while automation is off; a FAIL marker with the same patch id gives `review`; a PASS marker with a different patch id gives `review`; a marker with `mode=drill` gives `review`; the newest of two markers wins; `carry` is not stopped by the cap; a dispatch with one check still pending gives `skip` |
+| Gate | One case for each row, plus: `override` is ignored on `workflow_run`; a drill works while automation is off; CI-only failures can recover on the same head; a blocking review stops a duplicate dispatch, not an explicit owner override or a new head; a PASS marker with a different patch id gives `review`; a marker with `mode=drill` gives `review`; the newest matching review wins unless its SHA has a blocking review; `carry` is not stopped by the cap; a dispatch with one check still pending gives `skip` |
 | Decide | One case for each of the 10 rows, plus: PASS with a blocking finding becomes FAIL; every `description` is at most 140 characters; `human` mode with reason `automation off` gives a description that starts with `not reviewed: automation off` |
 | Sweep | Automation off disables every auto-merge and updates nothing. Of two behind pull requests only the older is updated. `DIRTY` with `agent-pr` gives `agent-rework`; `DIRTY` without gives `needs-human`; an already labelled pull request is not listed again. Green checks with no status are dispatched; states `pending` and `error` are dispatched; a normal `success` is not; `not reviewed:` is dispatched only when automation is on and the pull request is same-repository, has a human author and has no `factory-hold` label; drafts are never dispatched; at most `maxDispatch`, oldest first. With no auto-merge pull request behind, the oldest never-reviewed behind pull request is updated; a held one, a bot one and a fork one are not. `UNKNOWN` causes nothing |
 

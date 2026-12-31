@@ -295,16 +295,49 @@ test("gate row 12: the same reviewed change carries its PASS", () => {
   assert.deepEqual(gate(gateInput({ markers: [marker()] })), { mode: "carry", reason: "same change as reviewed" });
 });
 
-test("gate: a FAIL marker, another patch and a drill marker all give review", () => {
-  assert.equal(gate(gateInput({ markers: [marker({ verdict: "FAIL" })] })).mode, "review");
+test("gate: a queued sweep cannot retry a rejected head or replace its status", () => {
+  const markers = [marker({ verdict: "FAIL" })];
+  const retry = gate(gateInput({ event: "workflow_dispatch", checks: FOUR_OK, markers }));
+  assert.deepEqual(retry, { mode: "skip", reason: "review already blocked this head" });
+  assert.equal(decide({ mode: retry.mode }).state, "none");
+});
+
+test("gate: a FAIL on a previous head, another patch and a drill marker all give review", () => {
+  assert.equal(gate(gateInput({ markers: [marker({ sha: OTHER_SHA, verdict: "FAIL" })] })).mode, "review");
   assert.equal(gate(gateInput({ markers: [marker({ patch: "p2" })] })).mode, "review");
   assert.equal(gate(gateInput({ markers: [marker({ mode: "drill" })] })).mode, "review");
   assert.equal(gate(gateInput({ markers: [marker({ mode: "override", verdict: "NONE" })] })).mode, "review");
 });
 
-test("gate: the newest of two markers wins", () => {
-  assert.equal(gate(gateInput({ markers: [marker({ verdict: "PASS" }), marker({ verdict: "FAIL" })] })).mode, "review");
-  assert.equal(gate(gateInput({ markers: [marker({ verdict: "FAIL" }), marker({ verdict: "PASS" })] })).mode, "carry");
+test("gate: a blocking review wins on its own head, in either order, even without a patch id", () => {
+  for (const verdict of ["FAIL", "NEEDS_HUMAN"]) {
+    const block = marker({ verdict });
+    for (const markers of [[block], [marker(), block], [block, marker()]]) {
+      assert.equal(gate(gateInput({ markers })).mode, "skip");
+      assert.equal(gate(gateInput({ markers, policy: { patchId: "" }, reviewsToday: 12 })).mode, "skip");
+    }
+    const markers = [block];
+    assert.equal(gate(gateInput({ markers, automation: "off" })).mode, "skip");
+    assert.equal(gate(gateInput({ markers, event: "workflow_dispatch", override: "approve" })).mode, "override");
+  }
+});
+
+test("gate: a new head can be reviewed and a clean PASS on it supersedes the old failure", () => {
+  const failed = marker({ sha: OTHER_SHA, verdict: "FAIL" });
+  assert.equal(gate(gateInput({ markers: [failed], policy: { patchId: "p2" } })).mode, "review");
+  assert.equal(gate(gateInput({ markers: [failed, marker()] })).mode, "carry");
+  assert.equal(gate(gateInput({ markers: [marker(), failed] })).mode, "review");
+});
+
+test("gate: never carry a contradictory PASS from an older rejected head", () => {
+  const markers = [marker({ sha: OTHER_SHA, verdict: "FAIL" }), marker({ sha: OTHER_SHA })];
+  assert.equal(gate(gateInput({ markers })).mode, "review");
+  assert.equal(gate(gateInput({ markers: [marker({ sha: OTHER_SHA })] })).mode, "carry");
+});
+
+test("gate: a CI-only failure does not block review after CI recovers on the same head", () => {
+  const markers = [marker({ mode: "ci", verdict: "FAIL" })];
+  assert.equal(gate(gateInput({ markers })).mode, "review");
 });
 
 test("gate: an empty patch id never carries", () => {
