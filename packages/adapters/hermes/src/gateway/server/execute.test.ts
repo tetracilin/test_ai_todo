@@ -599,7 +599,7 @@ describe("execute", () => {
       /^Paperclip could not reach the Hermes gateway at hermes\.example:8642/,
     );
     expect(result.errorMessage).toContain("apiBaseUrl");
-    expect(result.errorMessage).toContain('"Test environment"');
+    expect(result.errorMessage).toContain('the "Test" button on the agent page');
     expect(result.errorMessage).toContain("agent page");
     expect(result.errorMessage).toMatch(/UND_ERR_CONNECT_TIMEOUT: connect timeout\)$/);
     for (const leaked of ["alice", "sup3r-secret", "/private/path", "queried-secret"]) {

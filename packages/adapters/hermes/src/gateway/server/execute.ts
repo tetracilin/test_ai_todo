@@ -413,7 +413,7 @@ function connectFailureMessage(input: RequestInfo | URL, err: unknown): string {
   const target = address ? `at ${address}` : "at the configured address";
   return (
     `Paperclip could not reach the Hermes gateway ${target}. ` +
-    `Check apiBaseUrl in the agent settings and use "Test environment" on the agent page. ` +
+    `Check apiBaseUrl in the agent settings and use the "Test" button on the agent page. ` +
     `Cause: ${fetchFailureMessage(err)}`
   );
 }
