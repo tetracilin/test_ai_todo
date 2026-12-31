@@ -80,9 +80,14 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
   open question.
 - **Company skill repo** — company-wide skills that version, review, and roll out
   (hermes-agent pattern as the template).
+- **AI provider accounts** — one control plane for every AI login: CLI sign-ins (OAuth), API
+  keys and custom endpoints, with their state, their end date and the agents that use them.
+  T3 AI Todo works with any model and provider (PC-014, issue #356; owner decision
+  2026-12-31). Ranks first in NEXT for agent operations, ahead of watchdog suggestions,
+  because an ended login stops agents completely.
 - **Watchdog suggestions** — for a stuck task, the watchdog records what it would do, how
   sure it is, and which source it used; the owner marks each suggestion right or wrong.
-  Suggestions only: it changes nothing by itself (PC-013, issue #347; owner decision
+  Suggestions only: it changes nothing by itself (PC-013, issue #358; owner decision
   2026-12-31). Ranks after the NOW items.
 
 ### FUTURE
