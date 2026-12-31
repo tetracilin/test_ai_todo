@@ -155,6 +155,14 @@ export function gate(input) {
   if (input.drill === "fail" || input.drill === "needs-human") {
     return { mode: "drill", reason: input.drill };
   }
+  // A sweep can queue a dispatch before the first review finishes. Don't let it
+  // replace a blocking verdict on the same head. CI-only failures are retryable.
+  const reviews = (input.markers ?? []).map(parseMarker).filter((marker) => marker?.mode === "claude");
+  const blockedHeads = new Set(
+    reviews.filter((m) => m.verdict === "FAIL" || m.verdict === "NEEDS_HUMAN").map((m) => m.sha),
+  );
+  if (blockedHeads.has(pr.headRefOid)) return { mode: "skip", reason: "review already blocked this head" };
+
   if (input.automation !== "on") return { mode: "human", reason: "automation off" };
   if (pr.isCrossRepository) return { mode: "human", reason: "fork pull request" };
   if (pr.author?.is_bot) return { mode: "human", reason: "bot author" };
@@ -167,10 +175,9 @@ export function gate(input) {
 
   const patchId = input.policy?.patchId ?? "";
   if (patchId) {
-    const same = (input.markers ?? [])
-      .map(parseMarker)
-      .filter((marker) => marker && marker.mode === "claude" && marker.patch === patchId);
-    if (same.length > 0 && same.at(-1).verdict === "PASS") {
+    const latest = reviews.findLast((marker) => marker.patch === patchId);
+    // Older histories may contain both FAIL and PASS for the same SHA.
+    if (latest?.verdict === "PASS" && !blockedHeads.has(latest.sha)) {
       return { mode: "carry", reason: "same change as reviewed" };
     }
   }
