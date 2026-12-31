@@ -60,6 +60,7 @@ import { Button } from "@/components/ui/button";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -139,7 +140,7 @@ interface IssuePropertiesProps {
   issue: Issue;
   childIssues?: Issue[];
   onAddSubIssue?: () => void;
-  onUpdate: (data: Record<string, unknown>) => void;
+  onUpdate: (data: Record<string, unknown>) => unknown;
   inline?: boolean;
   /** Whether an agent run is currently in flight on this issue, so the assignee
    * picker can warn that reassigning will interrupt it. */
@@ -271,6 +272,10 @@ export function IssueProperties({
   const [reviewerSearch, setReviewerSearch] = useState("");
   const [approversOpen, setApproversOpen] = useState(false);
   const [approverSearch, setApproverSearch] = useState("");
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [approveComment, setApproveComment] = useState("");
+  const [approvePending, setApprovePending] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [monitorDetailsOpen, setMonitorDetailsOpen] = useState(false);
   const [scheduledRetryOpen, setScheduledRetryOpen] = useState(false);
@@ -889,6 +894,36 @@ export function IssueProperties({
     }
     return `${stageLabel} pending${participantLabel ? ` with ${participantLabel}` : ""}`;
   })();
+  const approvableExecutionStage = (() => {
+    const state = issue.executionState;
+    if (!state || state.status !== "pending") return null;
+    if (state.currentStageType !== "review" && state.currentStageType !== "approval") return null;
+    const participant = state.currentParticipant;
+    if (!participant || participant.type !== "user" || !currentUserId) return null;
+    return participant.userId === currentUserId ? state.currentStageType : null;
+  })();
+  const closeApproveDialog = () => {
+    if (approvePending) return;
+    setApproveOpen(false);
+    setApproveError(null);
+  };
+  const submitApprove = async () => {
+    if (approvePending) return;
+    const trimmed = approveComment.trim();
+    const comment = trimmed.length > 0 ? trimmed : "Approved.";
+    setApprovePending(true);
+    setApproveError(null);
+    try {
+      await onUpdate({ status: "done", comment });
+      setApproveOpen(false);
+      setApproveComment("");
+      setApproveError(null);
+    } catch (err) {
+      setApproveError(err instanceof Error ? err.message : "Unable to approve this task");
+    } finally {
+      setApprovePending(false);
+    }
+  };
   useEffect(() => {
     setMonitorAtInput(toDateTimeLocalValue(issue.executionPolicy?.monitor?.nextCheckAt));
     setMonitorNotesInput(issue.executionPolicy?.monitor?.notes ?? "");
@@ -2362,6 +2397,64 @@ export function IssueProperties({
             <span className="text-sm truncate min-w-0" title={currentExecutionLabel}>{currentExecutionLabel}</span>
           </PropertyRow>
         )}
+
+        {approvableExecutionStage ? (
+          <>
+            <PropertyRow label="">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setApproveError(null);
+                  setApproveOpen(true);
+                }}
+              >
+                Approve
+              </Button>
+            </PropertyRow>
+            <Dialog
+              open={approveOpen}
+              onOpenChange={(open) => {
+                if (approvePending) return;
+                setApproveOpen(open);
+                if (!open) setApproveError(null);
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>
+                    Approve {approvableExecutionStage === "review" ? "review" : "approval"}
+                  </DialogTitle>
+                </DialogHeader>
+                <div className="space-y-2">
+                  <label className="text-xs text-muted-foreground" htmlFor={`approve-comment-${issue.id}`}>
+                    Comment (optional)
+                  </label>
+                  <Textarea
+                    id={`approve-comment-${issue.id}`}
+                    value={approveComment}
+                    onChange={(event) => setApproveComment(event.target.value)}
+                    placeholder="Add a note for the decision record..."
+                    rows={3}
+                    disabled={approvePending}
+                  />
+                  {approveError ? (
+                    <p className="text-xs text-destructive" role="alert">{approveError}</p>
+                  ) : null}
+                </div>
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={closeApproveDialog} disabled={approvePending}>
+                    Cancel
+                  </Button>
+                  <Button type="button" onClick={() => void submitApprove()} disabled={approvePending}>
+                    Confirm
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </>
+        ) : null}
 
         {showScheduledRetryRow && scheduledRetryContent ? (
           <PropertyPicker

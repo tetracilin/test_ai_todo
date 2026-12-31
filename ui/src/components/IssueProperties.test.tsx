@@ -2528,6 +2528,176 @@ describe("IssueProperties", () => {
     act(() => root.unmount());
   });
 
+  const approveDialogTextarea = () =>
+    document.getElementById("approve-comment-issue-1") as HTMLTextAreaElement | null;
+  const findButtonByText = (text: string) =>
+    Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.trim() === text);
+
+  it("lets the pending stage participant approve with a comment in one request", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const root = renderProperties(container, {
+      issue: createIssue({
+        status: "in_review",
+        executionState: createExecutionState({
+          status: "pending",
+          currentStageType: "review",
+          currentParticipant: { type: "user", userId: "user-1", agentId: null },
+          lastDecisionOutcome: null,
+        }),
+      }),
+      childIssues: [],
+      onUpdate,
+    });
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+
+    const approveButton = findButtonByText("Approve");
+    await act(async () => {
+      approveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).not.toBeNull();
+    });
+
+    const textarea = approveDialogTextarea();
+    expect(textarea).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(textarea!, "Looks good to me");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const confirmButton = findButtonByText("Confirm");
+    expect(confirmButton).not.toBeUndefined();
+    await act(async () => {
+      confirmButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush();
+
+    expect(onUpdate).toHaveBeenCalledWith({ status: "done", comment: "Looks good to me" });
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).toBeNull();
+    });
+    act(() => root.unmount());
+  });
+
+  it("approves with the default comment when the comment is left empty", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const root = renderProperties(container, {
+      issue: createIssue({
+        status: "in_review",
+        executionState: createExecutionState({
+          status: "pending",
+          currentStageType: "approval",
+          currentParticipant: { type: "user", userId: "user-1", agentId: null },
+          lastDecisionOutcome: null,
+        }),
+      }),
+      childIssues: [],
+      onUpdate,
+    });
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+
+    const approveButton = findButtonByText("Approve");
+    await act(async () => {
+      approveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await waitForAssertion(() => {
+      expect(findButtonByText("Confirm")).not.toBeUndefined();
+    });
+
+    const confirmButton = findButtonByText("Confirm");
+    await act(async () => {
+      confirmButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush();
+
+    expect(onUpdate).toHaveBeenCalledWith({ status: "done", comment: "Approved." });
+    act(() => root.unmount());
+  });
+
+  it("hides the Approve button from users who are not the current participant", async () => {
+    const onUpdate = vi.fn();
+    const root = renderProperties(container, {
+      issue: createIssue({
+        status: "in_review",
+        executionState: createExecutionState({
+          status: "pending",
+          currentStageType: "review",
+          currentParticipant: { type: "user", userId: "user-2", agentId: null },
+          lastDecisionOutcome: null,
+        }),
+      }),
+      childIssues: [],
+      onUpdate,
+    });
+    await flush();
+
+    expect(findButtonByText("Approve")).toBeUndefined();
+    expect(onUpdate).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it("keeps the Approve dialog open with the text and shows the error when the request fails", async () => {
+    let rejectUpdate!: (error: Error) => void;
+    const onUpdate = vi.fn().mockImplementation(
+      () => new Promise<void>((_resolve, reject) => { rejectUpdate = reject; }),
+    );
+    const root = renderProperties(container, {
+      issue: createIssue({
+        status: "in_review",
+        executionState: createExecutionState({
+          status: "pending",
+          currentStageType: "review",
+          currentParticipant: { type: "user", userId: "user-1", agentId: null },
+          lastDecisionOutcome: null,
+        }),
+      }),
+      childIssues: [],
+      onUpdate,
+    });
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    const approveButton = findButtonByText("Approve");
+    await act(async () => {
+      approveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).not.toBeNull();
+    });
+
+    const textarea = approveDialogTextarea();
+    expect(textarea).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(textarea!, "Keep this text");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const confirmButton = findButtonByText("Confirm") as HTMLButtonElement | undefined;
+    expect(confirmButton).not.toBeUndefined();
+    await act(async () => {
+      confirmButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush();
+
+    expect(confirmButton!.disabled).toBe(true);
+
+    await act(async () => {
+      rejectUpdate(new Error("Approval comment rejected"));
+    });
+    await flush();
+
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Approval comment rejected");
+    expect(approveDialogTextarea()?.value).toBe("Keep this text");
+    expect(findButtonByText("Confirm")?.disabled ?? true).toBe(false);
+    act(() => root.unmount());
+  });
+
   it("renders monitor controls and clears an existing monitor", async () => {
     const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(new Date("2026-04-11T10:00:00.000Z").getTime());
     const onUpdate = vi.fn();
