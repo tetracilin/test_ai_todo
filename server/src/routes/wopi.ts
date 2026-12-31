@@ -7,6 +7,7 @@ import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { artifactService, type ArtifactActor } from "../services/artifacts.js";
 import {
   WOPI_STAGING_CALLBACK_ORIGIN,
+  trustedPostMessageOrigin,
   type WopiSession,
   type WopiSessionStore,
   wopiEditorSessionPayload,
@@ -62,8 +63,14 @@ async function sessionForRequest(db: Db, store: WopiSessionStore, req: Request, 
   return session;
 }
 
-export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessionStore) {
+export function wopiRoutes(
+  db: Db,
+  storage: StorageService,
+  sessions: WopiSessionStore,
+  options?: { trustedOrigins?: readonly string[] },
+) {
   const router = Router();
+  const trustedOrigins = options?.trustedOrigins ?? [];
   const artifacts = artifactService(db, storage, null);
 
   router.post("/companies/:companyId/artifacts/:artifactId/editor-sessions", async (req, res) => {
@@ -101,6 +108,10 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       actor: actorFromRequest(req),
       loginSessionId: actorInfo.sessionId,
       localOperator,
+      postMessageOrigin: trustedPostMessageOrigin(
+        { origin: req.header("origin"), referer: req.header("referer") },
+        trustedOrigins,
+      ),
       loginExpiresAt: loginExpiresAt?.getTime() ?? null,
     });
     const callback = `${WOPI_STAGING_CALLBACK_ORIGIN}/api/wopi/files/${encodeURIComponent(artifactId)}`;
@@ -133,6 +144,7 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       SupportsUpdate: true,
       SupportsRename: false,
       LastModifiedTime: artifact.updatedAt,
+      ...(session.postMessageOrigin ? { PostMessageOrigin: session.postMessageOrigin } : {}),
     });
   });
 

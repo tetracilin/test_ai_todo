@@ -323,6 +323,8 @@ export async function createApp(
     managedPluginAutoInstall?: readonly string[] | null;
     /** Test override for the bundled plugin catalog root. */
     bundledPluginCatalogRoot?: string;
+    /** Origins the Word/Excel editor may send messages to (from trusted config only). */
+    wopiTrustedOrigins?: readonly string[];
   },
 ) {
   const app = express();
@@ -592,7 +594,7 @@ export async function createApp(
   }));
   api.use(artifactRoutes(db, opts.storageService, opts.externalStorage ?? null));
   if (process.env.PAPERCLIP_WOPI_STAGING_ENABLED === "true") {
-    api.use(wopiRoutes(db, opts.storageService, wopiSessions));
+    api.use(wopiRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
   }
   api.use(schedulingRoutes(db));
   app.use(mcpGatewayProtocolRoutes(toolGateway));
