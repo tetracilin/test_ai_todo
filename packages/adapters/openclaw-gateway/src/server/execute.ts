@@ -96,6 +96,10 @@ const DEFAULT_ROLE = "operator";
 const SENSITIVE_LOG_KEY_PATTERN =
   /(^|[_-])(auth|authorization|token|secret|password|api[_-]?key|private[_-]?key)([_-]|$)|^x-openclaw-(auth|token)$/i;
 
+const BEARER_TOKEN_PATTERN = /Bearer\s+(?!\$)[^\s$]+/gi;
+
+type TextRedactor = (value: string) => string;
+
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -265,6 +269,40 @@ function redactSecretForLog(value: string): string {
 function truncateForLog(value: string, maxChars = 320): string {
   if (value.length <= maxChars) return value;
   return `${value.slice(0, maxChars)}... [truncated ${value.length - maxChars} chars]`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function sanitizeSensitiveText(value: string): string {
+  return value.replace(BEARER_TOKEN_PATTERN, "Bearer [redacted]");
+}
+
+function createTextRedactor(secrets: Array<string | null | undefined>): TextRedactor {
+  const forms = new Set<string>();
+  for (const secret of secrets) {
+    if (typeof secret !== "string" || secret.length === 0) continue;
+    forms.add(secret);
+    // Wake text can embed JSON-stringified context, where quotes and backslashes
+    // appear escaped; mask the escaped form too.
+    const jsonEscaped = JSON.stringify(secret).slice(1, -1);
+    if (jsonEscaped.length > 0 && jsonEscaped !== secret) forms.add(jsonEscaped);
+  }
+  const entries = Array.from(forms)
+    .sort((a, b) => b.length - a.length)
+    .map((secret) => ({ secret, regex: new RegExp(escapeRegExp(secret), "g") }));
+
+  return (value: string) => {
+    // Match configured secrets against the original text first so a secret that
+    // contains an authorization scheme word is masked in full, then apply the
+    // generic bearer-token masking to whatever remains.
+    let result = value;
+    for (const entry of entries) {
+      result = result.replace(entry.regex, `[redacted len=${entry.secret.length}]`);
+    }
+    return sanitizeSensitiveText(result);
+  };
 }
 
 function redactForLog(value: unknown, keyPath: string[] = [], depth = 0): unknown {
@@ -457,6 +495,25 @@ function buildWakeText(
 function appendWakeText(baseText: string, wakeText: string): string {
   const trimmedBase = baseText.trim();
   return trimmedBase.length > 0 ? `${trimmedBase}\n\n${wakeText}` : wakeText;
+}
+
+export function buildRecordedPromptForTest(input: {
+  templateMessage: string | null;
+  wakeText: string;
+  redactText?: TextRedactor;
+}): { prompt: string; promptMetrics: Record<string, number> } {
+  const redactText = input.redactText ?? sanitizeSensitiveText;
+  const templateMessage = input.templateMessage ? redactText(input.templateMessage) : null;
+  const wakeText = redactText(input.wakeText);
+  const prompt = templateMessage ? appendWakeText(templateMessage, wakeText) : wakeText;
+  return {
+    prompt,
+    promptMetrics: {
+      promptChars: prompt.length,
+      templateMessageChars: templateMessage?.length ?? 0,
+      wakeTextChars: wakeText.length,
+    },
+  };
 }
 
 function joinWakePayloadSections(structuredWakePrompt: string, structuredWakeJson: string): string {
@@ -1122,11 +1179,27 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     waitTimeoutMs,
   });
 
+  const redactText = createTextRedactor([
+    authToken,
+    password,
+    deviceToken,
+    configuredSessionKey,
+    sessionKey,
+    ...Object.values(headers),
+  ]);
+  const { prompt, promptMetrics } = buildRecordedPromptForTest({
+    templateMessage,
+    wakeText,
+    redactText,
+  });
+
   if (ctx.onMeta) {
     await ctx.onMeta({
       adapterType: "openclaw_gateway",
       command: "gateway",
       commandArgs: ["ws", parsedUrl.toString(), "agent"],
+      prompt,
+      promptMetrics,
       context: ctx.context,
     });
   }
