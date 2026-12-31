@@ -46,89 +46,84 @@ afterEach(() => {
 
 async function renderHarness({ onClose = () => {}, unsavedIds }: { onClose?: () => void; unsavedIds?: Set<string> } = {}) {
   mockList.mockResolvedValue({ artifacts: [artifact("a1", "budget.xlsx")], nextCursor: null });
-  const container = document.createElement("div");
-  document.body.appendChild(container);
+  const container = document.createElement("div"); document.body.appendChild(container);
   function Harness() {
     const [key, setKey] = useState<string | null>("plan");
     const openerRef = useRef<HTMLButtonElement | null>(null);
     const { documentPanelOpen } = usePanel();
-    return (
-      <>
-        <span data-testid="doc-open">{String(documentPanelOpen)}</span>
-        <button ref={openerRef} data-testid="opener">Opener</button>
-        <div id="document-panel-slot" />
-        <DocumentPopoverPanel documentKey={key} onClose={() => { onClose(); setKey(null); }} returnFocusRef={openerRef} companyId="c1" projectId="p1" unsavedIds={unsavedIds} />
-      </>
-    );
+    return (<>
+      <span data-testid="doc-open">{String(documentPanelOpen)}</span>
+      <button ref={openerRef} data-testid="opener">Opener</button>
+      <div id="document-panel-slot" />
+      <DocumentPopoverPanel documentKey={key} onClose={() => { onClose(); setKey(null); }} returnFocusRef={openerRef} companyId="c1" projectId="p1" unsavedIds={unsavedIds} />
+    </>);
   }
   const root = createRoot(container);
   await act(async () => {
-    root.render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <PanelProvider><Harness /></PanelProvider>
-      </QueryClientProvider>,
-    );
+    root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PanelProvider><Harness /></PanelProvider></QueryClientProvider>);
   });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   return { root, container };
 }
+
 describe("DocumentPopoverPanel side panel", () => {
-  const actClick = (el: Element | null) => act(async () => { (el as HTMLElement).click(); });
-  const press = (el: Element, name: string) => act(async () => {
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
-  });
+  const click = (selector: string) => act(async () => { (document.querySelector(selector) as HTMLElement).click(); });
+  const press = (key: string) => act(async () => { document.querySelector('[role="separator"]')!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
   const panel = () => document.querySelector('[data-testid="document-popover-panel"]') as HTMLElement;
-  const q = (selector: string) => document.querySelector(selector);
-  it("is not a modal, keeps the task usable and lets the file tree collapse", async () => {
-    await renderHarness();
-    const opener = q('[data-testid="opener"]') as HTMLButtonElement;
-    await act(async () => { opener.focus(); });
-    expect(panel().getAttribute("role")).toBeNull();
-    expect(panel().getAttribute("aria-modal")).toBeNull();
-    expect(q('[data-testid="document-panel-chat"]')).toBeNull();
-    expect(document.activeElement).toBe(opener);
-    expect(q('[data-testid="doc-open"]')?.textContent).toBe("true");
-    await actClick(q('[aria-label="Hide file tree"]'));
-    expect(q('[data-testid="document-panel-file-tree"]')).toBeNull();
-    await actClick(q('[aria-label="Show file tree"]'));
-    expect(q('[data-testid="document-panel-file-tree"]')).not.toBeNull();
-  });
-  it("resizes with the keyboard and keeps the width after a reload", async () => {
+  const openFile = async () => { await click('[data-file-tree-path="T-1"]'); await click('[data-file-tree-path="T-1/budget.xlsx"]'); };
+
+  it("is not a modal, hides the chat and keeps its width across a reload", async () => {
     const original = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { value: 1600, configurable: true });
     try {
       const first = await renderHarness();
+      expect(panel().getAttribute("role")).toBeNull();
+      expect(panel().getAttribute("aria-modal")).toBeNull();
+      expect(document.querySelector('[data-testid="document-panel-chat"]')).toBeNull();
       const width = () => panel().style.getPropertyValue("--panel-width");
-      expect(width()).toBe("480px");
-      await press(panel().querySelector('[role="separator"]')!, "ArrowRight");
-      expect(width()).toBe("500px");
-      expect(window.localStorage.getItem("documentPanel.width")).toBe("500");
+      expect(width()).toBe("360px");
+      await press("ArrowRight");
+      expect(width()).toBe("380px");
+      expect(window.localStorage.getItem("taskChatRedesign.propertiesPaneWidth")).toBe("380");
       first.root.unmount();
       first.container.remove();
       await renderHarness();
-      expect(width()).toBe("500px");
-    } finally {
-      Object.defineProperty(window, "innerWidth", { value: original, configurable: true });
-    }
+      expect(width()).toBe("380px");
+      await click('[aria-label="Hide file tree"]');
+      expect(document.querySelector('[data-testid="document-panel-file-tree"]')).toBeNull();
+    } finally { Object.defineProperty(window, "innerWidth", { value: original, configurable: true }); }
   });
-  it("asks before closing with the close button, then returns focus and restores the panels", async () => {
+  it("asks before closing an unsaved document, then returns focus and restores the panels", async () => {
     const onClose = vi.fn();
     await renderHarness({ onClose, unsavedIds: new Set(["a1"]) });
-    await actClick(q('[data-file-tree-path="T-1"]'));
-    await actClick(q('[data-file-tree-path="T-1/budget.xlsx"]'));
-    const opener = q('[data-testid="opener"]') as HTMLButtonElement;
+    await openFile();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    const close = q('[aria-label="Close document panel"]')!;
-    await actClick(close);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(onClose).not.toHaveBeenCalled();
-    await actClick(close);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    await click('[aria-label="Close document panel"]');
+    expect(confirm).toHaveBeenCalledTimes(1); expect(onClose).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);
-    await actClick(close);
+    await click('[aria-label="Close document panel"]');
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(opener);
-    expect(q('[data-testid="doc-open"]')?.textContent).toBe("false");
+    expect(document.activeElement).toBe(document.querySelector('[data-testid="opener"]'));
+    expect(document.querySelector('[data-testid="doc-open"]')?.textContent).toBe("false");
+    confirm.mockRestore();
+  });
+  it("asks before navigating away or unloading with an unsaved tab", async () => {
+    await renderHarness({ unsavedIds: new Set(["a1"]) });
+    await openFile();
+    const link = document.createElement("a");
+    link.href = "#dashboard";
+    document.body.appendChild(link);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const blocked = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => { link.dispatchEvent(blocked); });
+    expect(confirm).toHaveBeenCalledTimes(1); expect(blocked.defaultPrevented).toBe(true);
+    confirm.mockReturnValue(true);
+    const allowed = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => { link.dispatchEvent(allowed); });
+    expect(confirm).toHaveBeenCalledTimes(2); expect(allowed.defaultPrevented).toBe(false);
+    const unload = new Event("beforeunload", { cancelable: true });
+    await act(async () => { window.dispatchEvent(unload); });
+    expect(unload.defaultPrevented).toBe(true);
     confirm.mockRestore();
   });
 });

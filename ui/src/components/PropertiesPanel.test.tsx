@@ -171,5 +171,14 @@ describe("PropertiesPanel", () => {
       mockPanelState.documentPanelOpen = false; await renderPanel();
       expect(container.querySelector("aside")).not.toBeNull();
     });
+
+    it("keeps 560px for the task by measuring the row beside the sidebar", async () => {
+      const original = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", { value: 1264, configurable: true });
+      window.localStorage.setItem("taskChatRedesign.propertiesPaneWidth", "600");
+      container.getBoundingClientRect = () => ({ width: 1024 }) as DOMRect;
+      try { await renderPanel(); expect(container.querySelector("aside")!.style.width).toBe("464px"); }
+      finally { Object.defineProperty(window, "innerWidth", { value: original, configurable: true }); }
+    });
   });
 });

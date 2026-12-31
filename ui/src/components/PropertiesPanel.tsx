@@ -80,41 +80,52 @@ const MAXIMIZED_CONTENT_MAX_WIDTH = 840;
  */
 const RESTORE_FALLBACK_DELAY = 400;
 
-function clampPaneWidth(width: number): number {
-  const max =
-    typeof window === "undefined"
-      ? Number.POSITIVE_INFINITY
-      : Math.max(
-          MIN_PANE_WIDTH,
-          Math.min(window.innerWidth * 0.6, window.innerWidth - MIN_PRIMARY_PANE_WIDTH),
-        );
+function windowWidth() {
+  return typeof window === "undefined" ? Number.POSITIVE_INFINITY : window.innerWidth;
+}
+
+function rowOf(element: HTMLElement | null) {
+  let row = element?.parentElement ?? null;
+  for (let depth = 0; row && depth < 3 && row.getBoundingClientRect().width <= 0; depth += 1) row = row.parentElement;
+  return row;
+}
+
+function rowWidth(element: HTMLElement | null) {
+  const width = rowOf(element)?.getBoundingClientRect().width ?? 0;
+  return width > 0 ? width : windowWidth();
+}
+
+function clampPaneWidth(width: number, available = windowWidth()): number {
+  const max = Number.isFinite(available)
+    ? Math.max(MIN_PANE_WIDTH, Math.min(available * 0.6, available - MIN_PRIMARY_PANE_WIDTH))
+    : Number.POSITIVE_INFINITY;
   return Math.min(Math.max(Math.round(width), MIN_PANE_WIDTH), max);
 }
 
-function readStoredPaneWidth(storageKey = WIDTH_STORAGE_KEY, defaultWidth = DEFAULT_PANE_WIDTH): number {
-  if (typeof window === "undefined") return defaultWidth;
+function readStoredPaneWidth(): number {
+  if (typeof window === "undefined") return DEFAULT_PANE_WIDTH;
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    const raw = window.localStorage.getItem(WIDTH_STORAGE_KEY);
     const parsed = raw === null ? Number.NaN : Number(raw);
-    return Number.isFinite(parsed) ? parsed : defaultWidth;
+    return Number.isFinite(parsed) ? parsed : DEFAULT_PANE_WIDTH;
   } catch {
-    return defaultWidth;
+    return DEFAULT_PANE_WIDTH;
   }
 }
 
-function persistPaneWidth(width: number, storageKey = WIDTH_STORAGE_KEY) {
+function persistPaneWidth(width: number) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(storageKey, String(width));
+    window.localStorage.setItem(WIDTH_STORAGE_KEY, String(width));
   } catch {
     // Ignore storage failures.
   }
 }
 
-function clearStoredPaneWidth(storageKey = WIDTH_STORAGE_KEY) {
+function clearStoredPaneWidth() {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(storageKey);
+    window.localStorage.removeItem(WIDTH_STORAGE_KEY);
   } catch {
     // Ignore storage failures.
   }
@@ -145,16 +156,14 @@ export interface ResizablePropertiesPanelProps {
   onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
   ariaLabel?: string;
   panelTestId?: string;
-  storageKey?: string;
-  defaultWidth?: number;
   mobileFullScreen?: boolean;
 }
 
 export function ResizablePropertiesPanel({
   panelContent, children, panelVisible, setPanelVisible, header, onKeyDown, ariaLabel, panelTestId,
-  storageKey = WIDTH_STORAGE_KEY, defaultWidth = DEFAULT_PANE_WIDTH, mobileFullScreen = false,
+  mobileFullScreen = false,
 }: ResizablePropertiesPanelProps) {
-  const [width, setWidth] = useState(() => clampPaneWidth(readStoredPaneWidth(storageKey, defaultWidth)));
+  const [width, setWidth] = useState(() => clampPaneWidth(readStoredPaneWidth()));
   const [dragging, setDragging] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [fixedPane, setFixedPane] = useState<FixedPane | null>(null);
@@ -199,13 +208,24 @@ export function ResizablePropertiesPanel({
     [],
   );
 
+  useEffect(() => {
+    const row = rowOf(asideRef.current);
+    if (!row) return;
+    const reflow = () => setWidth((current) => clampPaneWidth(current, rowWidth(asideRef.current)));
+    reflow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reflow);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+
   const endDrag = useCallback((persist: boolean) => {
     if (dragStateRef.current === null) return;
     dragStateRef.current = null;
     setDragging(false);
     document.body.style.userSelect = previousBodyUserSelectRef.current;
-    if (persist) persistPaneWidth(widthRef.current, storageKey);
-  }, [storageKey]);
+    if (persist) persistPaneWidth(widthRef.current);
+  }, []);
 
   const handleGripPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     // Primary button only (touch/pen report button 0 or -1 for down events).
@@ -226,7 +246,7 @@ export function ResizablePropertiesPanel({
     const drag = dragStateRef.current;
     if (drag === null || drag.pointerId !== event.pointerId) return;
     // The grip sits on the panel's LEFT border: moving left widens the panel.
-    setWidth(clampPaneWidth(drag.startWidth + (drag.startX - event.clientX)));
+    setWidth(clampPaneWidth(drag.startWidth + (drag.startX - event.clientX), rowWidth(asideRef.current)));
   }, []);
 
   const handleGripPointerUp = useCallback(
@@ -243,12 +263,12 @@ export function ResizablePropertiesPanel({
   }, [endDrag]);
 
   const handleGripDoubleClick = useCallback(() => {
-    setWidth(defaultWidth);
-    clearStoredPaneWidth(storageKey);
-  }, [defaultWidth, storageKey]);
+    setWidth(clampPaneWidth(DEFAULT_PANE_WIDTH, rowWidth(asideRef.current)));
+    clearStoredPaneWidth();
+  }, []);
 
   const handleGripKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    const maxWidth = clampPaneWidth(Number.MAX_SAFE_INTEGER);
+    const available = rowWidth(asideRef.current);
     let nextWidth: number | null = null;
     switch (event.key) {
       case "ArrowLeft":
@@ -263,16 +283,16 @@ export function ResizablePropertiesPanel({
         nextWidth = MIN_PANE_WIDTH;
         break;
       case "End":
-        nextWidth = maxWidth;
+        nextWidth = clampPaneWidth(Number.MAX_SAFE_INTEGER, available);
         break;
       default:
         return;
     }
     event.preventDefault();
-    const clampedWidth = clampPaneWidth(nextWidth);
+    const clampedWidth = clampPaneWidth(nextWidth, available);
     setWidth(clampedWidth);
-    persistPaneWidth(clampedWidth, storageKey);
-  }, [storageKey]);
+    persistPaneWidth(clampedWidth);
+  }, []);
 
   const handleMaximize = useCallback(() => {
     const aside = asideRef.current;
@@ -348,23 +368,19 @@ export function ResizablePropertiesPanel({
         data-testid={panelTestId}
         aria-label={ariaLabel}
         onKeyDown={onKeyDown}
-        className={cn(
+        className={
           mobileFullScreen
-            ? cn(
-                "fixed inset-0 z-50 flex w-full flex-col overflow-hidden bg-card md:relative md:inset-auto md:z-auto md:h-full md:w-(--panel-width) md:shrink-0 md:overflow-visible md:border-l md:border-border",
-                !dragging && "transition-(--tp-width-opacity) duration-200 ease-in-out",
-              )
+            ? cn("fixed inset-0 z-50 flex w-full flex-col overflow-hidden bg-card md:relative md:inset-auto md:z-auto md:h-full md:w-(--panel-width) md:shrink-0 md:overflow-visible md:border-l md:border-border", !dragging && "transition-(--tp-width-opacity) duration-200 ease-in-out")
             : cn(
-                "hidden md:flex border-l border-border bg-card flex-col",
-                isFixed
-                  ? "tc-pane-glide fixed z-40 overflow-hidden"
-                  : cn(
-                      "relative h-full shrink-0",
-                      panelVisible ? "overflow-visible" : "overflow-hidden",
-                      // The width/opacity transition would fight pointer-driven
-                      // resizing, so it is suspended while dragging.
-                      !dragging && "transition-(--tp-width-opacity) duration-200 ease-in-out",
-                    ),
+          "hidden md:flex border-l border-border bg-card flex-col",
+          isFixed
+            ? "tc-pane-glide fixed z-40 overflow-hidden"
+            : cn(
+                "relative h-full shrink-0",
+                panelVisible ? "overflow-visible" : "overflow-hidden",
+                // The width/opacity transition would fight pointer-driven
+                // resizing, so it is suspended while dragging.
+                !dragging && "transition-(--tp-width-opacity) duration-200 ease-in-out",
               ),
         )}
         style={
@@ -387,7 +403,7 @@ export function ResizablePropertiesPanel({
             aria-orientation="vertical"
             aria-label="Resize panel"
             aria-valuemin={MIN_PANE_WIDTH}
-            aria-valuemax={clampPaneWidth(Number.MAX_SAFE_INTEGER)}
+            aria-valuemax={clampPaneWidth(Number.MAX_SAFE_INTEGER, rowWidth(asideRef.current))}
             aria-valuenow={width}
             aria-valuetext={`${width} pixels`}
             tabIndex={0}

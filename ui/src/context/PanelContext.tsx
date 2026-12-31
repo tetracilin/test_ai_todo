@@ -59,18 +59,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <PanelContext.Provider
-      value={{
-        panelContent,
-        panelVisible,
-        documentPanelOpen,
-        openPanel,
-        closePanel,
-        setPanelVisible,
-        togglePanelVisible,
-        setDocumentPanelOpen,
-      }}
-    >
+    <PanelContext.Provider value={{ panelContent, panelVisible, documentPanelOpen, openPanel, closePanel, setPanelVisible, togglePanelVisible, setDocumentPanelOpen }}>
       {children}
     </PanelContext.Provider>
   );
@@ -84,7 +73,6 @@ export function usePanel() {
   return ctx;
 }
 
-/** Optional variant for components that can render without a PanelProvider (e.g. standalone tests). */
 export function useOptionalPanel() {
   return useContext(PanelContext);
 }

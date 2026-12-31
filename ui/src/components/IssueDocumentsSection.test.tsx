@@ -511,7 +511,6 @@ describe("IssueDocumentsSection", () => {
     expect(panel.querySelector('[data-testid="document-panel-file-tree"]')).not.toBeNull();
     expect(panel.querySelector('[data-testid="document-panel-chat"]')).toBeNull();
     expect(panel.querySelector('[data-testid="document-panel-edit"]')).not.toBeNull();
-    // No modal focus trap: focus stays outside the panel and can move freely.
     expect(document.activeElement).toBe(opener);
     expect(panel.contains(document.activeElement)).toBe(false);
 
