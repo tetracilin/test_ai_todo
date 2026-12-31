@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
-import { act } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPANY_ARTIFACTS_MAX_LIMIT } from "@paperclipai/shared";
 import { DocumentPopoverPanel } from "./DocumentPopoverPanel";
 import { artifactTreePaths } from "./DocumentPanelFileTree";
+import { PanelProvider, usePanel } from "../context/PanelContext";
 
 const mockList = vi.hoisted(() => vi.fn());
 vi.mock("../api/artifacts", () => ({ artifactsApi: { list: mockList } }));
@@ -41,6 +42,95 @@ async function renderPanel() {
 afterEach(() => {
   document.body.innerHTML = "";
   mockList.mockReset();
+});
+
+async function renderHarness({ onClose = () => {}, unsavedIds }: { onClose?: () => void; unsavedIds?: Set<string> } = {}) {
+  mockList.mockResolvedValue({ artifacts: [artifact("a1", "budget.xlsx")], nextCursor: null });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  function Harness() {
+    const [key, setKey] = useState<string | null>("plan");
+    const openerRef = useRef<HTMLButtonElement | null>(null);
+    const { documentPanelOpen } = usePanel();
+    return (
+      <>
+        <span data-testid="doc-open">{String(documentPanelOpen)}</span>
+        <button ref={openerRef} data-testid="opener">Opener</button>
+        <div id="document-panel-slot" />
+        <DocumentPopoverPanel documentKey={key} onClose={() => { onClose(); setKey(null); }} returnFocusRef={openerRef} companyId="c1" projectId="p1" unsavedIds={unsavedIds} />
+      </>
+    );
+  }
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <PanelProvider><Harness /></PanelProvider>
+      </QueryClientProvider>,
+    );
+  });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  return { root, container };
+}
+describe("DocumentPopoverPanel side panel", () => {
+  const actClick = (el: Element | null) => act(async () => { (el as HTMLElement).click(); });
+  const press = (el: Element, name: string) => act(async () => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+  });
+  const panel = () => document.querySelector('[data-testid="document-popover-panel"]') as HTMLElement;
+  const q = (selector: string) => document.querySelector(selector);
+  it("is not a modal, keeps the task usable and lets the file tree collapse", async () => {
+    await renderHarness();
+    const opener = q('[data-testid="opener"]') as HTMLButtonElement;
+    await act(async () => { opener.focus(); });
+    expect(panel().getAttribute("role")).toBeNull();
+    expect(panel().getAttribute("aria-modal")).toBeNull();
+    expect(q('[data-testid="document-panel-chat"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(q('[data-testid="doc-open"]')?.textContent).toBe("true");
+    await actClick(q('[aria-label="Hide file tree"]'));
+    expect(q('[data-testid="document-panel-file-tree"]')).toBeNull();
+    await actClick(q('[aria-label="Show file tree"]'));
+    expect(q('[data-testid="document-panel-file-tree"]')).not.toBeNull();
+  });
+  it("resizes with the keyboard and keeps the width after a reload", async () => {
+    const original = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1600, configurable: true });
+    try {
+      const first = await renderHarness();
+      const width = () => panel().style.getPropertyValue("--panel-width");
+      expect(width()).toBe("480px");
+      await press(panel().querySelector('[role="separator"]')!, "ArrowRight");
+      expect(width()).toBe("500px");
+      expect(window.localStorage.getItem("documentPanel.width")).toBe("500");
+      first.root.unmount();
+      first.container.remove();
+      await renderHarness();
+      expect(width()).toBe("500px");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: original, configurable: true });
+    }
+  });
+  it("asks before closing with the close button, then returns focus and restores the panels", async () => {
+    const onClose = vi.fn();
+    await renderHarness({ onClose, unsavedIds: new Set(["a1"]) });
+    await actClick(q('[data-file-tree-path="T-1"]'));
+    await actClick(q('[data-file-tree-path="T-1/budget.xlsx"]'));
+    const opener = q('[data-testid="opener"]') as HTMLButtonElement;
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const close = q('[aria-label="Close document panel"]')!;
+    await actClick(close);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await actClick(close);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    confirm.mockReturnValue(true);
+    await actClick(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(opener);
+    expect(q('[data-testid="doc-open"]')?.textContent).toBe("false");
+    confirm.mockRestore();
+  });
 });
 
 describe("DocumentPopoverPanel file tree", () => {

@@ -8,6 +8,7 @@ import { AppsSidebar } from "./AppsSidebar";
 import { AppDetailSidebar } from "./AppConnectionSidebar";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 import { PropertiesPanel } from "./PropertiesPanel";
+import { DOCUMENT_PANEL_SLOT_ID } from "./DocumentPopoverPanel";
 import { CommandPalette } from "./CommandPalette";
 import { NewIssueDialog } from "./NewIssueDialog";
 import { NewProjectDialog } from "./NewProjectDialog";
@@ -701,6 +702,7 @@ export function Layout() {
                 </RouteErrorBoundary>
               )}
             </main>
+            <div id={DOCUMENT_PANEL_SLOT_ID} className="contents" />
             <PropertiesPanel />
           </div>
         </div>

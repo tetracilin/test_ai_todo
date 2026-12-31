@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { usePanel } from "../context/PanelContext";
 import { useTaskChatRedesignEnabled } from "../hooks/useTaskChatRedesignEnabled";
@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 export function PropertiesPanel() {
-  const { panelContent, panelVisible, setPanelVisible } = usePanel();
+  const { panelContent, panelVisible, setPanelVisible, documentPanelOpen } = usePanel();
   const { enabled: taskChatRedesignEnabled } = useTaskChatRedesignEnabled();
 
-  if (!panelContent) return null;
+  if (!panelContent || documentPanelOpen) return null;
 
   if (!taskChatRedesignEnabled) {
     return (
@@ -91,30 +91,30 @@ function clampPaneWidth(width: number): number {
   return Math.min(Math.max(Math.round(width), MIN_PANE_WIDTH), max);
 }
 
-function readStoredPaneWidth(): number {
-  if (typeof window === "undefined") return DEFAULT_PANE_WIDTH;
+function readStoredPaneWidth(storageKey = WIDTH_STORAGE_KEY, defaultWidth = DEFAULT_PANE_WIDTH): number {
+  if (typeof window === "undefined") return defaultWidth;
   try {
-    const raw = window.localStorage.getItem(WIDTH_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     const parsed = raw === null ? Number.NaN : Number(raw);
-    return Number.isFinite(parsed) ? parsed : DEFAULT_PANE_WIDTH;
+    return Number.isFinite(parsed) ? parsed : defaultWidth;
   } catch {
-    return DEFAULT_PANE_WIDTH;
+    return defaultWidth;
   }
 }
 
-function persistPaneWidth(width: number) {
+function persistPaneWidth(width: number, storageKey = WIDTH_STORAGE_KEY) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(WIDTH_STORAGE_KEY, String(width));
+    window.localStorage.setItem(storageKey, String(width));
   } catch {
     // Ignore storage failures.
   }
 }
 
-function clearStoredPaneWidth() {
+function clearStoredPaneWidth(storageKey = WIDTH_STORAGE_KEY) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(WIDTH_STORAGE_KEY);
+    window.localStorage.removeItem(storageKey);
   } catch {
     // Ignore storage failures.
   }
@@ -136,18 +136,25 @@ interface FixedPane {
   parentLeft: number;
 }
 
-interface ResizablePropertiesPanelProps {
-  panelContent: ReactNode;
+export interface ResizablePropertiesPanelProps {
+  panelContent?: ReactNode;
+  children?: ReactNode;
   panelVisible: boolean;
   setPanelVisible: (visible: boolean) => void;
+  header?: ReactNode;
+  onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
+  ariaLabel?: string;
+  panelTestId?: string;
+  storageKey?: string;
+  defaultWidth?: number;
+  mobileFullScreen?: boolean;
 }
 
-function ResizablePropertiesPanel({
-  panelContent,
-  panelVisible,
-  setPanelVisible,
+export function ResizablePropertiesPanel({
+  panelContent, children, panelVisible, setPanelVisible, header, onKeyDown, ariaLabel, panelTestId,
+  storageKey = WIDTH_STORAGE_KEY, defaultWidth = DEFAULT_PANE_WIDTH, mobileFullScreen = false,
 }: ResizablePropertiesPanelProps) {
-  const [width, setWidth] = useState(() => clampPaneWidth(readStoredPaneWidth()));
+  const [width, setWidth] = useState(() => clampPaneWidth(readStoredPaneWidth(storageKey, defaultWidth)));
   const [dragging, setDragging] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [fixedPane, setFixedPane] = useState<FixedPane | null>(null);
@@ -197,8 +204,8 @@ function ResizablePropertiesPanel({
     dragStateRef.current = null;
     setDragging(false);
     document.body.style.userSelect = previousBodyUserSelectRef.current;
-    if (persist) persistPaneWidth(widthRef.current);
-  }, []);
+    if (persist) persistPaneWidth(widthRef.current, storageKey);
+  }, [storageKey]);
 
   const handleGripPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     // Primary button only (touch/pen report button 0 or -1 for down events).
@@ -236,9 +243,9 @@ function ResizablePropertiesPanel({
   }, [endDrag]);
 
   const handleGripDoubleClick = useCallback(() => {
-    setWidth(DEFAULT_PANE_WIDTH);
-    clearStoredPaneWidth();
-  }, []);
+    setWidth(defaultWidth);
+    clearStoredPaneWidth(storageKey);
+  }, [defaultWidth, storageKey]);
 
   const handleGripKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     const maxWidth = clampPaneWidth(Number.MAX_SAFE_INTEGER);
@@ -264,8 +271,8 @@ function ResizablePropertiesPanel({
     event.preventDefault();
     const clampedWidth = clampPaneWidth(nextWidth);
     setWidth(clampedWidth);
-    persistPaneWidth(clampedWidth);
-  }, []);
+    persistPaneWidth(clampedWidth, storageKey);
+  }, [storageKey]);
 
   const handleMaximize = useCallback(() => {
     const aside = asideRef.current;
@@ -338,16 +345,26 @@ function ResizablePropertiesPanel({
       ) : null}
       <aside
         ref={asideRef}
+        data-testid={panelTestId}
+        aria-label={ariaLabel}
+        onKeyDown={onKeyDown}
         className={cn(
-          "hidden md:flex border-l border-border bg-card flex-col",
-          isFixed
-            ? "tc-pane-glide fixed z-40 overflow-hidden"
-            : cn(
-                "relative h-full shrink-0",
-                panelVisible ? "overflow-visible" : "overflow-hidden",
-                // The width/opacity transition would fight pointer-driven
-                // resizing, so it is suspended while dragging.
+          mobileFullScreen
+            ? cn(
+                "fixed inset-0 z-50 flex w-full flex-col overflow-hidden bg-card md:relative md:inset-auto md:z-auto md:h-full md:w-(--panel-width) md:shrink-0 md:overflow-visible md:border-l md:border-border",
                 !dragging && "transition-(--tp-width-opacity) duration-200 ease-in-out",
+              )
+            : cn(
+                "hidden md:flex border-l border-border bg-card flex-col",
+                isFixed
+                  ? "tc-pane-glide fixed z-40 overflow-hidden"
+                  : cn(
+                      "relative h-full shrink-0",
+                      panelVisible ? "overflow-visible" : "overflow-hidden",
+                      // The width/opacity transition would fight pointer-driven
+                      // resizing, so it is suspended while dragging.
+                      !dragging && "transition-(--tp-width-opacity) duration-200 ease-in-out",
+                    ),
               ),
         )}
         style={
@@ -358,7 +375,9 @@ function ResizablePropertiesPanel({
                 left: fixedPane.left,
                 right: fixedPane.rightInset,
               }
-            : { width: panelVisible ? width : 0, opacity: panelVisible ? 1 : 0 }
+            : mobileFullScreen
+              ? ({ "--panel-width": `${width}px`, opacity: panelVisible ? 1 : 0 } as CSSProperties)
+              : { width: panelVisible ? width : 0, opacity: panelVisible ? 1 : 0 }
         }
         onTransitionEnd={handleTransitionEnd}
       >
@@ -373,7 +392,7 @@ function ResizablePropertiesPanel({
             aria-valuetext={`${width} pixels`}
             tabIndex={0}
             data-dragging={dragging ? "" : undefined}
-            className="group absolute inset-y-0 z-10 cursor-col-resize touch-none"
+            className="group absolute inset-y-0 z-10 cursor-col-resize touch-none max-md:hidden"
             style={{ left: -4, width: 8 }}
             onPointerDown={handleGripPointerDown}
             onPointerMove={handleGripPointerMove}
@@ -392,9 +411,11 @@ function ResizablePropertiesPanel({
           </div>
         ) : null}
         <div
-          className={cn("flex-1 flex flex-col min-h-0", isFixed && "w-full")}
-          style={isFixed ? undefined : { width, minWidth: width }}
+          className={cn("flex-1 flex flex-col min-h-0", (isFixed || mobileFullScreen) && "w-full min-w-0")}
+          style={isFixed || mobileFullScreen ? undefined : { width, minWidth: width }}
         >
+          {header ?? (
+          <>
           {/* The slot hosts whatever IssueProperties portals in — the tab strip
               when Plan/Artifacts have content, else a plain "Properties" title;
               window controls sit right. Vertical padding lives on the controls
@@ -440,6 +461,9 @@ function ResizablePropertiesPanel({
             </div>
           </ScrollArea>
           <div id={PROPERTIES_PANE_FOOTER_SLOT_ID} className="shrink-0" />
+          </>
+          )}
+          {children}
         </div>
       </aside>
     </>

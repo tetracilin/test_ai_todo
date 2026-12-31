@@ -479,7 +479,7 @@ describe("IssueDocumentsSection", () => {
     queryClient.clear();
   });
 
-  it("opens a document in a three-area pop-over panel and returns focus on close", async () => {
+  it("opens a document in a docked side panel without modal behaviour and returns focus on close", async () => {
     const issue = createIssue();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     mockIssuesApi.listDocuments.mockResolvedValue([createIssueDocument({ key: "plan", body: "Plan body text" })]);
@@ -506,16 +506,19 @@ describe("IssueDocumentsSection", () => {
 
     const panel = document.querySelector('[data-testid="document-popover-panel"]') as HTMLElement;
     expect(panel).not.toBeNull();
-    expect(panel.getAttribute("role")).toBe("dialog");
-    expect(panel.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(panel.getAttribute("role")).toBeNull();
+    expect(panel.getAttribute("aria-modal")).toBeNull();
     expect(panel.querySelector('[data-testid="document-panel-file-tree"]')).not.toBeNull();
-    expect(panel.querySelector('[data-testid="document-panel-chat"]')).not.toBeNull();
-    const edit = panel.querySelector('[data-testid="document-panel-edit"]') as HTMLElement;
-    expect(edit.className).toContain("md:basis-3/4");
-    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(panel.querySelector('[data-testid="document-panel-chat"]')).toBeNull();
+    expect(panel.querySelector('[data-testid="document-panel-edit"]')).not.toBeNull();
+    // No modal focus trap: focus stays outside the panel and can move freely.
+    expect(document.activeElement).toBe(opener);
+    expect(panel.contains(document.activeElement)).toBe(false);
 
+    const inside = panel.querySelector('[aria-label="Close document panel"]') as HTMLElement;
     await act(async () => {
-      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      inside.focus();
+      inside.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     await flush();
     await flush();

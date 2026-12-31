@@ -17,16 +17,19 @@ vi.mock("@/api/instanceSettings", () => ({
 const mockPanelState = vi.hoisted(() => ({
   panelContent: null as unknown,
   panelVisible: true,
+  documentPanelOpen: false,
 }));
 
 vi.mock("../context/PanelContext", () => ({
   usePanel: () => ({
     panelContent: mockPanelState.panelContent,
     panelVisible: mockPanelState.panelVisible,
+    documentPanelOpen: mockPanelState.documentPanelOpen,
     openPanel: vi.fn(),
     closePanel: vi.fn(),
     setPanelVisible: vi.fn(),
     togglePanelVisible: vi.fn(),
+    setDocumentPanelOpen: vi.fn(),
   }),
 }));
 
@@ -43,6 +46,10 @@ describe("PropertiesPanel", () => {
   let root: Root | null = null;
 
   async function renderPanel({ panelVisible = true }: { panelVisible?: boolean } = {}) {
+    if (root) {
+      flushSync(() => root?.unmount());
+      root = null;
+    }
     mockPanelState.panelContent = <div data-testid="panel-content">content</div>;
     mockPanelState.panelVisible = panelVisible;
     root = createRoot(container);
@@ -156,6 +163,13 @@ describe("PropertiesPanel", () => {
       expect(aside!.style.opacity).toBe("0");
       // No grip while hidden.
       expect(aside!.querySelector('[role="separator"]')).toBeNull();
+    });
+
+    it("stays out of the way while the document panel is open and returns afterwards", async () => {
+      mockPanelState.documentPanelOpen = true; await renderPanel();
+      expect(container.querySelector("aside")).toBeNull();
+      mockPanelState.documentPanelOpen = false; await renderPanel();
+      expect(container.querySelector("aside")).not.toBeNull();
     });
   });
 });
