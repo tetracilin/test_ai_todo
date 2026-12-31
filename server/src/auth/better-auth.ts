@@ -57,6 +57,17 @@ export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()
   return `paperclip-${scopedInstanceId}`;
 }
 
+/** Longest time a person stays signed in (owner decision 2026-12-31). */
+export const LOGIN_SESSION_MAX_SECONDS = 8 * 60 * 60;
+
+export function buildBetterAuthSessionOptions() {
+  return {
+    expiresIn: LOGIN_SESSION_MAX_SECONDS,
+    // Safeguard: use of the app must never move the end forward, whatever `updateAge` is.
+    disableSessionRefresh: true,
+  };
+}
+
 export function buildBetterAuthAdvancedOptions(input: { disableSecureCookies: boolean }) {
   return {
     cookiePrefix: deriveAuthCookiePrefix(),
@@ -223,6 +234,7 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       deploymentExposure: config.deploymentExposure,
       override: process.env.PAPERCLIP_AUTH_RATE_LIMIT_ENABLED,
     }),
+    session: buildBetterAuthSessionOptions(),
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
     // Registered only for a managed workspace instance: the plugin is what makes
     // `Open workspace` password-independent, and a control-plane instance that

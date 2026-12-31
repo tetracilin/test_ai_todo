@@ -1,7 +1,7 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { deriveAgentUrlKey, deriveProjectUrlKey, normalizeProjectUrlKey, hasNonAsciiContent } from "@paperclipai/shared";
-import type { BillingType, FinanceDirection, FinanceEventKind } from "@paperclipai/shared";
+import type { BillingType, FinanceDirection, FinanceEventKind, HeartbeatRun } from "@paperclipai/shared";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -182,6 +182,42 @@ export function visibleRunCostUsd(
   const billingType = coerceBillingType(usage?.billingType) ?? coerceBillingType(result?.billingType);
   if (billingType === "subscription_included") return 0;
   return readRunCostUsd(usage) || readRunCostUsd(result);
+}
+
+function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
+  if (!usage) return 0;
+  for (const key of keys) {
+    const value = usage[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return 0;
+}
+function hasUsageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
+  return usage ? keys.some((key) => typeof usage[key] === "number" && Number.isFinite(usage[key])) : false;
+}
+function usageText(usage: Record<string, unknown> | null, key: string) {
+  const value = usage?.[key];
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+const RUN_COST_KEYS = ["costUsd", "cost_usd", "total_cost_usd"] as const;
+const RUN_TOKEN_KEYS = ["inputTokens", "input_tokens", "outputTokens", "output_tokens", "cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens"];
+function hasReportedCost(usage: Record<string, unknown> | null, result: Record<string, unknown> | null) {
+  // A subscription-included run reports an explicit cost of 0.
+  if (usage?.billingType === "subscription_included" || result?.billingType === "subscription_included") return true;
+  return hasUsageNumber(usage, ...RUN_COST_KEYS) || hasUsageNumber(result, ...RUN_COST_KEYS);
+}
+export type RunMetrics = ReturnType<typeof runMetrics>;
+export function runMetrics(run: HeartbeatRun) {
+  const usage = (run.usageJson ?? null) as Record<string, unknown> | null;
+  const result = (run.resultJson ?? null) as Record<string, unknown> | null;
+  const input = usageNumber(usage, "inputTokens", "input_tokens");
+  const output = usageNumber(usage, "outputTokens", "output_tokens");
+  const cached = usageNumber(usage, "cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens");
+  return {
+    input, output, cached, cost: visibleRunCostUsd(usage, result),
+    totalTokens: input + output, provider: usageText(usage, "provider"), model: usageText(usage, "model"),
+    tokensReported: hasUsageNumber(usage, ...RUN_TOKEN_KEYS), costReported: hasReportedCost(usage, result),
+  };
 }
 
 export function financeEventKindDisplayName(eventKind: FinanceEventKind): string {

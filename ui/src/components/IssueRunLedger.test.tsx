@@ -608,4 +608,84 @@ describe("IssueRunLedger", () => {
 
     expect(container.querySelector('[data-testid="responsible-user-denial-notice"]')).toBeNull();
   });
+
+  it("shows total tokens and cost next to the duration of a finished run", () => {
+    renderLedger({
+      runs: [
+        createRun({
+          runId: "run-usage-both",
+          usageJson: { inputTokens: 1200, outputTokens: 300, costUsd: 0.0123 },
+        }),
+      ],
+    });
+
+    const usage = container.querySelector('[data-testid="run-usage"]');
+    expect(usage?.textContent).toContain("Tokens 1.5k");
+    expect(usage?.textContent).toContain("Cost $0.0123");
+    expect(usage?.closest("div")?.textContent).toContain("Elapsed 1m");
+  });
+
+  it("shows tokens with cached input and says cost is not reported when missing", () => {
+    renderLedger({
+      runs: [
+        createRun({
+          runId: "run-usage-tokens-only",
+          usageJson: { input_tokens: 400, cached_input_tokens: 500, output_tokens: 100 },
+        }),
+      ],
+    });
+
+    const usage = container.querySelector('[data-testid="run-usage"]');
+    expect(usage?.textContent).toContain("Tokens 1.0k");
+    expect(usage?.textContent).toContain("Cost not reported");
+  });
+
+  it("says tokens and cost are not reported when a finished run has no usage data", () => {
+    renderLedger({
+      runs: [
+        createRun({
+          runId: "run-usage-none",
+          usageJson: null,
+          resultJson: null,
+        }),
+      ],
+    });
+
+    const usage = container.querySelector('[data-testid="run-usage"]');
+    expect(usage?.textContent).toContain("Tokens not reported");
+    expect(usage?.textContent).toContain("Cost not reported");
+  });
+
+  it("hides tokens and cost for running, queued and scheduled-retry runs", () => {
+    renderLedger({
+      runs: [
+        createRun({
+          runId: "run-usage-running",
+          status: "running",
+          finishedAt: null,
+          usageJson: { inputTokens: 500, outputTokens: 100, costUsd: 0.02 },
+        }),
+        createRun({
+          runId: "run-usage-queued",
+          status: "queued",
+          startedAt: null,
+          finishedAt: null,
+          usageJson: { inputTokens: 500, outputTokens: 100, costUsd: 0.02 },
+        }),
+        createRun({
+          runId: "run-usage-scheduled-retry",
+          status: "scheduled_retry",
+          startedAt: null,
+          finishedAt: null,
+          livenessState: null,
+          usageJson: { inputTokens: 500, outputTokens: 100, costUsd: 0.02 },
+        }),
+      ],
+    });
+
+    expect(container.querySelector('[data-testid="run-usage"]')).toBeNull();
+    expect(container.textContent).not.toContain("Tokens");
+    expect(container.textContent).not.toContain("Cost");
+    expect(container.textContent).not.toContain("not reported");
+  });
 });
