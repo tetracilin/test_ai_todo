@@ -53,14 +53,25 @@ remote code execution as the gateway user. Treat it like an SSH key.
 1. **Keep the API on loopback.** Hermes binds `127.0.0.1:8642` by default and refuses to start without a
    key of 16 or more characters. Do not bind it to `0.0.0.0`. Do not add TCP forwarders.
 2. **Publish it on the tailnet with HTTPS.** Paperclip rejects plain `http://` to any non-loopback host.
-   Run on the gateway host:
+   First list the tailnet ports and the local listeners, then choose a free port for the HTTPS proxy:
 
    ```sh
-   tailscale serve --bg --https=8443 http://127.0.0.1:8642
+   tailscale serve status
+   ss -ltn
    ```
 
-   Use `https://<gateway-host>.<tailnet>.ts.net:8443` as `apiBaseUrl`. Never use `tailscale funnel`.
-   Limit access with a tailnet ACL that allows only the Paperclip hosts.
+   The examples below use `8448`; pick another free port if it is already taken, and use the same number
+   in every command. Run on the gateway host:
+
+   ```sh
+   tailscale serve --bg --https=8448 http://127.0.0.1:8642
+   ```
+
+   Use `https://<gateway-host>.<tailnet>.ts.net:8448` as `apiBaseUrl`. Never use `tailscale funnel`.
+   Limit access with a tailnet ACL that allows only the Paperclip hosts. If the port is taken, another
+   server answers instead: requests return **404** (a web server that has no such route) or **502**
+   (a `tailscale serve` entry that points at nothing listening). Check `tailscale serve status` and
+   choose a different port.
 3. **Use one key per environment.** Generate each with `openssl rand -hex 32`. Store it as a Paperclip
    secret and reference it from `apiKey`. Do not put it in compose files or the repository. Rotate it on a schedule.
 4. **Reduce the blast radius.** Set `terminal.backend: docker` in the Hermes config. Run the gateway as a
@@ -79,13 +90,15 @@ ss -ltn | grep 8642            # expect 127.0.0.1:8642
 curl -s http://127.0.0.1:8642/health
 
 # From a Paperclip host: the HTTPS URL answers with a valid certificate.
-curl -s -H "Authorization: Bearer $API_SERVER_KEY" https://<gateway-host>.<tailnet>.ts.net:8443/health
+curl -s https://<gateway-host>.<tailnet>.ts.net:8448/health
 
 # From outside the tailnet: nothing answers.
 curl -m 8 http://<public-ip>:8642/health   # expect a timeout
 ```
 
-In Paperclip, open the agent and choose **Test now**. The `hermes_gateway` environment check must pass.
+`/health` needs no key, so a 200 there only shows that the URL reaches Hermes; it does not prove that
+`apiKey` works. In Paperclip, open the agent and choose **Test now**. It sends an authenticated request,
+so **Test now** is the check that the key works, and the `hermes_gateway` environment check must pass.
 
 ## What each adapter records
 
