@@ -2698,6 +2698,66 @@ describe("IssueProperties", () => {
     act(() => root.unmount());
   });
 
+  it("clears the approval draft when the component switches to another task", async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const pendingReviewProps = (id: string, identifier: string): ComponentProps<typeof IssueProperties> => ({
+      issue: createIssue({
+        id,
+        identifier,
+        status: "in_review",
+        executionState: createExecutionState({
+          status: "pending",
+          currentStageType: "review",
+          currentParticipant: { type: "user", userId: "user-1", agentId: null },
+          lastDecisionOutcome: null,
+        }),
+      }),
+      childIssues: [],
+      onUpdate,
+    });
+    const { root, queryClient } = renderPropertiesWithQueryClient(container, pendingReviewProps("issue-1", "PAP-1"));
+    await waitForAssertion(() => {
+      expect(findButtonByText("Approve")).not.toBeUndefined();
+    });
+    await act(async () => {
+      findButtonByText("Approve")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await waitForAssertion(() => {
+      expect(approveDialogTextarea()).not.toBeNull();
+    });
+
+    const textarea = approveDialogTextarea();
+    expect(textarea).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(textarea!, "Draft meant for task one");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(approveDialogTextarea()?.value).toBe("Draft meant for task one");
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueProperties {...pendingReviewProps("issue-2", "PAP-2")} />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+
+    expect(approveDialogTextarea()).toBeNull();
+    expect(document.getElementById("approve-comment-issue-2")).toBeNull();
+
+    await act(async () => {
+      findButtonByText("Approve")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await waitForAssertion(() => {
+      expect(document.getElementById("approve-comment-issue-2")).not.toBeNull();
+    });
+    const nextTextarea = document.getElementById("approve-comment-issue-2") as HTMLTextAreaElement;
+    expect(nextTextarea.value).toBe("");
+    act(() => root.unmount());
+  });
+
   it("renders monitor controls and clears an existing monitor", async () => {
     const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(new Date("2026-04-11T10:00:00.000Z").getTime());
     const onUpdate = vi.fn();

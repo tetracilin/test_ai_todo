@@ -304,6 +304,14 @@ export function IssueProperties({
     setRelatedTasksExpanded(false);
   }, [issue.id]);
 
+  // Approval drafts belong to one task: switching tasks closes the dialog and clears the draft.
+  useEffect(() => {
+    setApproveOpen(false);
+    setApproveComment("");
+    setApprovePending(false);
+    setApproveError(null);
+  }, [issue.id]);
+
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
