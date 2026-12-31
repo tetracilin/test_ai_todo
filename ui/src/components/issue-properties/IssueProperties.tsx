@@ -276,6 +276,11 @@ export function IssueProperties({
   const [approveComment, setApproveComment] = useState("");
   const [approvePending, setApprovePending] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
+  // Bumped when the task or the request changes, so a late approval response is ignored.
+  const approveRequestRef = useRef(0);
+  // Always the task rendered right now, so a response that lands before the effect can still tell.
+  const approveIssueIdRef = useRef(issue.id);
+  approveIssueIdRef.current = issue.id;
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [monitorDetailsOpen, setMonitorDetailsOpen] = useState(false);
   const [scheduledRetryOpen, setScheduledRetryOpen] = useState(false);
@@ -306,6 +311,7 @@ export function IssueProperties({
 
   // Approval drafts belong to one task: switching tasks closes the dialog and clears the draft.
   useEffect(() => {
+    approveRequestRef.current += 1;
     setApproveOpen(false);
     setApproveComment("");
     setApprovePending(false);
@@ -919,17 +925,24 @@ export function IssueProperties({
     if (approvePending) return;
     const trimmed = approveComment.trim();
     const comment = trimmed.length > 0 ? trimmed : "Approved.";
+    const requestId = approveRequestRef.current + 1;
+    approveRequestRef.current = requestId;
+    const requestIssueId = issue.id;
+    const isStale = () =>
+      approveRequestRef.current !== requestId || approveIssueIdRef.current !== requestIssueId;
     setApprovePending(true);
     setApproveError(null);
     try {
       await onUpdate({ status: "done", comment });
+      if (isStale()) return;
       setApproveOpen(false);
       setApproveComment("");
       setApproveError(null);
     } catch (err) {
+      if (isStale()) return;
       setApproveError(err instanceof Error ? err.message : "Unable to approve this task");
     } finally {
-      setApprovePending(false);
+      if (!isStale()) setApprovePending(false);
     }
   };
   useEffect(() => {
