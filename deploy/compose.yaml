@@ -52,6 +52,12 @@ services:
       # instance that wants a narrower or different set must set this explicitly.
       # hermes_local needs the hermes CLI in the image (see the Dockerfile).
       PAPERCLIP_SELECTABLE_ADAPTER_TYPES: ${PAPERCLIP_SELECTABLE_ADAPTER_TYPES:-hermes_gateway,claude_local,hermes_local}
+      # Word and Excel editor (deploy/office/compose.yaml). Off unless an environment turns it
+      # on. EDITOR_ORIGIN is what the browser opens; CALLBACK_ORIGIN is how the editor reaches
+      # this app, and its host must be in PAPERCLIP_ALLOWED_HOSTNAMES.
+      PAPERCLIP_WOPI_STAGING_ENABLED: ${PAPERCLIP_WOPI_STAGING_ENABLED:-false}
+      PAPERCLIP_WOPI_EDITOR_ORIGIN: ${PAPERCLIP_WOPI_EDITOR_ORIGIN:-}
+      PAPERCLIP_WOPI_CALLBACK_ORIGIN: ${PAPERCLIP_WOPI_CALLBACK_ORIGIN:-}
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-paperclip}
