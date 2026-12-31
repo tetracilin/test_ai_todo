@@ -1,13 +1,20 @@
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import { authSessions, companyMemberships, type Db } from "@paperclipai/db";
 import type { StorageService } from "../storage/types.js";
 import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";
+import { redactLoggedRequest } from "../middleware/logger.js";
+import { redactUrlCredentials } from "../middleware/http-log-redaction.js";
 import { createWopiSessionStore, DEFAULT_SESSION_TTL_MS } from "../services/wopi.js";
 
-const state = vi.hoisted(() => ({ number: 1, saves: [] as Array<{ expectedVersionId: string; body: string }> }));
+const state = vi.hoisted(() => ({
+  number: 1,
+  saves: [] as Array<{ expectedVersionId: string; body: string }>,
+  loginEndsAt: null as Date | null,
+  role: null as string | null,
+}));
 
 vi.mock("../services/index.js", () => ({ logActivity: vi.fn(async () => undefined) }));
 vi.mock("../services/artifacts.js", () => ({
@@ -37,7 +44,7 @@ vi.mock("../services/artifacts.js", () => ({
 
 const { wopiRoutes } = await import("../routes/wopi.js");
 
-function setup(now: () => number = Date.now) {
+function setup(now: () => number = Date.now, signedInAs?: Express.Request["actor"]) {
   const store = createWopiSessionStore({ now });
   const session = store.create({
     companyId: "company-a",
@@ -46,12 +53,26 @@ function setup(now: () => number = Date.now) {
     versionName: "Review",
     format: "docx",
     actor: { createdByUserId: "user-1", createdByAgentId: null },
+    loginSessionId: "login-1",
+    localOperator: false,
   });
-  // Finds no board key, agent key or agent, as for the bearer value that the editor sends.
-  const db = { select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }) } as unknown as Db;
+  // Knows the login session and the membership from `state`. Finds no board key, agent key or
+  // agent, as for the bearer value that the editor sends.
+  const rows = (table: unknown) => {
+    if (table === authSessions) return state.loginEndsAt ? [{ expiresAt: state.loginEndsAt }] : [];
+    if (table === companyMemberships) return state.role ? [{ role: state.role }] : [];
+    return [];
+  };
+  const db = { select: () => ({ from: (table: unknown) => ({ where: () => Promise.resolve(rows(table)) }) }) } as unknown as Db;
   const app = express();
   app.use("/api/wopi/files/:artifactId/contents", express.raw({ type: "*/*" }));
   app.use(actorMiddleware(db, { deploymentMode: "authenticated", resolveSession: async () => null }));
+  if (signedInAs) {
+    app.use(express.json(), (req, _res, next) => {
+      req.actor = signedInAs;
+      next();
+    });
+  }
   app.use("/api", wopiRoutes(db, {} as StorageService, store));
   app.get("/api/other", (_req, res) => void res.json({ ok: true }));
   app.use(errorHandler);
@@ -76,6 +97,8 @@ describe("Office editor callbacks", () => {
   beforeEach(() => {
     state.number = 1;
     state.saves = [];
+    state.loginEndsAt = new Date(Date.now() + 60 * 60 * 1000);
+    state.role = "member";
   });
 
   it("accepts the editor's own bearer header on callback routes", async () => {
@@ -114,6 +137,55 @@ describe("Office editor callbacks", () => {
     state.number = 2;
     expect((await save("late")).status).toBe(409);
     expect(state.saves).toEqual([]);
+  });
+
+  it.each([
+    ["signs out or the login ends", () => { state.loginEndsAt = null; }],
+    ["leaves the company", () => { state.role = null; }],
+    ["may only read", () => { state.role = "viewer"; }],
+  ])("ends the file access when the person %s", async (_name, change) => {
+    const { call, file, lock, save } = setup();
+    expect((await lock()).status).toBe(200);
+    expect((await save("before")).status).toBe(200);
+    change();
+    expect((await save("after")).status).toBe(401);
+    expect((await call("get", file)).status).toBe(401);
+    expect(state.saves).toHaveLength(1);
+    // The access does not come back by itself.
+    state.loginEndsAt = new Date(Date.now() + 1000);
+    state.role = "member";
+    expect((await call("get", file)).status).toBe(401);
+  });
+
+  it("opens a file only for a person with a login session", async () => {
+    const open = async (sessionId: string | undefined, source: "session" | "board_key") => {
+      const { app } = setup(Date.now, { type: "board", userId: "user-1", sessionId, companyIds: ["company-a"], source });
+      return request(app).post("/api/companies/company-a/artifacts/artifact-a/editor-sessions").send({ versionName: "Review" });
+    };
+    const opened = await open("login-1", "session");
+    expect(opened.status).toBe(201);
+    expect(Number(opened.body.formParameters.access_token_ttl)).toBe(state.loginEndsAt!.getTime());
+    expect((await open(undefined, "board_key")).status).toBe(403);
+  });
+
+  it("never outlasts the login session, and reopening a file ends the token before it", () => {
+    const store = createWopiSessionStore({ now: () => 1_000 });
+    const input = {
+      companyId: "company-a", artifactId: "artifact-a", versionId: "version-1", versionName: "Review", format: "docx" as const,
+      actor: { createdByUserId: "user-1", createdByAgentId: null }, loginSessionId: "login-1", localOperator: false,
+    };
+    const first = store.create({ ...input, loginExpiresAt: 5_000 });
+    expect(first.expiresAt).toBe(5_000);
+    const second = store.create({ ...input, versionId: "version-2", loginExpiresAt: 1_000 + 2 * DEFAULT_SESSION_TTL_MS });
+    expect(second.expiresAt).toBe(1_000 + DEFAULT_SESSION_TTL_MS);
+    expect(store.get(first.token, "artifact-a")).toBeNull();
+    expect(store.get(second.token, "artifact-a")).not.toBeNull();
+  });
+
+  it("keeps the token out of the request log", () => {
+    const url = "/api/wopi/files/a/contents?access_token=secret-value&x=1";
+    expect(redactUrlCredentials(url)).toBe("/api/wopi/files/a/contents?access_token=[redacted]&x=1");
+    expect(JSON.stringify(redactLoggedRequest({ url, query: { access_token: "secret-value", x: "1" } }))).not.toContain("secret-value");
   });
 
   it("keeps a long editing session alive and ends it after the limit", async () => {
