@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { HeartbeatRun, HeartbeatRunEvent } from "@paperclipai/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LogViewer } from "./AgentDetail";
+import { LogViewer, mergeEventsBySeqCapped } from "./AgentDetail";
+import { MAX_LIVE_EVENTS } from "../lib/live-log-buffer";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,7 +61,12 @@ function makeRun(overrides: Partial<HeartbeatRun> = {}): HeartbeatRun {
   } as HeartbeatRun;
 }
 
-function makeEvent(seq: number, eventType: string, payload: Record<string, unknown>): HeartbeatRunEvent {
+function makeEvent(
+  seq: number,
+  eventType: string,
+  payload: Record<string, unknown>,
+  message: string | null = null,
+): HeartbeatRunEvent {
   return {
     id: seq,
     companyId: "company-1",
@@ -71,10 +77,40 @@ function makeEvent(seq: number, eventType: string, payload: Record<string, unkno
     stream: null,
     level: null,
     color: null,
-    message: null,
+    message,
     payload,
     createdAt: new Date(),
   } as HeartbeatRunEvent;
+}
+
+class FakeWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readonly url: string;
+  readyState = FakeWebSocket.CONNECTING;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+
+  send() {}
+
+  close() {
+    this.readyState = FakeWebSocket.CLOSED;
+  }
+
+  emitMessage(data: string) {
+    this.onmessage?.(new MessageEvent("message", { data }));
+  }
 }
 
 describe("LogViewer prompt state", () => {
@@ -223,5 +259,99 @@ describe("LogViewer prompt state", () => {
     );
     expect(transcriptHeading).toBeTruthy();
     expect(alert.compareDocumentPosition(transcriptHeading!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps a live event that arrives between the first load and a refetch", async () => {
+    const originalWebSocket = globalThis.WebSocket;
+    FakeWebSocket.instances = [];
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    try {
+      const e1 = makeEvent(1, "adapter.stdout", { text: "one" }, "msg-1");
+      const e2 = makeEvent(2, "adapter.stdout", { text: "two" }, "msg-2");
+      const e4 = makeEvent(4, "adapter.stdout", { text: "four" }, "msg-4");
+      let loadCount = 0;
+      mockHeartbeatsApi.events.mockImplementation(async (_runId: string, afterSeq: number) => {
+        if (afterSeq > 0) return [];
+        loadCount += 1;
+        return loadCount === 1 ? [e1, e2] : [e1, e2, e4];
+      });
+
+      await renderLogViewer(makeRun({ status: "running" }));
+      await waitFor(() => expect(container.textContent).toContain("Events (2)"));
+
+      const socket = FakeWebSocket.instances[0];
+      expect(socket).toBeTruthy();
+      await act(async () => {
+        socket.emitMessage(
+          JSON.stringify({
+            type: "heartbeat.run.event",
+            companyId: "company-1",
+            createdAt: new Date().toISOString(),
+            payload: {
+              runId: "run-1",
+              seq: 3,
+              eventType: "adapter.stdout",
+              message: "msg-3",
+            },
+          }),
+        );
+      });
+      await waitFor(() => expect(container.textContent).toContain("Events (3)"));
+
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["run-events", "run-1"] });
+      });
+      await flushReact();
+
+      await waitFor(() => expect(container.textContent).toContain("Events (4)"));
+      const text = container.textContent ?? "";
+      expect(text).toContain("msg-1");
+      expect(text).toContain("msg-2");
+      expect(text).toContain("msg-3");
+      expect(text).toContain("msg-4");
+      expect(text.indexOf("msg-1")).toBeLessThan(text.indexOf("msg-2"));
+      expect(text.indexOf("msg-2")).toBeLessThan(text.indexOf("msg-3"));
+      expect(text.indexOf("msg-3")).toBeLessThan(text.indexOf("msg-4"));
+    } finally {
+      globalThis.WebSocket = originalWebSocket;
+    }
+  });
+
+  it("shows no event of the previous run after switching runs", async () => {
+    mockHeartbeatsApi.events.mockImplementation(async (runId: string) => {
+      if (runId === "run-1") {
+        return [makeEvent(7, "adapter.stdout", { text: "old" }, "msg-old")];
+      }
+      return [makeEvent(1, "adapter.stdout", { text: "new" }, "msg-new")];
+    });
+
+    await renderLogViewer(makeRun({ id: "run-1" }));
+    await waitFor(() => expect(container.textContent).toContain("msg-old"));
+
+    await renderLogViewer(makeRun({ id: "run-2" }));
+    await waitFor(() => expect(container.textContent).toContain("msg-new"));
+    expect(container.textContent).not.toContain("msg-old");
+  });
+});
+
+describe("mergeEventsBySeqCapped", () => {
+  it("merges, dedupes by seq and orders by seq", () => {
+    const live = [{ seq: 3 }, { seq: 1 }];
+    const loaded = [{ seq: 2 }, { seq: 3 }, { seq: 4 }];
+    expect(mergeEventsBySeqCapped(live, loaded, 10).map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("keeps the newest MAX_LIVE_EVENTS entries", () => {
+    const prev = Array.from({ length: MAX_LIVE_EVENTS - 1 }, (_, i) => ({ seq: i + 1 }));
+    const additions = [{ seq: MAX_LIVE_EVENTS }, { seq: MAX_LIVE_EVENTS + 1 }];
+    const merged = mergeEventsBySeqCapped(prev, additions, MAX_LIVE_EVENTS);
+    expect(merged).toHaveLength(MAX_LIVE_EVENTS);
+    expect(merged[0].seq).toBe(2);
+    expect(merged[merged.length - 1].seq).toBe(MAX_LIVE_EVENTS + 1);
+  });
+
+  it("returns prev unchanged when there is nothing to add", () => {
+    const prev = [{ seq: 1 }];
+    expect(mergeEventsBySeqCapped(prev, [], 10)).toBe(prev);
   });
 });
