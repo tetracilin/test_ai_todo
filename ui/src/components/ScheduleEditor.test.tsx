@@ -143,6 +143,25 @@ describe("ScheduleEditor", () => {
     act(() => root.unmount());
   });
 
+  it("defaults to the browser time zone when no time zone is given", () => {
+    const resolvedOptions = vi
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ timeZone: "Asia/Ho_Chi_Minh" } as Intl.ResolvedDateTimeFormatOptions);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(<Harness initial="0 9 * * 1,3,5" />);
+      });
+
+      expect(container.textContent).toContain("Valid cron.");
+      expect(container.textContent).toContain("Asia/Ho_Chi_Minh");
+      expect(container.textContent).not.toContain("(UTC)");
+    } finally {
+      act(() => root.unmount());
+      resolvedOptions.mockRestore();
+    }
+  });
+
   it("keeps Custom open while partial edits and pasted valid cron values round-trip through parent state", () => {
     const onChange = vi.fn();
     const onValidityChange = vi.fn();
