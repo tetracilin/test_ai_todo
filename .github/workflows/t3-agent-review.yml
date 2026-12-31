@@ -198,7 +198,9 @@ jobs:
       pull-requests: read
       issues: read
     outputs:
-      result: ${{ steps.claude.outputs.structured_output }}
+      result: ${{ steps.pack.outputs.result }}
+      # Carries no text, so it arrives even when GitHub hides the result.
+      verdict: ${{ steps.pack.outputs.verdict }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -258,6 +260,14 @@ jobs:
             --disallowedTools "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch,Read(//proc/**),Read(//home/runner/work/_temp/**)"
             --json-schema '${{ steps.schema.outputs.json }}'
 
+      # GitHub drops a whole job output when any part of it looks like a credential, even
+      # when the text only talks about one. Mask those shapes before the hand-over.
+      - name: Pack the answer for the next job
+        id: pack
+        env:
+          ANSWER: ${{ steps.claude.outputs.structured_output }}
+        run: node scripts/agent-answer-output.mjs pack >> "${GITHUB_OUTPUT}"
+
   publish:
     name: publish
     needs: [gate, review]
@@ -299,6 +309,7 @@ jobs:
           POLICY: ${{ needs.gate.outputs.policy }}
           REVIEW_JOB: ${{ needs.review.result }}
           REVIEW_RESULT: ${{ needs.review.outputs.result }}
+          REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
           AUTOMATION: ${{ vars.T3_AGENT_AUTOMATION || 'off' }}
           DRILL: ${{ inputs.drill || 'none' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -317,11 +328,7 @@ jobs:
           gh api "repos/${REPO}/pulls/${PR}/commits" --paginate --jq '.[].commit.message | @json' \
             | jq -s '.' > messages.json
           printf '%s' "${POLICY}" > policy.json
-          if [ -n "${REVIEW_RESULT}" ] && printf '%s' "${REVIEW_RESULT}" | jq -e . > /dev/null 2>&1; then
-            printf '%s' "${REVIEW_RESULT}" > review.json
-          else
-            echo 'null' > review.json
-          fi
+          node scripts/agent-answer-output.mjs unpack-review > review.json
 
           jq -n \
             --arg mode "${MODE}" \
