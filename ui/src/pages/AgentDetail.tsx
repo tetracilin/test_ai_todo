@@ -345,6 +345,19 @@ function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
   return 0;
 }
 
+function hasUsageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
+  if (!usage) return false;
+  return keys.some((key) => typeof usage[key] === "number" && Number.isFinite(usage[key]));
+}
+
+const RUN_COST_KEYS = ["costUsd", "cost_usd", "total_cost_usd"] as const;
+
+function hasReportedCost(usage: Record<string, unknown> | null, result: Record<string, unknown> | null) {
+  // A subscription-included run reports an explicit cost of 0.
+  if (usage?.billingType === "subscription_included" || result?.billingType === "subscription_included") return true;
+  return hasUsageNumber(usage, ...RUN_COST_KEYS) || hasUsageNumber(result, ...RUN_COST_KEYS);
+}
+
 function setsEqual<T>(left: Set<T>, right: Set<T>) {
   if (left.size !== right.size) return false;
   for (const value of left) {
@@ -368,6 +381,11 @@ function runMetrics(run: HeartbeatRun) {
     visibleRunCostUsd(usage, result);
   const provider = asNonEmptyString(usage?.provider) ?? null;
   const model = asNonEmptyString(usage?.model) ?? null;
+  const tokensReported = hasUsageNumber(
+    usage, "inputTokens", "input_tokens", "outputTokens", "output_tokens",
+    "cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens",
+  );
+  const costReported = hasReportedCost(usage, result);
   return {
     input,
     output,
@@ -376,6 +394,8 @@ function runMetrics(run: HeartbeatRun) {
     totalTokens: input + output,
     provider,
     model,
+    tokensReported,
+    costReported,
   };
 }
 
@@ -625,6 +645,105 @@ export function RunInvocationCard({
             )}
           </CollapsibleContent>
         </Collapsible>
+      )}
+    </div>
+  );
+}
+
+export const FINAL_OUTPUT_PREVIEW_CHARS = 4000;
+
+const ACTIVE_RUN_STATUSES: ReadonlySet<HeartbeatRun["status"]> = new Set(["queued", "running", "scheduled_retry"]);
+
+export function isFinishedRunStatus(status: HeartbeatRun["status"]): boolean {
+  return !ACTIVE_RUN_STATUSES.has(status);
+}
+
+// Fail closed: keep censoring usernames until the settings query explicitly says false.
+export function resolveCensorUsernameInLogs(settings: unknown): boolean {
+  return asRecord(settings)?.censorUsernameInLogs !== false;
+}
+
+export function formatFinalOutputForDisplay(resultJson: unknown, censorUsernameInLogs: boolean): string | null {
+  const result = asRecord(resultJson);
+  if (!result) return null;
+  const candidates = [result.summary, result.result].filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+  if (candidates.length === 0) return null;
+  // Adapters may store a shortened copy in `summary` while `result` keeps the full answer.
+  const raw = candidates.reduce((longest, value) => (value.length > longest.length ? value : longest));
+  // Redact before any shortening so a path never leaks through a slice boundary.
+  return redactPathText(raw, censorUsernameInLogs);
+}
+
+export function RunFinalOutputCard({ run, censorUsernameInLogs }: { run: HeartbeatRun; censorUsernameInLogs: boolean }) {
+  const [showFullOutput, setShowFullOutput] = useState(false);
+  if (!isFinishedRunStatus(run.status)) return null;
+  const finalOutput = formatFinalOutputForDisplay(run.resultJson, censorUsernameInLogs);
+  if (finalOutput === null) {
+    return (
+      <div className="rounded-lg border border-border bg-background/60 p-3 text-xs text-muted-foreground">
+        Final output: not captured for this adapter
+      </div>
+    );
+  }
+  // Run-detail responses shorten oversized stored results to 500 chars and flag it.
+  const truncated = asRecord(run.resultJson)?.truncated === true;
+  const isLongOutput = finalOutput.length > FINAL_OUTPUT_PREVIEW_CHARS;
+  const displayedOutput = isLongOutput && !showFullOutput
+    ? `${finalOutput.slice(0, FINAL_OUTPUT_PREVIEW_CHARS)}…`
+    : finalOutput;
+  return (
+    <div className="rounded-lg border border-border bg-background/60 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-medium text-muted-foreground">Final output</div>
+        {!truncated && (
+          <div className="text-xs text-muted-foreground">{finalOutput.length} characters</div>
+        )}
+      </div>
+      {truncated && (
+        <div className="text-xs text-muted-foreground">
+          Output truncated: the stored run result was too large, so only the first {finalOutput.length} characters are shown.
+        </div>
+      )}
+      <MarkdownBody className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{displayedOutput}</MarkdownBody>
+      {isLongOutput && (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground hover:text-foreground underline"
+          onClick={() => setShowFullOutput((current) => !current)}
+        >
+          {showFullOutput ? "Show shortened output" : `Show full output (${finalOutput.length} characters)`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function RunSummaryMetrics({ run }: { run: HeartbeatRun }) {
+  const metrics = runMetrics(run);
+  if (!metrics.tokensReported && !metrics.costReported && !isFinishedRunStatus(run.status)) {
+    return null;
+  }
+  return (
+    <div className="border-t sm:border-t-0 sm:border-l border-border p-4 grid grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-3 content-center tabular-nums">
+      {metrics.tokensReported ? (
+        ([["Input", metrics.input], ["Output", metrics.output], ["Cached", metrics.cached]] as const).map(([label, value]) => (
+          <div key={label}>
+            <div className="text-xs text-muted-foreground">{label}</div>
+            <div className="text-sm font-medium font-mono">{formatTokens(value)}</div>
+          </div>
+        ))
+      ) : (
+        <div className="col-span-2 text-xs text-muted-foreground">Tokens: not reported</div>
+      )}
+      {metrics.costReported ? (
+        <div>
+          <div className="text-xs text-muted-foreground">Cost</div>
+          <div className="text-sm font-medium font-mono">{`$${metrics.cost.toFixed(4)}`}</div>
+        </div>
+      ) : (
+        <div className="col-span-2 text-xs text-muted-foreground">Cost: not reported</div>
       )}
     </div>
   );
@@ -3378,6 +3497,11 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
   });
   const run = hydratedRun ?? initialRun;
   const metrics = runMetrics(run);
+  const generalSettings = useQuery({
+    queryKey: queryKeys.instance.generalSettings,
+    queryFn: () => instanceSettingsApi.getGeneral(),
+  }).data;
+  const censorUsernameInLogs = resolveCensorUsernameInLogs(generalSettings);
   // The red stderr excerpt is a failure summary. Filter the benign
   // start-of-run `[paperclip]` notices so a normal timeout diagnostic does not
   // read as the run's error. The full transcript and raw log keep every line.
@@ -3529,7 +3653,6 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
     ? Math.round((new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)
     : null;
   const displayDurationSec = durationSec ?? (isRunning ? elapsedSec : null);
-  const hasMetrics = metrics.input > 0 || metrics.output > 0 || metrics.cached > 0 || metrics.cost > 0;
   const hasSession = !!(run.sessionIdBefore || run.sessionIdAfter);
   const sessionChanged = run.sessionIdBefore && run.sessionIdAfter && run.sessionIdBefore !== run.sessionIdAfter;
   const sessionId = run.sessionIdAfter || run.sessionIdBefore;
@@ -3538,6 +3661,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
 
   return (
     <div className="space-y-4 min-w-0">
+      <RunFinalOutputCard run={run} censorUsernameInLogs={censorUsernameInLogs} />
       {/* Workspace-validation recovery: surfaces the recovery card when this run was declined over a
           git workspace it could not validate, wired to the same reconcile / repair / re-issue /
           break-glass handlers as the task detail page. */}
@@ -3737,26 +3861,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
           </div>
 
           {/* Right column: metrics */}
-          {hasMetrics && (
-            <div className="border-t sm:border-t-0 sm:border-l border-border p-4 grid grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-3 content-center tabular-nums">
-              <div>
-                <div className="text-xs text-muted-foreground">Input</div>
-                <div className="text-sm font-medium font-mono">{formatTokens(metrics.input)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Output</div>
-                <div className="text-sm font-medium font-mono">{formatTokens(metrics.output)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Cached</div>
-                <div className="text-sm font-medium font-mono">{formatTokens(metrics.cached)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Cost</div>
-                <div className="text-sm font-medium font-mono">{metrics.cost > 0 ? `$${metrics.cost.toFixed(4)}` : "-"}</div>
-              </div>
-            </div>
-          )}
+          <RunSummaryMetrics run={run} />
         </div>
 
         {/* Collapsible session row */}
