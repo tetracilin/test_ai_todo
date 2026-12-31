@@ -228,6 +228,8 @@ function readRunIssueId(context: Record<string, unknown> | null) {
 
 const HEARTBEAT_RUN_LIST_ISO_DATE_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const HEARTBEAT_RUN_LIST_DATE_TIME_TEXT = /[T ]\d{2}:\d{2}/;
+const HEARTBEAT_RUN_LIST_DATE_TIME_ZONE = /(?:Z|[+-]\d{2}:?\d{2})$/;
 
 function readHeartbeatRunListDate(value: unknown, parameter: "from" | "to"): Date | undefined {
   if (value === undefined) return undefined;
@@ -248,7 +250,15 @@ function readHeartbeatRunListDate(value: unknown, parameter: "from" | "to"): Dat
   ) {
     throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
   }
-  const parsed = new Date(raw);
+  // A date-time with no time zone would be parsed in the server's local time,
+  // so the same filter would select different runs on different servers. Read
+  // it as UTC instead. A date-only value is already UTC by the ISO 8601 rules.
+  const hasTimeZone = HEARTBEAT_RUN_LIST_DATE_TIME_ZONE.test(raw);
+  const dateTimeText =
+    !hasTimeZone && HEARTBEAT_RUN_LIST_DATE_TIME_TEXT.test(raw)
+      ? `${raw.replace(" ", "T")}Z`
+      : raw;
+  const parsed = new Date(dateTimeText);
   if (Number.isNaN(parsed.getTime())) {
     throw unprocessable(`Invalid "${parameter}" filter: expected an ISO 8601 date.`);
   }
