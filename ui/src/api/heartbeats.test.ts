@@ -27,6 +27,20 @@ describe("heartbeatsApi.list", () => {
 
     expect(mockApi.get).toHaveBeenCalledWith("/companies/company-1/heartbeat-runs?agentId=agent-1&limit=25");
   });
+
+  it("sends status, issueId, from and to filters", async () => {
+    await heartbeatsApi.list("company-1", undefined, 50, {
+      status: ["succeeded", "failed"],
+      issueId: "11111111-1111-4111-8111-111111111111",
+      from: "2026-04-01",
+      to: "2026-04-30T23:59:59.000Z",
+    });
+
+    expect(mockApi.get).toHaveBeenCalledWith(
+      "/companies/company-1/heartbeat-runs?limit=50&status=succeeded%2Cfailed"
+        + "&issueId=11111111-1111-4111-8111-111111111111&from=2026-04-01&to=2026-04-30T23%3A59%3A59.000Z",
+    );
+  });
 });
 
 describe("heartbeatsApi.liveRunsForCompany", () => {

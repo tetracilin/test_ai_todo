@@ -59,7 +59,7 @@ import { SourceResolvedFoldCallout } from "../components/SourceResolvedFoldCallo
 import { SourceResolvedFoldBadge } from "../components/SourceResolvedFoldBadge";
 import { readSourceResolvedWatchdogFold } from "../lib/source-resolved-watchdog-fold";
 import { buildSameOriginWebSocketUrl } from "../lib/websocket-url";
-import { formatCents, formatDate, relativeTime, formatTokens, visibleRunCostUsd } from "../lib/utils";
+import { formatCents, formatDate, relativeTime, formatTokens, runMetrics } from "../lib/utils";
 import { cn } from "../lib/utils";
 import { describeRunRetryState } from "../lib/runRetryState";
 import { stripInformationalStderrExcerpt } from "../lib/transcriptPresentation";
@@ -336,47 +336,12 @@ export function parseAgentDetailView(value: string | null): AgentDetailView {
   return "dashboard";
 }
 
-function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
-  if (!usage) return 0;
-  for (const key of keys) {
-    const value = usage[key];
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return 0;
-}
-
 function setsEqual<T>(left: Set<T>, right: Set<T>) {
   if (left.size !== right.size) return false;
   for (const value of left) {
     if (!right.has(value)) return false;
   }
   return true;
-}
-
-function runMetrics(run: HeartbeatRun) {
-  const usage = (run.usageJson ?? null) as Record<string, unknown> | null;
-  const result = (run.resultJson ?? null) as Record<string, unknown> | null;
-  const input = usageNumber(usage, "inputTokens", "input_tokens");
-  const output = usageNumber(usage, "outputTokens", "output_tokens");
-  const cached = usageNumber(
-    usage,
-    "cachedInputTokens",
-    "cached_input_tokens",
-    "cache_read_input_tokens",
-  );
-  const cost =
-    visibleRunCostUsd(usage, result);
-  const provider = asNonEmptyString(usage?.provider) ?? null;
-  const model = asNonEmptyString(usage?.model) ?? null;
-  return {
-    input,
-    output,
-    cached,
-    cost,
-    totalTokens: input + output,
-    provider,
-    model,
-  };
 }
 
 export type RunLogChunk = {
@@ -422,38 +387,163 @@ export function runDetailRefetchIntervalMs(status: HeartbeatRun["status"]): 5000
   return false;
 }
 
+export const PROMPT_PREVIEW_CHARS = 600;
+
+const PROMPT_METRIC_LABELS: Record<string, string> = {
+  promptChars: "Prompt characters",
+  instructionsChars: "Instructions characters",
+  bootstrapPromptChars: "Bootstrap prompt characters",
+  wakePromptChars: "Wake prompt characters",
+  sessionHandoffChars: "Session handoff characters",
+  taskContextChars: "Task context characters",
+  runtimeNoteChars: "Runtime note characters",
+  heartbeatPromptChars: "Heartbeat prompt characters",
+};
+
+function promptMetricLabel(key: string): string {
+  const known = PROMPT_METRIC_LABELS[key];
+  if (known) return known;
+  const humanized = key
+    .replace(/Chars$/, " characters")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase()
+    .trim();
+  return humanized ? humanized.charAt(0).toUpperCase() + humanized.slice(1) : key;
+}
+
+export function formatPromptForDisplay(prompt: unknown, censorUsernameInLogs: boolean): string | null {
+  if (prompt === undefined || prompt === null) return null;
+  if (typeof prompt === "string") {
+    const redacted = redactPathText(prompt, censorUsernameInLogs);
+    return redacted.trim().length > 0 ? redacted : null;
+  }
+  const redacted = redactPathValue(prompt, censorUsernameInLogs);
+  if (Array.isArray(redacted) && redacted.length === 0) return null;
+  if (
+    typeof redacted === "object"
+    && redacted !== null
+    && !Array.isArray(redacted)
+    && Object.keys(redacted).length === 0
+  ) {
+    return null;
+  }
+  return JSON.stringify(redacted, null, 2);
+}
+
+/**
+ * Keeps the `adapter.invoke` payload once seen. Live runs cap the retained event
+ * tail at MAX_LIVE_EVENTS, which drops the early invoke event on long runs; the
+ * prompt card must not then claim the adapter captured no prompt.
+ */
+export function retainAdapterInvokePayload(
+  current: Record<string, unknown> | null,
+  events: readonly HeartbeatRunEvent[],
+): Record<string, unknown> | null {
+  if (current !== null) return current;
+  const evt = events.find((e) => e.eventType === "adapter.invoke");
+  if (!evt) return current;
+  return asRecord(evt.payload) ?? null;
+}
+
+export type RunPromptLoadState = "ready" | "loading" | "error";
+
 export function RunInvocationCard({
   payload,
   censorUsernameInLogs,
+  promptLoadState = "ready",
+  onRetryPrompt,
 }: {
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> | null;
   censorUsernameInLogs: boolean;
+  promptLoadState?: RunPromptLoadState;
+  onRetryPrompt?: () => void;
 }) {
+  const [showFullPrompt, setShowFullPrompt] = useState(false);
+  const record = payload ?? {};
   const rawCommandLine = [
-    typeof payload.command === "string" ? payload.command : null,
-    ...(Array.isArray(payload.commandArgs)
-      ? payload.commandArgs.filter((value): value is string => typeof value === "string")
+    typeof record.command === "string" ? record.command : null,
+    ...(Array.isArray(record.commandArgs)
+      ? record.commandArgs.filter((value): value is string => typeof value === "string")
       : []),
   ]
     .filter((value): value is string => Boolean(value))
     .join(" ");
   const commandLine = rawCommandLine ? redactCommandText(rawCommandLine, censorUsernameInLogs) : "";
 
+  const promptText = formatPromptForDisplay(record.prompt, censorUsernameInLogs);
+  const isLongPrompt = promptText !== null && promptText.length > PROMPT_PREVIEW_CHARS;
+  const displayedPrompt = promptText === null
+    ? null
+    : isLongPrompt && !showFullPrompt
+      ? `${promptText.slice(0, PROMPT_PREVIEW_CHARS)}…`
+      : promptText;
+
+  const promptMetrics = record.promptMetrics;
+  const metricEntries = promptMetrics && typeof promptMetrics === "object" && !Array.isArray(promptMetrics)
+    ? Object.entries(promptMetrics as Record<string, unknown>).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]),
+      )
+    : [];
+
   const hasAdvancedDetails =
     commandLine.length > 0
-    || (Array.isArray(payload.commandNotes) && payload.commandNotes.length > 0)
-    || payload.prompt !== undefined
-    || payload.context !== undefined
-    || payload.env !== undefined;
+    || (Array.isArray(record.commandNotes) && record.commandNotes.length > 0)
+    || record.context !== undefined
+    || record.env !== undefined;
 
   return (
     <div className="rounded-lg border border-border bg-background/60 p-3 space-y-2">
       <div className="text-xs font-medium text-muted-foreground">Invocation</div>
-      {typeof payload.adapterType === "string" && (
-        <div className="text-xs"><span className="text-muted-foreground">Adapter: </span>{payload.adapterType}</div>
+      {typeof record.adapterType === "string" && (
+        <div className="text-xs"><span className="text-muted-foreground">Adapter: </span>{record.adapterType}</div>
       )}
-      {typeof payload.cwd === "string" && (
-        <div className="text-xs break-all"><span className="text-muted-foreground">Working dir: </span><span className="font-mono">{payload.cwd}</span></div>
+      {typeof record.cwd === "string" && (
+        <div className="text-xs break-all"><span className="text-muted-foreground">Working dir: </span><span className="font-mono">{record.cwd}</span></div>
+      )}
+      {promptText === null && promptLoadState === "loading" ? (
+        <div className="text-xs text-muted-foreground">Loading prompt...</div>
+      ) : promptText === null && promptLoadState === "error" ? (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>Could not load the prompt</span>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground underline"
+            onClick={() => onRetryPrompt?.()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : promptText === null ? (
+        <div className="text-xs text-muted-foreground">Prompt: not captured for this adapter</div>
+      ) : (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-medium text-muted-foreground">Prompt</div>
+            <div className="text-xs text-muted-foreground">{promptText.length} characters</div>
+          </div>
+          {metricEntries.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {metricEntries.map(([key, value]) => (
+                <span key={key}>
+                  {promptMetricLabel(key)}: <span className="text-foreground">{value}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
+            {displayedPrompt}
+          </pre>
+          {isLongPrompt && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground underline"
+              onClick={() => setShowFullPrompt((current) => !current)}
+            >
+              {showFullPrompt ? "Show shortened prompt" : `Show full prompt (${promptText.length} characters)`}
+            </button>
+          )}
+        </div>
       )}
       {hasAdvancedDetails && (
         <Collapsible>
@@ -468,11 +558,11 @@ export function RunInvocationCard({
                 <span className="font-mono">{commandLine}</span>
               </div>
             )}
-            {Array.isArray(payload.commandNotes) && payload.commandNotes.length > 0 && (
+            {Array.isArray(record.commandNotes) && record.commandNotes.length > 0 && (
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Command notes</div>
                 <ul className="list-disc pl-5 space-y-1">
-                  {payload.commandNotes
+                  {record.commandNotes
                     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
                     .map((note, idx) => (
                       <li key={`${idx}-${note}`} className="text-xs break-all font-mono">
@@ -482,34 +572,123 @@ export function RunInvocationCard({
                 </ul>
               </div>
             )}
-            {payload.prompt !== undefined && (
-              <div>
-                <div className="text-xs text-muted-foreground mb-1">Prompt</div>
-                <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
-                  {typeof payload.prompt === "string"
-                    ? redactPathText(payload.prompt, censorUsernameInLogs)
-                    : JSON.stringify(redactPathValue(payload.prompt, censorUsernameInLogs), null, 2)}
-                </pre>
-              </div>
-            )}
-            {payload.context !== undefined && (
+            {record.context !== undefined && (
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Context</div>
                 <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
-                  {JSON.stringify(redactPathValue(payload.context, censorUsernameInLogs), null, 2)}
+                  {JSON.stringify(redactPathValue(record.context, censorUsernameInLogs), null, 2)}
                 </pre>
               </div>
             )}
-            {payload.env !== undefined && (
+            {record.env !== undefined && (
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Environment</div>
                 <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
-                  {formatEnvForDisplay(payload.env, censorUsernameInLogs)}
+                  {formatEnvForDisplay(record.env, censorUsernameInLogs)}
                 </pre>
               </div>
             )}
           </CollapsibleContent>
         </Collapsible>
+      )}
+    </div>
+  );
+}
+
+export const FINAL_OUTPUT_PREVIEW_CHARS = 4000;
+
+const ACTIVE_RUN_STATUSES: ReadonlySet<HeartbeatRun["status"]> = new Set(["queued", "running", "scheduled_retry"]);
+
+export function isFinishedRunStatus(status: HeartbeatRun["status"]): boolean {
+  return !ACTIVE_RUN_STATUSES.has(status);
+}
+
+// Fail closed: keep censoring usernames until the settings query explicitly says false.
+export function resolveCensorUsernameInLogs(settings: unknown): boolean {
+  return asRecord(settings)?.censorUsernameInLogs !== false;
+}
+
+export function formatFinalOutputForDisplay(resultJson: unknown, censorUsernameInLogs: boolean): string | null {
+  const result = asRecord(resultJson);
+  if (!result) return null;
+  const candidates = [result.summary, result.result].filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+  if (candidates.length === 0) return null;
+  // Adapters may store a shortened copy in `summary` while `result` keeps the full answer.
+  const raw = candidates.reduce((longest, value) => (value.length > longest.length ? value : longest));
+  // Redact before any shortening so a path never leaks through a slice boundary.
+  return redactPathText(raw, censorUsernameInLogs);
+}
+
+export function RunFinalOutputCard({ run, censorUsernameInLogs }: { run: HeartbeatRun; censorUsernameInLogs: boolean }) {
+  const [showFullOutput, setShowFullOutput] = useState(false);
+  if (!isFinishedRunStatus(run.status)) return null;
+  const finalOutput = formatFinalOutputForDisplay(run.resultJson, censorUsernameInLogs);
+  if (finalOutput === null) {
+    return (
+      <div className="rounded-lg border border-border bg-background/60 p-3 text-xs text-muted-foreground">
+        Final output: not captured for this adapter
+      </div>
+    );
+  }
+  // Run-detail responses shorten oversized stored results to 500 chars and flag it.
+  const truncated = asRecord(run.resultJson)?.truncated === true;
+  const isLongOutput = finalOutput.length > FINAL_OUTPUT_PREVIEW_CHARS;
+  const displayedOutput = isLongOutput && !showFullOutput
+    ? `${finalOutput.slice(0, FINAL_OUTPUT_PREVIEW_CHARS)}…`
+    : finalOutput;
+  return (
+    <div className="rounded-lg border border-border bg-background/60 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-medium text-muted-foreground">Final output</div>
+        {!truncated && (
+          <div className="text-xs text-muted-foreground">{finalOutput.length} characters</div>
+        )}
+      </div>
+      {truncated && (
+        <div className="text-xs text-muted-foreground">
+          Output truncated: the stored run result was too large, so only the first {finalOutput.length} characters are shown.
+        </div>
+      )}
+      <MarkdownBody className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{displayedOutput}</MarkdownBody>
+      {isLongOutput && (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground hover:text-foreground underline"
+          onClick={() => setShowFullOutput((current) => !current)}
+        >
+          {showFullOutput ? "Show shortened output" : `Show full output (${finalOutput.length} characters)`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function RunSummaryMetrics({ run }: { run: HeartbeatRun }) {
+  const metrics = runMetrics(run);
+  if (!metrics.tokensReported && !metrics.costReported && !isFinishedRunStatus(run.status)) {
+    return null;
+  }
+  return (
+    <div className="border-t sm:border-t-0 sm:border-l border-border p-4 grid grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-3 content-center tabular-nums">
+      {metrics.tokensReported ? (
+        ([["Input", metrics.input], ["Output", metrics.output], ["Cached", metrics.cached]] as const).map(([label, value]) => (
+          <div key={label}>
+            <div className="text-xs text-muted-foreground">{label}</div>
+            <div className="text-sm font-medium font-mono">{formatTokens(value)}</div>
+          </div>
+        ))
+      ) : (
+        <div className="col-span-2 text-xs text-muted-foreground">Tokens: not reported</div>
+      )}
+      {metrics.costReported ? (
+        <div>
+          <div className="text-xs text-muted-foreground">Cost</div>
+          <div className="text-sm font-medium font-mono">{`$${metrics.cost.toFixed(4)}`}</div>
+        </div>
+      ) : (
+        <div className="col-span-2 text-xs text-muted-foreground">Cost: not reported</div>
       )}
     </div>
   );
@@ -1949,6 +2128,30 @@ export function syncAgentRouteAfterRename(
   return true;
 }
 
+/**
+ * Agent-detail queries can be keyed by a UUID or the route's name-derived key.
+ * Keep every cached variant in sync with a successful save so the configuration
+ * page renders the mutation response instead of waiting for another GET.
+ */
+export function syncSavedAgentDetail(
+  queryClient: QueryClient,
+  updated: { id: string; urlKey?: string | null; name?: string | null },
+) {
+  const refs = new Set([updated.id, agentRouteRef(updated)]);
+  queryClient.setQueriesData(
+    {
+      predicate: (query) =>
+        query.queryKey[0] === "agents"
+        && query.queryKey[1] === "detail"
+        && typeof query.queryKey[2] === "string"
+        && refs.has(query.queryKey[2]),
+    },
+    (cached: AgentDetailRecord | undefined) => (
+      cached?.id === updated.id ? { ...cached, ...updated } : cached
+    ),
+  );
+}
+
 function AgentConfigurePage({
   agent,
   agentId,
@@ -2124,6 +2327,7 @@ function ConfigurationTab({
       setAwaitingRefreshAfterSave(true);
     },
     onSuccess: (updated) => {
+      syncSavedAgentDetail(queryClient, updated);
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.detail(agent.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.configRevisions(agent.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(agent.companyId) });
@@ -3238,6 +3442,11 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
   });
   const run = hydratedRun ?? initialRun;
   const metrics = runMetrics(run);
+  const generalSettings = useQuery({
+    queryKey: queryKeys.instance.generalSettings,
+    queryFn: () => instanceSettingsApi.getGeneral(),
+  }).data;
+  const censorUsernameInLogs = resolveCensorUsernameInLogs(generalSettings);
   // The red stderr excerpt is a failure summary. Filter the benign
   // start-of-run `[paperclip]` notices so a normal timeout diagnostic does not
   // read as the run's error. The full transcript and raw log keep every line.
@@ -3389,7 +3598,6 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
     ? Math.round((new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)
     : null;
   const displayDurationSec = durationSec ?? (isRunning ? elapsedSec : null);
-  const hasMetrics = metrics.input > 0 || metrics.output > 0 || metrics.cached > 0 || metrics.cost > 0;
   const hasSession = !!(run.sessionIdBefore || run.sessionIdAfter);
   const sessionChanged = run.sessionIdBefore && run.sessionIdAfter && run.sessionIdBefore !== run.sessionIdAfter;
   const sessionId = run.sessionIdAfter || run.sessionIdBefore;
@@ -3398,6 +3606,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
 
   return (
     <div className="space-y-4 min-w-0">
+      <RunFinalOutputCard run={run} censorUsernameInLogs={censorUsernameInLogs} />
       {/* Workspace-validation recovery: surfaces the recovery card when this run was declined over a
           git workspace it could not validate, wired to the same reconcile / repair / re-issue /
           break-glass handlers as the task detail page. */}
@@ -3597,26 +3806,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
           </div>
 
           {/* Right column: metrics */}
-          {hasMetrics && (
-            <div className="border-t sm:border-t-0 sm:border-l border-border p-4 grid grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-3 content-center tabular-nums">
-              <div>
-                <div className="text-xs text-muted-foreground">Input</div>
-                <div className="text-sm font-medium font-mono">{formatTokens(metrics.input)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Output</div>
-                <div className="text-sm font-medium font-mono">{formatTokens(metrics.output)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Cached</div>
-                <div className="text-sm font-medium font-mono">{formatTokens(metrics.cached)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Cost</div>
-                <div className="text-sm font-medium font-mono">{metrics.cost > 0 ? `$${metrics.cost.toFixed(4)}` : "-"}</div>
-              </div>
-            </div>
-          )}
+          <RunSummaryMetrics run={run} />
         </div>
 
         {/* Collapsible session row */}
@@ -3732,8 +3922,9 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType, adapterConfig }
 
 /* ---- Log Viewer ---- */
 
-function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
+export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
   const [events, setEvents] = useState<HeartbeatRunEvent[]>([]);
+  const [adapterInvokeEventPayload, setAdapterInvokeEventPayload] = useState<Record<string, unknown> | null>(null);
   const [logLines, setLogLines] = useState<Array<{ ts: string; stream: "stdout" | "stderr" | "system"; chunk: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [logLoading, setLogLoading] = useState(!!run.logRef);
@@ -3805,15 +3996,39 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
   }
 
   // Fetch events
-  const { data: initialEvents } = useQuery({
+  const {
+    data: initialEvents,
+    isError: eventsError,
+    isPending: eventsPending,
+    refetch: refetchEvents,
+  } = useQuery({
     queryKey: ["run-events", run.id],
     queryFn: () => heartbeatsApi.events(run.id, 0, 200),
   });
+  // Only say the prompt was not captured once the events request succeeded.
+  const promptLoadState: RunPromptLoadState = eventsError
+    ? "error"
+    : eventsPending
+      ? "loading"
+      : "ready";
+  const retryPrompt = useCallback(() => {
+    void refetchEvents();
+  }, [refetchEvents]);
 
   useEffect(() => {
     if (initialEvents) {
       setEvents(initialEvents);
       setLoading(false);
+    }
+  }, [initialEvents]);
+
+  useEffect(() => {
+    setAdapterInvokeEventPayload(null);
+  }, [run.id]);
+
+  useEffect(() => {
+    if (initialEvents) {
+      setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, initialEvents));
     }
   }, [initialEvents]);
 
@@ -3970,6 +4185,7 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
         const newEvents = await heartbeatsApi.events(run.id, maxSeq, 100);
         if (newEvents.length > 0) {
           setEvents((prev) => appendCapped(prev, newEvents, MAX_LIVE_EVENTS));
+          setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, newEvents));
         }
       } catch {
         // ignore polling errors
@@ -4091,6 +4307,10 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
           createdAt: new Date(event.createdAt),
         };
 
+        if (liveEvent.eventType === "adapter.invoke") {
+          setAdapterInvokeEventPayload((prev) => retainAdapterInvokePayload(prev, [liveEvent]));
+        }
+
         setEvents((prev) => {
           if (prev.some((existing) => existing.seq === seq)) return prev;
           return appendCapped(prev, [liveEvent], MAX_LIVE_EVENTS);
@@ -4128,10 +4348,10 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
     queryFn: () => instanceSettingsApi.getGeneral(),
   }).data?.censorUsernameInLogs === true;
 
-  const adapterInvokePayload = useMemo(() => {
-    const evt = events.find((e) => e.eventType === "adapter.invoke");
-    return redactPathValue(asRecord(evt?.payload ?? null), censorUsernameInLogs);
-  }, [censorUsernameInLogs, events]);
+  const adapterInvokePayload = useMemo(
+    () => redactPathValue(adapterInvokeEventPayload, censorUsernameInLogs),
+    [adapterInvokeEventPayload, censorUsernameInLogs],
+  );
 
   // NOTE: adapter is NOT memoized because external adapters replace their
   // parseStdoutLine asynchronously after dynamic parser loading. Memoizing
@@ -4165,7 +4385,19 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
   }
 
   if (events.length === 0 && logLines.length === 0 && !logError) {
-    return <p className="text-xs text-muted-foreground">No log events.</p>;
+    return (
+      <div className="space-y-3">
+        <RunInvocationCard
+          payload={null}
+          censorUsernameInLogs={censorUsernameInLogs}
+          promptLoadState={promptLoadState}
+          onRetryPrompt={retryPrompt}
+        />
+        {promptLoadState === "ready" && (
+          <p className="text-xs text-muted-foreground">No log events.</p>
+        )}
+      </div>
+    );
   }
 
   const levelColors: Record<string, string> = {
@@ -4186,9 +4418,12 @@ function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: strin
         operations={workspaceOperations}
         censorUsernameInLogs={censorUsernameInLogs}
       />
-      {adapterInvokePayload && (
-        <RunInvocationCard payload={adapterInvokePayload} censorUsernameInLogs={censorUsernameInLogs} />
-      )}
+      <RunInvocationCard
+        payload={adapterInvokePayload}
+        censorUsernameInLogs={censorUsernameInLogs}
+        promptLoadState={promptLoadState}
+        onRetryPrompt={retryPrompt}
+      />
 
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">

@@ -38,9 +38,9 @@ re-derive any of it.
 | #139 | Deploy default (`compose.yaml`, `t3-nightly.yml`, `t3-release.yml`) widened to `hermes_gateway,claude_local,hermes_local` | `5be8c2b0` |
 | #140 | Server code default matches the deploy default (`hermes_gateway,claude_local,hermes_local`) | `cdf1cb61` |
 
-Source: `docs/qa/2026-09-20-new-user-onboarding-report.md` (the QA run that
-found the onboarding bug and the routine-sweep bug) and this session's own
-work (#122 investigation → #135–#140).
+Source: the 2026-09-20 new-user onboarding QA report (removed in the #175 docs
+consolidation; the QA run that found the onboarding bug and the routine-sweep
+bug) and this session's own work (#122 investigation → #135–#140).
 
 ## Open issues from this work
 
@@ -157,7 +157,8 @@ ended by fire time, nothing ran and this is still open work, tracked as
 ## Reading order for a fresh session
 
 1. This file.
-2. `docs/qa/2026-09-20-new-user-onboarding-report.md` — the QA run that
+2. The 2026-09-20 new-user onboarding QA report (removed in the #175 docs
+   consolidation; available in git history) — the QA run that
    started all of this.
 3. `technical-spec/fork/agent-adapters.md` — adapter prerequisites, the Hermes
    Gateway HTTPS/tailscale guide, and the new `hermes_local` section.
