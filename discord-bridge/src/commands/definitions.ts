@@ -26,5 +26,13 @@ export const commandDefinitions = [
                 ),
             )
         ),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName("link")
+        .setDescription("Link your Paperclip account to this Discord account")
+        .addStringOption((option) =>
+          option.setName("code").setDescription("One-time code from Paperclip Account Settings").setRequired(true),
+        ),
     ),
 ].map((builder) => builder.toJSON());

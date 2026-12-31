@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCommand } from "./router.js";
 import * as taskCreate from "../lib/taskCreate.js";
+import * as linkAccount from "../lib/linkAccount.js";
 
 vi.mock("../lib/taskCreate.js", () => ({
   createTaskFromDiscord: vi.fn(),
+}));
+vi.mock("../lib/linkAccount.js", () => ({
+  linkAccountFromDiscord: vi.fn(),
 }));
 
 function fakeInteraction(
@@ -94,5 +98,40 @@ describe("routeCommand", () => {
     await routeCommand(ctx, interaction);
 
     expect(interaction.editReply).toHaveBeenCalledWith("Paperclip could not process this command. Try again in a moment.");
+  });
+
+  it("dispatches link with code, user and guild and answers ephemerally", async () => {
+    vi.mocked(linkAccount.linkAccountFromDiscord).mockResolvedValue("Connected. Your Discord account is now linked to Paperclip.");
+    const interaction = fakeInteraction(
+      { code: "SECRET-LINK-CODE" },
+      { options: { getSubcommandGroup: () => null, getSubcommand: () => "link", getString: () => "SECRET-LINK-CODE" } },
+    );
+
+    await routeCommand(ctx, interaction);
+
+    expect(interaction.deferReply).toHaveBeenCalledWith({ ephemeral: true });
+    expect(linkAccount.linkAccountFromDiscord).toHaveBeenCalledWith(ctx, {
+      code: "SECRET-LINK-CODE",
+      discordUserId: "discord-1",
+      guildId: "guild-1",
+    });
+    expect(interaction.editReply).toHaveBeenCalledWith("Connected. Your Discord account is now linked to Paperclip.");
+    expect(interaction.editReply.mock.calls.flat().join(" ")).not.toContain("SECRET-LINK-CODE");
+  });
+
+  it("answers a link failure with the general message and never logs the code", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(linkAccount.linkAccountFromDiscord).mockRejectedValue(new Error("failed for SECRET-LINK-CODE"));
+    const interaction = fakeInteraction(
+      { code: "SECRET-LINK-CODE" },
+      { options: { getSubcommandGroup: () => null, getSubcommand: () => "link", getString: () => "SECRET-LINK-CODE" } },
+    );
+
+    await routeCommand(ctx, interaction);
+
+    expect(interaction.editReply).toHaveBeenCalledWith("Paperclip could not process this command. Try again in a moment.");
+    expect(interaction.editReply.mock.calls.flat().join(" ")).not.toContain("SECRET-LINK-CODE");
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain("SECRET-LINK-CODE");
+    errorLog.mockRestore();
   });
 });
