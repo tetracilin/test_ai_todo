@@ -102,6 +102,24 @@ describe("currentUserProfileSchema", () => {
 });
 
 describe("authSessionSchema", () => {
+  it("parses an optional login end time", () => {
+    const result = authSessionSchema.safeParse({
+      session: { id: "s1", userId: "u1", expiresAt: "2027-01-01T08:00:00.000Z" },
+      user: { id: "u1", email: "a@b.com", name: "Jane", image: null },
+    });
+    expect(result.success).toBe(true);
+    expect(result.success && result.data.session.expiresAt?.toISOString()).toBe("2027-01-01T08:00:00.000Z");
+  });
+
+  it("leaves the login end time undefined when it is missing", () => {
+    const result = authSessionSchema.safeParse({
+      session: { id: "s1", userId: "u1" },
+      user: { id: "u1", email: "a@b.com", name: "Jane", image: null },
+    });
+    expect(result.success).toBe(true);
+    expect(result.success && result.data.session.expiresAt).toBeUndefined();
+  });
+
   it("parses a session where user name is empty string (identity provider without a name)", () => {
     const result = authSessionSchema.safeParse({
       session: { id: "s1", userId: "u1" },
