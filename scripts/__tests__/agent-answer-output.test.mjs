@@ -52,6 +52,8 @@ test("mask: every credential shape loses its value and keeps the text around it"
 
 test("mask: prose about credentials stays readable", () => {
   assert.equal(maskText(`generic ${SCHEME} masking, then the rest`), `generic ${SCHEME}-masking, then the rest`);
+  assert.equal(maskText(`Apply the ${SCHEME} masking. Add a test`), `Apply the ${SCHEME}-masking. Add a test`);
+  assert.equal(maskText(`${SCHEME} abc.def`), `${SCHEME}-[masked]`);
   for (const text of ["The password field is empty", "See https://example.com/a?b=c", "const passwordHash = x", "risk-based skip"]) {
     assert.equal(maskText(text), text);
   }

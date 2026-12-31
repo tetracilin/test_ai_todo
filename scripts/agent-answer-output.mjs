@@ -35,7 +35,7 @@ const RULES = [
   [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'`]+@/gi, `$1${MASK}@`],
   [/(password|passwd|pwd)\s*=+\s*[^\s"'`,;)]+/gi, `$1 ${MASK}`],
   // Prose such as "<scheme> masking" keeps its words; the hyphen alone breaks the shape.
-  [/\b(bearer)\s+([A-Za-z]{1,16})(?![A-Za-z0-9._~+/=-])/gi, "$1-$2"],
+  [/\b(bearer)\s+([A-Za-z]{1,16})(?![A-Za-z0-9_~+/=-]|\.[A-Za-z0-9])/gi, "$1-$2"],
   [/\b(bearer)\s+[^\s"'`]+/gi, `$1-${MASK}`],
 ];
 
