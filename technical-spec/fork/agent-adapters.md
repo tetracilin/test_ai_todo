@@ -86,3 +86,76 @@ curl -m 8 http://<public-ip>:8642/health   # expect a timeout
 ```
 
 In Paperclip, open the agent and choose **Test now**. The `hermes_gateway` environment check must pass.
+
+## What each adapter records
+
+Paperclip persists run data for every adapter in the same places (`server/src/services/heartbeat.ts`):
+the prompt travels in the run's `adapter.invoke` event (from `ctx.onMeta`), token counts and cost land in
+the run's `usageJson`, and the final response and other metadata land in the run's `resultJson`. Tool
+calls are read back from the run log by the adapter's stdout parser (`ui/parse-stdout.ts`) or stored in
+`resultJson` by the adapter itself. The table describes the default CLI or gateway lane; the optional ACP
+lane (`adapterConfig.engine="acp"`) is not verified.
+
+Column meaning:
+
+- **Prompt** — the prompt text sent to the agent is in the run's `adapter.invoke` event.
+- **Tool calls** — the run transcript shows `tool_call` entries, or `resultJson` stores them.
+- **Final output** — the run's `summary` or `resultJson` holds the final response text.
+- **Tokens** — the run's `usageJson` holds input/output token counts from the adapter.
+- **Cost** — the run's `usageJson` holds `costUsd` from the adapter.
+
+Values: **yes** means recorded on a normal run; **partly** means recorded only under some conditions
+(see the notes); **no** means not recorded; **not verified** means the code does not settle the value.
+
+| Adapter | Prompt | Tool calls | Final output | Tokens | Cost | Proof |
+|---|---|---|---|---|---|---|
+| `acpx_local` | no | no | no | no | no | `server/src/adapters/registry.ts` |
+| `claude_local` | yes | yes | yes | yes | yes | `packages/adapters/claude-local/src/server/execute.ts`, `packages/adapters/claude-local/src/server/parse.ts`, `packages/adapters/claude-local/src/ui/parse-stdout.ts` |
+| `codex_local` | yes | yes | yes | yes | no | `packages/adapters/codex-local/src/server/execute.ts`, `packages/adapters/codex-local/src/server/parse.ts`, `packages/adapters/codex-local/src/ui/parse-stdout.ts` |
+| `cursor` | yes | yes | yes | yes | yes | `packages/adapters/cursor-local/src/server/execute.ts`, `packages/adapters/cursor-local/src/server/parse.ts`, `packages/adapters/cursor-local/src/ui/parse-stdout.ts` |
+| `cursor_cloud` | yes | yes | yes | no | no | `packages/adapters/cursor-cloud/src/server/execute.ts`, `packages/adapters/cursor-cloud/src/ui/parse-stdout.ts` |
+| `grok_local` | yes | no | yes | yes | partly | `packages/adapters/grok-local/src/server/execute.ts`, `packages/adapters/grok-local/src/server/parse.ts`, `packages/adapters/grok-local/src/ui/parse-stdout.ts` |
+| `hermes_gateway` | yes | no | yes | yes | yes | `packages/adapters/hermes/src/gateway/server/execute.ts`, `packages/adapters/hermes/src/gateway/ui/parse-stdout.ts` |
+| `hermes_local` | no | yes | yes | partly | partly | `packages/adapters/hermes/src/server/execute.ts`, `packages/adapters/hermes/src/ui/parse-stdout.ts` |
+| `kimi_local` | yes | yes | yes | no | no | `packages/adapters/kimi-local/src/server/execute.ts`, `packages/adapters/kimi-local/src/server/parse.ts`, `packages/adapters/kimi-local/src/ui/parse-stdout.ts` |
+| `openclaw_gateway` | yes | no | yes | yes | partly | `packages/adapters/openclaw-gateway/src/server/execute.ts`, `packages/adapters/openclaw-gateway/src/ui/parse-stdout.ts` |
+| `opencode_local` | yes | yes | yes | yes | yes | `packages/adapters/opencode-local/src/server/execute.ts`, `packages/adapters/opencode-local/src/server/parse.ts`, `packages/adapters/opencode-local/src/ui/parse-stdout.ts` |
+| `pi_local` | yes | yes | yes | yes | yes | `packages/adapters/pi-local/src/server/execute.ts`, `packages/adapters/pi-local/src/server/parse.ts`, `packages/adapters/pi-local/src/ui/parse-stdout.ts` |
+| `process` | no | no | yes | no | no | `server/src/adapters/process/execute.ts` |
+| `http` | no | no | no | no | no | `server/src/adapters/http/execute.ts` |
+
+Notes:
+
+- `acpx_local` is a retired tombstone. `execute` logs that message and fails with error code
+  `acpx_local_retired`; it never runs a model, so there is no prompt, tool calls, final output, tokens or
+  cost to record.
+- `hermes_local` never calls `onMeta`, so the prompt it builds is not stored. It parses tokens and cost
+  with regular expressions (`TOKEN_USAGE_REGEX`, `COST_REGEX`) over CLI output, so both are **partly**.
+  Its tool calls come from the shared Hermes stdout parser.
+- `codex_local` and `cursor_cloud` return `costUsd: null`, so cost is absent even when tokens are recorded.
+- `grok_local` records cost only when the billing type is `api`; other billing types return `null`.
+- `openclaw_gateway` keeps `costUsd` only when it is greater than zero.
+- `grok_local`, `hermes_gateway` and `openclaw_gateway` write their raw event lines to the run log, but
+  their stdout parsers have no `tool_call` branch, so tool calls do not become transcript entries. Whether
+  those runtimes emit readable tool events is not verified.
+- `kimi_local` stores `toolCalls` and `toolResults` in `resultJson` (from `parseKimiJsonl`) and does not
+  return `usage` or `costUsd`.
+- `process` stores stdout and stderr in `resultJson` and has no prompt, token or cost fields.
+- `http` stores only the summary `HTTP <method> <url>`; the response body is dropped.
+- The ACP lane (`adapterConfig.engine="acp"`) of `claude_local`, `codex_local` and `kimi_local` is not
+  verified by this table.
+
+### How to update this table
+
+When you add a builtin adapter (a new entry in `server/src/adapters/builtin-adapter-types.ts`, registered
+in `server/src/adapters/registry.ts`):
+
+1. Read the adapter's `server/execute.ts` for the five fields: `onMeta({ … prompt … })` (prompt), the
+   returned `usage` (tokens), the returned `costUsd` (cost), `summary` / `resultJson` (final output), and
+   any tool-call handling.
+2. For tool calls, check the adapter's `ui/parse-stdout.ts` for `tool_call` entries and its
+   `server/parse.ts` for tool arrays stored in `resultJson`. A parser with no tool branch means `no`.
+3. Add one row with `yes`, `no`, `partly` or `not verified` and name the files that prove each value in
+   the Proof column. If the code does not settle a value, write `not verified`; do not guess.
+4. Run `pnpm vitest run server/src/__tests__/agent-adapters-records-doc.test.ts --maxWorkers=2`. It fails
+   when a builtin type has no row, a cell is not one of the allowed values, or a proof file does not exist.
