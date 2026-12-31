@@ -49,6 +49,16 @@ describe("DiscordIntegrationClient", () => {
     await expect(client().createTask(request)).rejects.toEqual(new DiscordIntegrationApiError(403, "project_access_denied"));
   });
 
+  it("consumes a link code on the bridge-scoped consume endpoint with Discord context", async () => {
+    nextResponse = { status: 200, body: { status: "linked" } };
+    const linkRequest = { code: "link-code-1", discordUserId: "discord-user-1", guildId: "guild-1" };
+
+    await expect(client().consumeLinkCode(linkRequest)).resolves.toEqual({ status: "linked" });
+    expect(requests).toEqual([
+      { method: "POST", url: "/api/integrations/discord/link-codes/consume", authorization: "Bearer test-key", body: linkRequest },
+    ]);
+  });
+
   it("posts a DM to the bridge-scoped inbound endpoint", async () => {
     const dm = { discordUserId: "discord-user-1", messageId: "m-1", channelId: "dm-1", content: "trợ giúp", attachments: [], messageCreatedAt: "2026-11-08T03:00:00.000Z" };
     nextResponse = { status: 200, body: { linked: false } };
