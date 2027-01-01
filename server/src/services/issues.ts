@@ -145,6 +145,7 @@ import {
   type ActivityPublication,
 } from "./activity-log.js";
 import { buildIssueChanges } from "./issue-change-receipt.js";
+import { resolveLockedImplicitInProgressAssignee } from "./issue-start-assignee.js";
 import { issueThreadInteractionAttentionAgentAllowed } from "./issue-thread-interaction-resolution.js";
 
 const ALL_ISSUE_STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"];
@@ -7734,6 +7735,7 @@ export function issueService(db: Db) {
         blockedByIssueIds?: string[];
         actorAgentId?: string | null;
         actorUserId?: string | null;
+        implicitAssigneeUserId?: string | null;
       },
       dbOrTx: any = db,
       postCommitActivityPublications?: ActivityPublication[],
@@ -7752,8 +7754,18 @@ export function issueService(db: Db) {
         blockedByIssueIds,
         actorAgentId,
         actorUserId,
+        implicitAssigneeUserId: requestedImplicitAssigneeUserId,
         ...issueData
       } = data;
+      const implicitAssigneeUserId =
+        typeof requestedImplicitAssigneeUserId === "string" &&
+        requestedImplicitAssigneeUserId.trim().length > 0 &&
+        issueData.assigneeAgentId === undefined &&
+        issueData.assigneeUserId === undefined &&
+        !existing.assigneeAgentId &&
+        !existing.assigneeUserId
+          ? requestedImplicitAssigneeUserId
+          : null;
       const isolatedWorkspacesEnabled = (await instanceSettings.getExperimental()).enableIsolatedWorkspaces;
       if (!isolatedWorkspacesEnabled) {
         delete issueData.executionWorkspaceId;
@@ -7789,7 +7801,7 @@ export function issueService(db: Db) {
       if (nextAssigneeAgentId && nextAssigneeUserId) {
         throw unprocessable("Issue can only have one assignee");
       }
-      if (patch.status === "in_progress" && !nextAssigneeAgentId && !nextAssigneeUserId) {
+      if (patch.status === "in_progress" && !nextAssigneeAgentId && !nextAssigneeUserId && !implicitAssigneeUserId) {
         throw unprocessable("in_progress issues require an assignee");
       }
       if (patch.status === "in_progress") {
@@ -7818,8 +7830,9 @@ export function issueService(db: Db) {
       if (shouldValidateNextAssignee) {
         await assertAssignableAgent(dbOrTx as Db, existing.companyId, nextAssigneeAgentId, { kind: "work" });
       }
-      if (issueData.assigneeUserId) {
-        await assertAssignableUser(existing.companyId, issueData.assigneeUserId);
+      const assignableUserId = issueData.assigneeUserId ?? implicitAssigneeUserId;
+      if (assignableUserId) {
+        await assertAssignableUser(existing.companyId, assignableUserId);
       }
       let nextProjectId = issueData.projectId !== undefined ? issueData.projectId : existing.projectId;
       const nextProjectWorkspaceId =
@@ -7907,6 +7920,20 @@ export function issueService(db: Db) {
           .for("update")
           .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
         if (!receiptExisting) return null;
+
+        // Implicit starter assignment is decided against the row as locked
+        // above, not the earlier unlocked read, so a concurrent assignment is
+        // never overwritten.
+        const lockedImplicitAssigneeUserId = resolveLockedImplicitInProgressAssignee({
+          implicitAssigneeUserId,
+          lockedAssigneeAgentId: receiptExisting.assigneeAgentId,
+          lockedAssigneeUserId: receiptExisting.assigneeUserId,
+          requestAssigneeAgentId: issueData.assigneeAgentId,
+          requestAssigneeUserId: issueData.assigneeUserId,
+        });
+        if (lockedImplicitAssigneeUserId) {
+          patch.assigneeUserId = lockedImplicitAssigneeUserId;
+        }
 
         // Evidence gate (PC-001, AD-032): a transition INTO done is blocked
         // unless the issue has >=1 linked evidence artifact, when the
