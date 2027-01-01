@@ -30,8 +30,43 @@ export interface WopiSession {
   loginSessionId: string | null;
   /** True only for the implicit local operator, who has no login and no membership rows. */
   localOperator: boolean;
+  /** Origin (scheme, host, port) of the page that opened the file; null when no trusted origin is known. */
+  postMessageOrigin?: string | null;
   expiresAt: number;
   lock: WopiLock | null;
+}
+
+function normalizeOrigin(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The page origin that the editor may send messages to. It is taken from the request that opened
+ * the editor session, but only when it is one of the trusted origins. Never "*" and never an
+ * origin that the server does not already trust; null when none of the candidates matches.
+ */
+export function trustedPostMessageOrigin(
+  input: { origin?: string | null; referer?: string | null },
+  trustedOrigins: readonly string[],
+): string | null {
+  const allowed = new Set<string>();
+  for (const value of trustedOrigins) {
+    const origin = normalizeOrigin(value);
+    if (origin) allowed.add(origin);
+  }
+  if (allowed.size === 0) return null;
+  for (const candidate of [input.origin, input.referer]) {
+    const origin = normalizeOrigin(candidate);
+    if (origin && allowed.has(origin)) return origin;
+  }
+  return null;
 }
 
 export function normalizeWopiToken(value: unknown): string | null {

@@ -1269,6 +1269,11 @@ registry.registerPath({
       }).strict().optional(),
       bootstrapStatus: z.enum(["ready", "bootstrap_pending"]).optional(),
       bootstrapInviteActive: z.boolean().optional(),
+      signUpCodeRequired: z.literal(true).optional(),
+      features: z.object({
+        companyDeletionEnabled: z.boolean(),
+        memberCompanyCreationEnabled: z.literal(true).optional(),
+      }).optional(),
       databaseBackup: z.object({
         enabled: z.boolean(),
         status: z.enum(["ok", "warning"]),
@@ -4536,8 +4541,8 @@ registry.registerPath({
       summary: z.enum(["true", "1"]).optional(),
       status: z.string().optional().describe("Comma-separated run statuses to include."),
       issueId: z.string().guid().optional().describe("Only runs whose context snapshot names this issue."),
-      from: z.string().optional().describe("ISO 8601 date or datetime, inclusive lower bound on createdAt."),
-      to: z.string().optional().describe("ISO 8601 date or datetime, inclusive upper bound on createdAt."),
+      from: z.string().optional().describe("ISO 8601 date or datetime, inclusive lower bound on createdAt. A value without a time zone is read as UTC."),
+      to: z.string().optional().describe("ISO 8601 date or datetime, inclusive upper bound on createdAt. A value without a time zone is read as UTC."),
     }),
   },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 422: r.unprocessable },

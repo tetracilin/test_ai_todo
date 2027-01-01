@@ -8,10 +8,15 @@ import { Input } from "@/components/ui/input";
 
 export type PanelEditorKind = "markdown" | "office" | "unsupported";
 
+/** File names the Office editor can open: Word and Excel files. */
+export function isOfficeEditableTitle(title: string): boolean {
+  return /\.(docx|xlsx)$/i.test(title);
+}
+
 /** The editor a file needs: Markdown documents, Word and Excel files, or none. */
 export function panelEditorKind(artifact: CompanyArtifact): PanelEditorKind {
   if (artifact.id.startsWith("document:")) return "markdown";
-  return /\.(docx|xlsx)$/i.test(artifact.title) ? "office" : "unsupported";
+  return isOfficeEditableTitle(artifact.title) ? "office" : "unsupported";
 }
 
 /** Message and download link for a file the edit pane cannot edit. */

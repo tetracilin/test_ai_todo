@@ -1,7 +1,7 @@
 import { useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { IssueAttachment } from "@paperclipai/shared";
-import { Download, ExternalLink, FileText, Maximize2, Paperclip, Trash2 } from "lucide-react";
+import { Download, ExternalLink, FilePenLine, FileText, Maximize2, Paperclip, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FoldCurtain } from "./FoldCurtain";
 import { MarkdownBody } from "./MarkdownBody";
@@ -19,6 +19,7 @@ import {
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
+import { isOfficeEditableTitle } from "./DocumentPanelOfficeEditor";
 
 interface IssueAttachmentsSectionProps {
   attachments: IssueAttachment[];
@@ -27,6 +28,8 @@ interface IssueAttachmentsSectionProps {
   dragActive?: boolean;
   deletePending?: boolean;
   onDelete?: (attachmentId: string) => void;
+  /** Opens a Word or Excel attachment in the document panel's editor; omitted for people who may not write in the company. */
+  onEditInPanel?: (attachment: IssueAttachment) => void;
   onImageClick: (attachment: IssueAttachment) => void;
   onDragEnter?: (evt: DragEvent<HTMLDivElement>) => void;
   onDragOver?: (evt: DragEvent<HTMLDivElement>) => void;
@@ -49,15 +52,29 @@ function AttachmentActions({
   onDelete,
   deletePending,
   onPreview,
+  onEdit,
 }: {
   attachment: IssueAttachment;
   onDelete?: (attachmentId: string) => void;
   deletePending?: boolean;
   onPreview?: (attachment: IssueAttachment) => void;
+  onEdit?: (attachment: IssueAttachment) => void;
 }) {
   const filename = attachmentFilename(attachment);
   return (
     <div className="flex shrink-0 items-center gap-1">
+      {onEdit ? (
+        <Button
+          variant="outline"
+          size="sm"
+          title={`Edit ${filename} in the editor`}
+          aria-label={`Edit ${filename}`}
+          onClick={() => onEdit(attachment)}
+        >
+          <FilePenLine className="mr-1.5 h-3.5 w-3.5" />
+          Edit
+        </Button>
+      ) : null}
       {onPreview ? (
         <Button
           variant="ghost"
@@ -182,12 +199,15 @@ function GenericAttachmentRow({
   attachment,
   onDelete,
   deletePending,
+  onEdit,
 }: {
   attachment: IssueAttachment;
   onDelete?: (attachmentId: string) => void;
   deletePending?: boolean;
+  onEdit?: (attachment: IssueAttachment) => void;
 }) {
   const filename = attachmentFilename(attachment);
+  const editInEditor = onEdit && isOfficeEditableTitle(filename) ? onEdit : undefined;
   return (
     <Card id={`attachment-${attachment.id}`} className="flex-row scroll-mt-20 items-center gap-2.5 p-2">
       <OutputFileTile contentType={attachment.contentType} />
@@ -204,8 +224,13 @@ function GenericAttachmentRow({
         <p className="truncate text-(length:--text-micro) text-muted-foreground">
           Attachment · {attachment.contentType} · {formatBytes(attachment.byteSize)}
         </p>
+        {editInEditor ? (
+          <p className="truncate text-(length:--text-micro) text-muted-foreground">
+            Edits are saved as versions of the file.
+          </p>
+        ) : null}
       </div>
-      <AttachmentActions attachment={attachment} onDelete={onDelete} deletePending={deletePending} />
+      <AttachmentActions attachment={attachment} onDelete={onDelete} deletePending={deletePending} onEdit={editInEditor} />
     </Card>
   );
 }
@@ -217,6 +242,7 @@ export function IssueAttachmentsSection({
   dragActive = false,
   deletePending = false,
   onDelete,
+  onEditInPanel,
   onImageClick,
   onDragEnter,
   onDragOver,
@@ -375,6 +401,7 @@ export function IssueAttachmentsSection({
               attachment={attachment}
               onDelete={onDelete ? requestDelete : undefined}
               deletePending={deletePending}
+              onEdit={onEditInPanel}
             />
           ))}
         </div>

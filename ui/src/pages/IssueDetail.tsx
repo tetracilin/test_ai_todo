@@ -89,7 +89,7 @@ import {
 } from "../lib/optimistic-issue-comments";
 import { clearIssueExecutionRun, removeLiveRunById, upsertInterruptedRun } from "../lib/optimistic-issue-runs";
 import { useProjectOrder } from "../hooks/useProjectOrder";
-import { relativeTime, cn, formatDurationMs, formatTokens, visibleRunCostUsd } from "../lib/utils";
+import { relativeTime, cn, formatDurationMs, formatTokens, usageNumber, visibleRunCostUsd } from "../lib/utils";
 import { liveBlueBadge } from "../lib/status-colors";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { ProjectTile } from "../components/ProjectTile";
@@ -425,15 +425,6 @@ function extractWorkspaceFileRefFromWorkProduct(
   if (!metadata) return null;
   const parsed = workspaceFileRefSchema.safeParse(metadata.resourceRef);
   return parsed.success ? parsed.data : null;
-}
-
-function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
-  if (!usage) return 0;
-  for (const key of keys) {
-    const value = usage[key];
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return 0;
 }
 
 function truncate(text: string, max: number): string {
@@ -1790,6 +1781,13 @@ export function IssueDetail() {
   const [attachmentDragActive, setAttachmentDragActive] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryIndex, setGalleryIndex] = useState(0);
+  const [attachmentToOpen, setAttachmentToOpen] = useState<{ issueId: string; attachment: IssueAttachment; token: number } | null>(null);
+  const attachmentToOpenTokenRef = useRef(0);
+  const clearAttachmentToOpen = useCallback(() => setAttachmentToOpen(null), []);
+  // A request belongs to the issue where its attachment row was clicked; never carry it to another issue.
+  useEffect(() => {
+    setAttachmentToOpen(null);
+  }, [issueId]);
   const [treeControlOpen, setTreeControlOpen] = useState(false);
   const [treeControlMode, setTreeControlMode] = useState<IssueTreeControlMode>("pause");
   const [treeControlReason, setTreeControlReason] = useState("");
@@ -5195,6 +5193,8 @@ export function IssueDetail() {
         extraActions={!hasAttachments ? attachmentUploadButton : null}
         agentMap={agentMap}
         userProfileMap={userProfileMap}
+        attachmentToOpen={attachmentToOpen && attachmentToOpen.issueId === issue.id ? attachmentToOpen : null}
+        onAttachmentToOpenConsumed={clearAttachmentToOpen}
       />
       )}
 
@@ -5229,6 +5229,10 @@ export function IssueDetail() {
           dragActive={attachmentDragActive}
           deletePending={deleteAttachment.isPending}
           onDelete={(attachmentId) => deleteAttachment.mutate(attachmentId)}
+          onEditInPanel={canBoardWriteIssue(issue.companyId, boardAccess) ? (attachment) => {
+            attachmentToOpenTokenRef.current += 1;
+            setAttachmentToOpen({ issueId: issue.id, attachment, token: attachmentToOpenTokenRef.current });
+          } : undefined}
           onImageClick={(attachment) => {
             const idx = mediaGalleryItems.findIndex((a) => a.id === attachment.id);
             setGalleryIndex(idx >= 0 ? idx : 0);
