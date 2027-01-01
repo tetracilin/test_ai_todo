@@ -3,9 +3,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocumentPanelEditor } from "./DocumentPanelEditor";
-import { panelEditorKind } from "./DocumentPanelOfficeEditor";
+import { OFFICE_EDITOR_DISABLED_NOTE, panelEditorKind } from "./DocumentPanelOfficeEditor";
 import { OfficeEditorEmbed, readEditorMessage, readModifiedMessage } from "./OfficeEditorEmbed";
 
 const api = vi.hoisted(() => ({
@@ -20,6 +20,9 @@ vi.mock("../api/issues", () => ({ issuesApi: api }));
 
 const auth = vi.hoisted(() => ({ getSession: vi.fn() }));
 vi.mock("../api/auth", () => ({ authApi: auth }));
+
+const health = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("../api/health", () => ({ healthApi: health }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +52,11 @@ afterEach(() => {
   document.body.innerHTML = "";
   Object.values(api).forEach((fn) => fn.mockReset());
   auth.getSession.mockReset();
+  health.get.mockReset();
+});
+
+beforeEach(() => {
+  health.get.mockResolvedValue({ status: "ok", features: { officeEditorEnabled: true } });
 });
 
 describe("panelEditorKind", () => {
@@ -271,5 +279,61 @@ describe("DocumentPanelEditor for Office and other files", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Several versioned files");
     expect(api.uploadArtifact).not.toHaveBeenCalled();
     expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("DocumentPanelEditor when the office editor is off", () => {
+  const editButton = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Edit with OpenOffice");
+
+  it("shows the note instead of the button and version name when the flag is off", async () => {
+    health.get.mockResolvedValue({ status: "ok" });
+    await render(file("Off.docx", "attachment:off1"));
+    expect(document.body.textContent).toContain(OFFICE_EDITOR_DISABLED_NOTE);
+    expect(editButton()).toBeUndefined();
+    expect(document.querySelector("input")).toBeNull();
+    expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
+  });
+
+  it("shows the button and version name when the flag is true", async () => {
+    health.get.mockResolvedValue({ status: "ok", features: { officeEditorEnabled: true } });
+    await render(file("On.docx", "attachment:on1"));
+    expect(editButton()).toBeDefined();
+    expect(document.querySelector("input")).not.toBeNull();
+    expect(document.body.textContent).not.toContain(OFFICE_EDITOR_DISABLED_NOTE);
+  });
+
+  it("shows the button while health is still loading", async () => {
+    health.get.mockReturnValue(new Promise(() => {}));
+    await render(file("Loading.docx", "attachment:loading1"));
+    expect(editButton()).toBeDefined();
+    expect(document.body.textContent).not.toContain(OFFICE_EDITOR_DISABLED_NOTE);
+  });
+
+  it("shows the server message when the editor is turned off with 503 office_editor_disabled", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(["x"]) }));
+    api.listArtifacts.mockResolvedValue({ artifacts: [] });
+    api.uploadArtifact.mockResolvedValue({ id: "art-off", name: "Server.docx", format: "docx" });
+    api.createArtifactEditorSession.mockRejectedValue(
+      Object.assign(new Error("The Word and Excel editor is not turned on on this server."), {
+        status: 503,
+        body: { error: "The Word and Excel editor is not turned on on this server.", code: "office_editor_disabled" },
+      }),
+    );
+    await render(file("Server.docx", "attachment:server1"));
+    const input = document.querySelector("input") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input, "v1");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => editButton()!.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "The Word and Excel editor is not turned on on this server.",
+    );
+    vi.unstubAllGlobals();
   });
 });
