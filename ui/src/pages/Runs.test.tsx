@@ -45,6 +45,16 @@ function makeRun(overrides: Partial<HeartbeatRun> = {}): HeartbeatRun {
   } as HeartbeatRun;
 }
 
+function formatLocalDateTime(iso: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
 async function flushReact() {
   for (let index = 0; index < 5; index += 1) {
     await Promise.resolve();
@@ -86,7 +96,14 @@ describe("Runs page", () => {
     ]);
     const root = await renderRuns();
     const row = container.querySelector('a[href="/agents/agent-1/runs/run-1"]');
-    for (const expected of ["Ada", "failed", "PAP-7", "Dec 30, 2026, 10:00 AM", "1m 30s", "$0.0123"]) {
+    for (const expected of [
+      "Ada",
+      "failed",
+      "PAP-7",
+      formatLocalDateTime("2026-12-30T10:00:00.000Z"),
+      "1m 30s",
+      "$0.0123",
+    ]) {
       expect(row?.textContent).toContain(expected);
     }
     expect(apiMocks.heartbeatList).toHaveBeenCalledWith("company-1", undefined, 100, {});

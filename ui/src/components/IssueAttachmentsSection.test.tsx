@@ -328,6 +328,91 @@ describe("IssueAttachmentsSection", () => {
     );
   });
 
+  it("lets a Word or Excel attachment be edited in the document panel, twice without a second copy", async () => {
+    const onEditInPanel = vi.fn();
+    const docx = makeAttachment({
+      id: "doc-attachment",
+      originalFilename: "Report.docx",
+      contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      contentPath: "/api/attachments/doc-attachment/content",
+    });
+    const xlsx = makeAttachment({
+      id: "sheet-attachment",
+      originalFilename: "Sheet.xlsx",
+      contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      contentPath: "/api/attachments/sheet-attachment/content",
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueAttachmentsSection attachments={[docx, xlsx]} onEditInPanel={onEditInPanel} onImageClick={vi.fn()} />
+        </QueryClientProvider>,
+      );
+    });
+    await flushReact();
+
+    const editDocx = container.querySelector<HTMLButtonElement>('button[aria-label="Edit Report.docx"]');
+    const editXlsx = container.querySelector<HTMLButtonElement>('button[aria-label="Edit Sheet.xlsx"]');
+    expect(editDocx).toBeTruthy();
+    expect(editXlsx).toBeTruthy();
+    expect(container.textContent).toContain("Edits are saved as versions of the file.");
+    expect(container.querySelector('a[aria-label="Open Report.docx"]')?.getAttribute("href")).toBe(
+      "/api/attachments/doc-attachment/content",
+    );
+
+    await act(async () => {
+      editDocx?.click();
+      editDocx?.click();
+      editXlsx?.click();
+    });
+    expect(onEditInPanel.mock.calls).toEqual([[docx], [docx], [xlsx]]);
+  });
+
+  it("shows no Edit action for another file type", async () => {
+    const attachment = makeAttachment({
+      id: "pdf-attachment",
+      originalFilename: "report.pdf",
+      contentType: "application/pdf",
+      contentPath: "/api/attachments/pdf-attachment/content",
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueAttachmentsSection attachments={[attachment]} onEditInPanel={vi.fn()} onImageClick={vi.fn()} />
+        </QueryClientProvider>,
+      );
+    });
+    await flushReact();
+
+    expect(container.textContent).toContain("report.pdf");
+    expect(container.querySelector('button[aria-label^="Edit "]')).toBeNull();
+    expect(container.textContent).not.toContain("Edits are saved as versions of the file.");
+  });
+
+  it("shows no Edit action to a person who may not write in the company", async () => {
+    const attachment = makeAttachment({
+      id: "read-only-docx",
+      originalFilename: "Report.docx",
+      contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      contentPath: "/api/attachments/read-only-docx/content",
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueAttachmentsSection attachments={[attachment]} onImageClick={vi.fn()} />
+        </QueryClientProvider>,
+      );
+    });
+    await flushReact();
+
+    expect(container.textContent).toContain("Report.docx");
+    expect(container.querySelector('button[aria-label="Edit Report.docx"]')).toBeNull();
+    expect(container.textContent).not.toContain("Edits are saved as versions of the file.");
+  });
+
   it("can render read-only attachments without destructive controls", async () => {
     const attachment = makeAttachment({
       id: "read-only-pdf",

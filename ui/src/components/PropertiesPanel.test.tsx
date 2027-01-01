@@ -17,16 +17,19 @@ vi.mock("@/api/instanceSettings", () => ({
 const mockPanelState = vi.hoisted(() => ({
   panelContent: null as unknown,
   panelVisible: true,
+  documentPanelOpen: false,
 }));
 
 vi.mock("../context/PanelContext", () => ({
   usePanel: () => ({
     panelContent: mockPanelState.panelContent,
     panelVisible: mockPanelState.panelVisible,
+    documentPanelOpen: mockPanelState.documentPanelOpen,
     openPanel: vi.fn(),
     closePanel: vi.fn(),
     setPanelVisible: vi.fn(),
     togglePanelVisible: vi.fn(),
+    setDocumentPanelOpen: vi.fn(),
   }),
 }));
 
@@ -42,10 +45,11 @@ describe("PropertiesPanel", () => {
   let container: HTMLDivElement;
   let root: Root | null = null;
 
-  async function renderPanel({ panelVisible = true }: { panelVisible?: boolean } = {}) {
+  async function renderPanel({ panelVisible = true, remount = true }: { panelVisible?: boolean; remount?: boolean } = {}) {
+    if (root && remount) { flushSync(() => root?.unmount()); root = null; }
     mockPanelState.panelContent = <div data-testid="panel-content">content</div>;
     mockPanelState.panelVisible = panelVisible;
-    root = createRoot(container);
+    root = root ?? createRoot(container);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     flushSync(() => {
       root!.render(
@@ -156,6 +160,25 @@ describe("PropertiesPanel", () => {
       expect(aside!.style.opacity).toBe("0");
       // No grip while hidden.
       expect(aside!.querySelector('[role="separator"]')).toBeNull();
+    });
+
+    it("hides itself without unmounting while the document panel is open and returns afterwards", async () => {
+      await renderPanel();
+      const aside = container.querySelector("aside")!;
+      mockPanelState.documentPanelOpen = true; await renderPanel({ remount: false });
+      expect(container.querySelector("aside")).toBe(aside); expect(aside.style.display).toBe("none");
+      expect(aside.querySelector('[data-testid="panel-content"]')).not.toBeNull();
+      mockPanelState.documentPanelOpen = false; await renderPanel({ remount: false });
+      expect(container.querySelector("aside")).toBe(aside); expect(aside.style.display).toBe("");
+    });
+
+    it("keeps 560px for the task by measuring the row beside the sidebar", async () => {
+      const original = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", { value: 1264, configurable: true });
+      window.localStorage.setItem("taskChatRedesign.propertiesPaneWidth", "600");
+      container.getBoundingClientRect = () => ({ width: 1024 }) as DOMRect;
+      try { await renderPanel(); expect(container.querySelector("aside")!.style.width).toBe("464px"); }
+      finally { Object.defineProperty(window, "innerWidth", { value: original, configurable: true }); }
     });
   });
 });

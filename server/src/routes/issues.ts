@@ -145,6 +145,7 @@ import {
 } from "../services/index.js";
 import { artifactReviewDocumentService } from "../services/artifact-review-documents.js";
 import { assertCanResolveProposal } from "../services/secret-proposal-authorization.js";
+import { resolveImplicitInProgressAssignee } from "../services/issue-start-assignee.js";
 import { buildDocumentReviewContext, buildPlanReviewContext } from "../services/plan-review-context.js";
 import {
   decideIssueReviewPathRecovery,
@@ -10353,10 +10354,27 @@ export function issueRoutes(
     const persistReviewActivityTransactionally =
       enteringReviewRequested || Boolean(reviewInteractionId);
 
+    const implicitStarterAssigneeUserId = resolveImplicitInProgressAssignee({
+      actorType: actor.actorType,
+      actorUserId:
+        req.actor.type === "board" && typeof req.actor.userId === "string" && req.actor.userId.trim().length > 0
+          ? req.actor.userId
+          : null,
+      status: updateFields.status,
+      assigneeAgentId: updateFields.assigneeAgentId,
+      assigneeUserId: updateFields.assigneeUserId,
+      existingAssigneeAgentId: existing.assigneeAgentId,
+      existingAssigneeUserId: existing.assigneeUserId,
+    });
+    // The implicit assignment is applied by svc.update under the row lock, so
+    // it only lands if the issue is still unassigned at write time.
+
     const nextAssigneeAgentId =
       updateFields.assigneeAgentId === undefined ? existing.assigneeAgentId : (updateFields.assigneeAgentId as string | null);
     const nextAssigneeUserId =
-      updateFields.assigneeUserId === undefined ? existing.assigneeUserId : (updateFields.assigneeUserId as string | null);
+      updateFields.assigneeUserId === undefined
+        ? (implicitStarterAssigneeUserId ?? existing.assigneeUserId)
+        : (updateFields.assigneeUserId as string | null);
     const assigneeWillChange =
       nextAssigneeAgentId !== existing.assigneeAgentId || nextAssigneeUserId !== existing.assigneeUserId;
     const isAgentReturningIssueToCreator =
@@ -10415,6 +10433,7 @@ export function issueRoutes(
     const postCommitActivityPublications: ActivityPublication[] = [];
     const issueUpdateData = {
       ...updateFields,
+      ...(implicitStarterAssigneeUserId ? { implicitAssigneeUserId: implicitStarterAssigneeUserId } : {}),
       actorAgentId: actor.agentId ?? null,
       actorUserId: actor.actorType === "user" ? actor.actorId : null,
     };
@@ -10476,6 +10495,9 @@ export function issueRoutes(
         entityId: updated.id,
         details: {
           ...updateFields,
+          ...(implicitStarterAssigneeUserId && updated.assigneeUserId === implicitStarterAssigneeUserId
+            ? { assigneeUserId: implicitStarterAssigneeUserId }
+            : {}),
           identifier: updated.identifier,
           authorizationReason: issueMutationAuthorizationReason,
           changes,
@@ -10759,6 +10781,9 @@ export function issueRoutes(
       entityId: issue.id,
       details: {
         ...updateFields,
+        ...(implicitStarterAssigneeUserId && issue.assigneeUserId === implicitStarterAssigneeUserId
+          ? { assigneeUserId: implicitStarterAssigneeUserId }
+          : {}),
         identifier: issue.identifier,
         authorizationReason: issueMutationAuthorizationReason,
         changes: issueChanges,

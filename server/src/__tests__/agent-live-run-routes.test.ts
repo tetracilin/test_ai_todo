@@ -643,6 +643,49 @@ describe("agent live run routes", () => {
     });
   });
 
+  it("reads from and to without a time zone as UTC on a non-UTC server", async () => {
+    const previousTimeZone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      const res = await requestApp(
+        await createApp(),
+        (baseUrl) => request(baseUrl).get(
+          "/api/companies/company-1/heartbeat-runs"
+            + "?from=2026-04-01T09:00:00&to=2026-04-30T23:59:59",
+        ),
+      );
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", undefined, undefined, {
+        summary: false,
+        from: new Date("2026-04-01T09:00:00Z"),
+        to: new Date("2026-04-30T23:59:59Z"),
+      });
+
+      mockHeartbeatService.list.mockClear();
+      const zonedRes = await requestApp(
+        await createApp(),
+        (baseUrl) => request(baseUrl).get(
+          "/api/companies/company-1/heartbeat-runs"
+            + "?from=2026-04-01&to=2026-04-30T23:59:59.000%2B07:00",
+        ),
+      );
+
+      expect(zonedRes.status, JSON.stringify(zonedRes.body)).toBe(200);
+      expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", undefined, undefined, {
+        summary: false,
+        from: new Date("2026-04-01T00:00:00.000Z"),
+        to: new Date("2026-04-30T16:59:59.000Z"),
+      });
+    } finally {
+      if (previousTimeZone === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = previousTimeZone;
+      }
+    }
+  });
+
   it.each([
     ["status=exploded", "status"],
     ["status=succeeded,", "status"],

@@ -34,13 +34,20 @@ const mockGoalsApi = vi.hoisted(() => ({
 const mockAdaptersApi = vi.hoisted(() => ({ list: vi.fn() }));
 const mockAgentsApi = vi.hoisted(() => ({
   create: vi.fn(),
+  list: vi.fn(),
   adapterModels: vi.fn(),
   hire: vi.fn(),
   instructionsBundle: vi.fn(),
   saveInstructionsFile: vi.fn(),
   testEnvironment: vi.fn(),
 }));
-const mockCompaniesApi = vi.hoisted(() => ({ create: vi.fn() }));
+const mockCompaniesApi = vi.hoisted(() => ({ create: vi.fn(), list: vi.fn(), detachInflightList: vi.fn() }));
+const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
+const mockAuthApi = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock("../api/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/auth")>();
+  return { ...actual, authApi: { ...actual.authApi, getSession: mockAuthApi.getSession } };
+});
 
 const routerState = vi.hoisted(() => ({ pathname: "/" }));
 const dialogState = vi.hoisted(() => ({
@@ -62,6 +69,7 @@ const companyState = vi.hoisted(() => ({
 vi.mock("../api/goals", () => ({ goalsApi: mockGoalsApi }));
 vi.mock("@/api/adapters", () => ({ adaptersApi: mockAdaptersApi }));
 vi.mock("../api/companies", () => ({ companiesApi: mockCompaniesApi }));
+vi.mock("../api/access", () => ({ accessApi: mockAccessApi }));
 vi.mock("../api/agents", () => ({ agentsApi: mockAgentsApi }));
 vi.mock("../api/approvals", () => ({ approvalsApi: { create: vi.fn() } }));
 vi.mock("../api/issues", () => ({ issuesApi: { create: vi.fn() } }));
@@ -86,7 +94,7 @@ vi.mock("./AsciiArtAnimation", () => ({ AsciiArtAnimation: () => null }));
 vi.mock("./AgentCapsule", () => ({ AgentCapsule: () => null }));
 vi.mock("./FrontDoor", () => ({ FrontDoor: () => null }));
 
-const { OnboardingWizard } = await import("./OnboardingWizard");
+const { OnboardingWizard, ONBOARDING_STORAGE_KEY } = await import("./OnboardingWizard");
 
 /** The mission step renders this heading; the agent step renders this input. */
 function currentStep(): "mission" | "agent" | "closed" | "other" {
@@ -118,6 +126,14 @@ function setControlledValue(el: HTMLTextAreaElement | HTMLInputElement, value: s
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+const boardAccess = (role: string, ...companyIds: string[]) => ({
+  user: null, userId: "user-1", isInstanceAdmin: false, companyIds, source: "session", keyId: null,
+  memberships: companyIds.map((companyId) => ({ companyId, membershipRole: role, status: "active" })),
+});
+const savedDraftAtAgentStep = JSON.stringify({
+  step: 3, companyName: "Acme", companyGoal: "Ship the thing", createdCompanyId: "company-1", agentName: "Chief of staff",
+});
+
 const COMPANY_GOAL = {
   id: "goal-1",
   companyId: "company-1",
@@ -137,6 +153,10 @@ describe("OnboardingWizard — which step it lands on", () => {
   let root: Root | null = null;
 
   async function render() {
+    queryClient.setQueryData(queryKeys.auth.session, {
+      session: { id: "session-1", userId: "user-1" },
+      user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
+    });
     root = createRoot(container);
     await act(async () => {
       root!.render(
@@ -182,6 +202,15 @@ describe("OnboardingWizard — which step it lands on", () => {
     dialogState.onboardingRouteDismissed = false;
     mockAdaptersApi.list.mockResolvedValue([]);
     mockGoalsApi.list.mockResolvedValue([]);
+    mockAgentsApi.list.mockResolvedValue([]);
+    mockCompaniesApi.list.mockResolvedValue([
+      { id: "company-1", name: "Acme", issuePrefix: "PC1" },
+      { id: "company-2", name: "Globex", issuePrefix: "PC2" },
+    ]);
+    mockAuthApi.getSession.mockResolvedValue({
+      session: { id: "session-1", userId: "user-1" }, user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
+    });
+    mockAccessApi.getCurrentBoardAccess.mockResolvedValue(boardAccess("owner", "company-1", "company-2"));
     mockAgentsApi.adapterModels.mockResolvedValue([]);
     mockAgentsApi.hire.mockResolvedValue({ agent: { id: "agent-1" }, approval: null });
     mockAgentsApi.instructionsBundle.mockResolvedValue({ entryFile: "AGENTS.md" });
@@ -808,6 +837,8 @@ describe("OnboardingWizard — which step it lands on", () => {
       // `reset()` clears the mission field; leaving the marker set would make
       // the second run believe a mission it no longer holds was already
       // fetched — and hire the agent without it, exactly as before this fix.
+      // A complete company (it has a lead agent) closes as before.
+      mockAgentsApi.list.mockResolvedValue([{ id: "lead-1", name: "Lead", metadata: null }]);
       await openOnAgentStep();
 
       const close = [...document.body.querySelectorAll("button")].find((b) =>
@@ -866,6 +897,144 @@ describe("OnboardingWizard — which step it lands on", () => {
         '[aria-label="Step 1"]',
       ) as HTMLButtonElement | null;
       expect(nameSegment?.disabled).toBe(true);
+    });
+  });
+
+  describe("a company without its chief of staff", () => {
+    async function click(el: Element) { await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true }))); }
+    function buttonByText(text: string) { return [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) ?? null; }
+    function closeButton() { return [...document.body.querySelectorAll("button")].find((b) => b.querySelector(".sr-only")?.textContent?.includes("Close")) ?? null; }
+    async function openForAgentlessCompany(companyId = "company-1", expectAgentStep = true) {
+      dialogState.onboardingOpen = true;
+      dialogState.onboardingOptions = { companyId, initialStep: ONBOARDING_AGENT_STEP };
+      await render();
+      await settle();
+      if (expectAgentStep) expect(currentStep()).toBe("agent");
+    }
+    it("refuses to close while the saved company still needs its chief of staff, and built-ins do not count", async () => {
+      mockAgentsApi.list.mockResolvedValue([
+        { id: "builtin-1", name: "Briefs", metadata: { paperclipBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] } } },
+      ]);
+      await openForAgentlessCompany();
+      await click(closeButton()!);
+      await settle();
+      expect(dialogState.closeOnboarding).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("still needs its chief of staff");
+      const cont = buttonByText("Continue setup");
+      expect(cont).not.toBeNull();
+      await click(cont!);
+      await settle();
+      expect(currentStep()).toBe("agent");
+    });
+    it("closes as before for a company that already has its lead agent", async () => {
+      mockAgentsApi.list.mockResolvedValue([{ id: "lead-1", name: "Lead", metadata: null }]);
+      await openForAgentlessCompany();
+      await click(closeButton()!);
+      await settle();
+      expect(dialogState.closeOnboarding).toHaveBeenCalled();
+      expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
+    });
+    it("resumes the lead agent step for the same company after a reload, without a second company", async () => {
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, savedDraftAtAgentStep);
+      routerState.pathname = "/onboarding";
+      mockGoalsApi.list.mockResolvedValue([COMPANY_GOAL]);
+      await render();
+      await settle();
+      expect(currentStep()).toBe("agent");
+      await click(buttonByText("Next")!);
+      await settle();
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(mockCompaniesApi.create).not.toHaveBeenCalled();
+      expect(mockAgentsApi.hire).toHaveBeenCalledWith("company-1", expect.objectContaining({ role: "ceo" }));
+    });
+    it("tells someone who cannot create agents who can finish, and lets them close", async () => {
+      mockAccessApi.getCurrentBoardAccess.mockResolvedValue(boardAccess("viewer", "company-1"));
+      await openForAgentlessCompany("company-1", false);
+      expect(document.body.textContent).toContain("still needs its chief of staff");
+      expect(document.body.textContent).toContain("owner or admin");
+      expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
+      await click(buttonByText("Close")!);
+      await settle();
+      expect(dialogState.closeOnboarding).toHaveBeenCalled();
+    });
+    it("refuses to close while the company is being created, then resumes at the agent step", async () => {
+      let resolveCreate: (c: { id: string; issuePrefix: string }) => void = () => {};
+      mockCompaniesApi.create.mockReturnValue(new Promise((r) => { resolveCreate = r; }));
+      mockGoalsApi.create.mockResolvedValue({ id: "goal-1" });
+      routerState.pathname = "/onboarding";
+      await render();
+      await settle();
+      setControlledValue(document.body.querySelector("input")! as HTMLInputElement, "Initech");
+      await settle();
+      await click(buttonByText("Next")!);
+      await settle();
+      setControlledValue(missionTextarea()!, "Initech's mission");
+      await settle();
+      await click(confirmMissionButton()!);
+      await click(closeButton()!);
+      await settle();
+      expect(dialogState.closeOnboarding).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("still needs its chief of staff");
+      await act(async () => resolveCreate({ id: "company-1", issuePrefix: "PC1" }));
+      await settle();
+      await click(buttonByText("Continue setup")!);
+      await settle();
+      expect(mockCompaniesApi.create).toHaveBeenCalledTimes(1);
+      expect(currentStep()).toBe("agent");
+    });
+    it("starts a new company from Add company instead of resuming the saved draft", async () => {
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, savedDraftAtAgentStep);
+      dialogState.onboardingOpen = true;
+      dialogState.onboardingOptions = { initialStep: 1 };
+      mockAccessApi.getCurrentBoardAccess.mockResolvedValue(boardAccess("owner", "company-3"));
+      mockCompaniesApi.create.mockResolvedValue({ id: "company-3", issuePrefix: "PC3" });
+      mockGoalsApi.create.mockResolvedValue({ id: "goal-3" });
+      await render();
+      await settle();
+      expect(document.body.textContent).toContain("Name your organization");
+      const nameInput = document.body.querySelector("input")! as HTMLInputElement;
+      expect(nameInput.value).toBe("");
+      setControlledValue(nameInput, "Initech");
+      await settle();
+      await click(buttonByText("Next")!);
+      await settle();
+      setControlledValue(missionTextarea()!, "Initech's mission");
+      await settle();
+      await click(confirmMissionButton()!);
+      await settle();
+      expect(mockCompaniesApi.create).toHaveBeenCalledWith({ name: "Initech" });
+      expect(mockGoalsApi.create).toHaveBeenCalledWith("company-3", expect.objectContaining({ title: "Initech's mission" }));
+      expect(currentStep()).toBe("agent");
+    });
+    it("starts a new company from an open with no step instead of the saved agent step", async () => {
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, savedDraftAtAgentStep);
+      dialogState.onboardingOpen = true;
+      dialogState.onboardingOptions = {};
+      await render();
+      await settle();
+      expect(currentStep()).toBe("other");
+      expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
+      expect(JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY)!).createdCompanyId).toBeNull();
+    });
+    it("moves focus to Continue setup and blocks the form and shortcuts behind the notice", async () => {
+      mockAgentsApi.list.mockResolvedValue([]);
+      await openForAgentlessCompany();
+      await click(closeButton()!);
+      await settle();
+      expect(document.activeElement?.textContent).toContain("Continue setup");
+      expect(document.body.querySelector("[inert]")).not.toBeNull();
+      const surface = document.body.querySelector(".fixed.inset-0.z-50.flex")!;
+      await act(async () => {
+        surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      });
+      await settle();
+      expect(currentStep()).toBe("agent");
+      expect(mockAgentsApi.hire).not.toHaveBeenCalled();
+      await click(buttonByText("Continue setup")!);
+      await settle();
+      expect(document.body.querySelector("[inert]")).toBeNull();
+      expect(currentStep()).toBe("agent");
     });
   });
 });

@@ -2497,6 +2497,13 @@ export {
 } from "./validators/scheduling.js";
 
 export {
+  manualEstimateRangeSchema,
+  upsertEffortActualSchema,
+  type ManualEstimateRange,
+  type UpsertEffortActual,
+} from "./validators/task-estimates.js";
+
+export {
   environmentCustomImageTemplateKindSchema,
   environmentCustomImageTemplateStatusSchema,
   environmentCustomImageSetupSessionStatusSchema,
