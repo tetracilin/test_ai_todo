@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessApi } from "@/api/access";
@@ -7,7 +8,10 @@ import { healthApi } from "@/api/health";
 import { queryKeys } from "@/lib/queryKeys";
 import { BootstrapPendingPage } from "@/components/BootstrapPendingPage";
 import { PaperclipLoading } from "@/components/AnimatedPaperclipIcon";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useCompany } from "@/context/CompanyContext";
+import { useDialogActions } from "@/context/DialogContext";
 
 function NoBoardAccessPage() {
   return (
@@ -21,6 +25,40 @@ function NoBoardAccessPage() {
         <p className="mt-2 text-sm text-muted-foreground">
           Use a company invite or sign in with an account that already belongs to this org.
         </p>
+      </Card>
+    </div>
+  );
+}
+
+/** Shown instead of `NoBoardAccessPage` when the server lets a signed-in person create a company. */
+function CreateFirstCompanyPage() {
+  const { openOnboarding } = useDialogActions();
+  const { companies } = useCompany();
+  const queryClient = useQueryClient();
+  const hasCompany = companies.length > 0;
+
+  // Two answers from before the company are wrong now, and the setup does not ask again: the
+  // access answer keeps the person on this page, and the refused adapter list makes the last
+  // setup step offer adapters that the server does not accept.
+  useEffect(() => {
+    if (!hasCompany) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.access.currentBoardAccess });
+    void queryClient.resetQueries({ queryKey: queryKeys.adapters.all });
+  }, [hasCompany, queryClient]);
+
+  return (
+    <div className="mx-auto max-w-xl py-10">
+      <Card className="block p-6">
+        <h1 className="text-xl font-semibold">Create your company</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          You are signed in, but you do not belong to a company yet. Create a company to start. You become its owner.
+        </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          To join a company that exists already, ask its owner for an invite link.
+        </p>
+        <Button className="mt-4" onClick={() => openOnboarding({ initialStep: 1 })}>
+          Create a company
+        </Button>
       </Card>
     </div>
   );
@@ -123,7 +161,7 @@ export function CloudAccessGate() {
     !boardAccessQuery.data?.isInstanceAdmin &&
     (boardAccessQuery.data?.companyIds.length ?? 0) === 0
   ) {
-    return <NoBoardAccessPage />;
+    return healthQuery.data?.features?.memberCompanyCreationEnabled ? <CreateFirstCompanyPage /> : <NoBoardAccessPage />;
   }
 
   return <Outlet />;

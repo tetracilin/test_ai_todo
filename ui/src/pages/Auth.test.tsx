@@ -5,12 +5,12 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { queryKeys } from "../lib/queryKeys";
 import { AuthPage } from "./Auth";
 
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const healthGetMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/auth", () => ({
   authApi: {
@@ -19,6 +19,8 @@ vi.mock("../api/auth", () => ({
     signUpEmail: (input: unknown) => signUpEmailMock(input),
   },
 }));
+
+vi.mock("../api/health", () => ({ healthApi: { get: () => healthGetMock() } }));
 
 // The ASCII art animation drives a canvas/requestAnimationFrame loop that adds
 // nothing to these assertions, so stub it out.
@@ -86,6 +88,7 @@ describe("AuthPage", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     getSessionMock.mockResolvedValue(null);
+    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated" });
     signInEmailMock.mockResolvedValue(undefined);
     signUpEmailMock.mockResolvedValue(undefined);
   });
@@ -172,6 +175,66 @@ describe("AuthPage", () => {
     });
   });
 
+  async function openSignUp() {
+    const view = await mount();
+    const createOne = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Create one");
+    await act(async () => {
+      createOne?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushReact();
+    return view;
+  }
+
+  async function submit(values: Record<string, string>) {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      for (const [name, value] of Object.entries(values)) {
+        const input = container.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => {
+      container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushReact();
+    await flushReact();
+  }
+
+  it("asks for the sign-up code only in sign-up mode and only when the server needs one", async () => {
+    const plain = await openSignUp();
+    expect(container.querySelector('input[name="signUpCode"]')).toBeNull();
+    await act(async () => plain.root.unmount());
+
+    healthGetMock.mockResolvedValue({ status: "ok", signUpCodeRequired: true });
+    const signIn = await mount();
+    expect(container.querySelector('input[name="signUpCode"]')).toBeNull();
+    await act(async () => signIn.root.unmount());
+
+    const { root } = await openSignUp();
+    expect(container.querySelector('label[for="sign-up-code"]')?.textContent).toBe("Sign-up code");
+    signUpEmailMock.mockRejectedValueOnce(new Error("This sign-up code is not correct. Check it and try again."));
+    await submit({ name: "Jane", email: "jane@example.com", password: "supersecret", signUpCode: " a-shared-code " });
+    expect(signUpEmailMock).toHaveBeenCalledWith({
+      name: "Jane",
+      email: "jane@example.com",
+      password: "supersecret",
+      signUpCode: "a-shared-code",
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("sign-up code is not correct");
+    await act(async () => root.unmount());
+  });
+
+  it("shows the field when the server asks for the code although the health request failed", async () => {
+    healthGetMock.mockRejectedValue(new Error("offline"));
+    const { root } = await openSignUp();
+    expect(container.querySelector('input[name="signUpCode"]')).toBeNull();
+    signUpEmailMock.mockRejectedValueOnce(Object.assign(new Error("Enter the code"), { code: "SIGN_UP_CODE_REQUIRED" }));
+    await submit({ name: "Jane", email: "jane@example.com", password: "supersecret" });
+    expect(container.querySelector('input[name="signUpCode"]')).not.toBeNull();
+    await act(async () => root.unmount());
+  });
+
   it("renders auth errors in an assertive alert region referenced by the inputs", async () => {
     const { root } = await mount();
 
@@ -215,12 +278,9 @@ describe("AuthPage", () => {
     });
   });
 
-  it("invalidates anonymous health metadata after sign-in", async () => {
-    const { root, queryClient } = await mount();
-    queryClient.setQueryData(queryKeys.health, {
-      status: "ok",
-      deploymentMode: "authenticated",
-    });
+  it("loads the health metadata again after sign-in, because the anonymous answer is shorter", async () => {
+    const { root } = await mount();
+    expect(healthGetMock).toHaveBeenCalledTimes(1);
 
     const inputValueSetter = Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -247,7 +307,7 @@ describe("AuthPage", () => {
       email: "jane@example.com",
       password: "supersecret",
     });
-    expect(queryClient.getQueryState(queryKeys.health)?.isInvalidated).toBe(true);
+    expect(healthGetMock).toHaveBeenCalledTimes(2);
 
     await act(async () => {
       root.unmount();

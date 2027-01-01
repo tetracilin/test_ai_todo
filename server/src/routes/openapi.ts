@@ -1269,6 +1269,11 @@ registry.registerPath({
       }).strict().optional(),
       bootstrapStatus: z.enum(["ready", "bootstrap_pending"]).optional(),
       bootstrapInviteActive: z.boolean().optional(),
+      signUpCodeRequired: z.literal(true).optional(),
+      features: z.object({
+        companyDeletionEnabled: z.boolean(),
+        memberCompanyCreationEnabled: z.literal(true).optional(),
+      }).optional(),
       databaseBackup: z.object({
         enabled: z.boolean(),
         status: z.enum(["ok", "warning"]),

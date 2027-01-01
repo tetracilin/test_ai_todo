@@ -807,6 +807,7 @@ export async function startServer(): Promise<StartedServer> {
     authPublicBaseUrl: config.authPublicBaseUrl,
     authReady,
     companyDeletionEnabled: config.companyDeletionEnabled,
+    signUpCodeRequired: Boolean(config.authSignUpCode),
     pluginMigrationDb: pluginMigrationDb as any,
     betterAuthHandler,
     resolveSession,
