@@ -91,11 +91,13 @@ vi.mock("./MarkdownEditor", async () => {
   const React = await import("react");
 
   return {
-    MarkdownEditor: ({ value, onChange, placeholder, contentClassName }: {
+    MarkdownEditor: ({ value, onChange, placeholder, contentClassName, mentions, imageUploadHandler }: {
       value: string;
       onChange?: (value: string) => void;
       placeholder?: string;
       contentClassName?: string;
+      mentions?: unknown[];
+      imageUploadHandler?: unknown;
     }) => {
       React.useEffect(() => {
         if (!markdownEditorMockState.emitMountEmptyChange) return;
@@ -103,7 +105,7 @@ vi.mock("./MarkdownEditor", async () => {
       }, []);
 
       return (
-        <div className={contentClassName} data-testid="markdown-editor">
+        <div className={contentClassName} data-testid="markdown-editor" data-mentions={mentions?.length ?? 0} data-upload={String(Boolean(imageUploadHandler))}>
           {value || placeholder || ""}
         </div>
       );
@@ -479,7 +481,7 @@ describe("IssueDocumentsSection", () => {
     queryClient.clear();
   });
 
-  it("opens a document in a three-area pop-over panel and returns focus on close", async () => {
+  it("opens a document in a docked side panel without modal behaviour and returns focus on close", async () => {
     const issue = createIssue();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     mockIssuesApi.listDocuments.mockResolvedValue([createIssueDocument({ key: "plan", body: "Plan body text" })]);
@@ -506,16 +508,18 @@ describe("IssueDocumentsSection", () => {
 
     const panel = document.querySelector('[data-testid="document-popover-panel"]') as HTMLElement;
     expect(panel).not.toBeNull();
-    expect(panel.getAttribute("role")).toBe("dialog");
-    expect(panel.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(panel.getAttribute("role")).toBeNull();
+    expect(panel.getAttribute("aria-modal")).toBeNull();
     expect(panel.querySelector('[data-testid="document-panel-file-tree"]')).not.toBeNull();
-    expect(panel.querySelector('[data-testid="document-panel-chat"]')).not.toBeNull();
-    const edit = panel.querySelector('[data-testid="document-panel-edit"]') as HTMLElement;
-    expect(edit.className).toContain("md:basis-3/4");
-    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(panel.querySelector('[data-testid="document-panel-chat"]')).toBeNull();
+    expect(panel.querySelector('[data-testid="document-panel-edit"]')).not.toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(panel.contains(document.activeElement)).toBe(false);
 
+    const inside = panel.querySelector('[aria-label="Close document panel"]') as HTMLElement;
     await act(async () => {
-      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      inside.focus();
+      inside.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     await flush();
     await flush();
@@ -525,6 +529,81 @@ describe("IssueDocumentsSection", () => {
     await act(async () => {
       root.unmount();
     });
+    queryClient.clear();
+  });
+
+  it("opens a document row in a filled tab and adds a second document as a second tab", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const plan = createIssueDocument({ id: "document-plan", key: "plan", title: "Plan", body: "Plan body text" });
+    const notes = createIssueDocument({ id: "document-notes", key: "notes", title: "Notes", body: "Notes body text" });
+    mockIssuesApi.listDocuments.mockResolvedValue([plan, notes]);
+    mockIssuesApi.getDocument.mockImplementation(async (_id: string, key: string) => (key === "notes" ? notes : plan));
+    const root = createRoot(container);
+    await act(async () => { root.render(<QueryClientProvider client={queryClient}><IssueDocumentsSection issue={createIssue()} canDeleteDocuments={false} /></QueryClientProvider>); });
+    await flush(); await flush();
+    const openRow = (key: string) => container.querySelector(`button[aria-label="Open ${key} document in panel"]`) as HTMLButtonElement;
+    const tabs = () => [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
+    await act(async () => { openRow("plan").click(); }); await flush(); await flush();
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan"]);
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Plan body text");
+    await act(async () => { openRow("notes").click(); }); await flush(); await flush();
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan", "Notes"]);
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Notes body text");
+    await act(async () => { root.unmount(); });
+    queryClient.clear();
+  });
+
+  it("ignores an attachment request from another issue and opens a matching one once", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    mockIssuesApi.listDocuments.mockResolvedValue([createIssueDocument({ id: "document-plan", key: "plan", title: "Plan", body: "Plan body text" })]);
+    const attachment = { id: "attachment-1", originalFilename: "Report.docx", contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", contentPath: "/api/attachments/attachment-1/content" };
+    const request = { issueId: "issue-1", attachment, token: 1 };
+    const onConsumed = vi.fn();
+    const root = createRoot(container);
+    const render = (issueId: string, attachmentToOpen: ComponentProps<typeof IssueDocumentsSection>["attachmentToOpen"]) => root.render(
+      <QueryClientProvider client={queryClient}>
+        <IssueDocumentsSection issue={{ ...createIssue(), id: issueId }} canDeleteDocuments={false} attachmentToOpen={attachmentToOpen} onAttachmentToOpenConsumed={onConsumed} />
+      </QueryClientProvider>,
+    );
+    await act(async () => { render("issue-2", request); });
+    await flush(); await flush();
+    expect(document.querySelector('[data-testid="document-panel-edit"]')).toBeNull();
+    expect(onConsumed).not.toHaveBeenCalled();
+    await act(async () => { render("issue-1", request); });
+    await flush(); await flush();
+    const tabs = [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Report.docx"]);
+    expect(onConsumed).toHaveBeenCalledTimes(1);
+    await act(async () => { root.unmount(); });
+    queryClient.clear();
+  });
+
+  it("loads a case document in the panel through its subject and keeps mentions and image upload on a new document tab", async () => {
+    const caseDoc = createIssueDocument({ id: "case-document-1", issueId: "case-1", key: "body", title: "Body", body: "Case panel body" });
+    const getDocument = vi.fn().mockResolvedValue(caseDoc);
+    const subject = {
+      id: "case-1", documentsQueryKey: ["cases", "documents", "case-1"], idleDocumentRevisionsQueryKey: ["cases", "revisions", "case-1", "__idle__"],
+      documentRevisionsQueryKey: (key: string) => ["cases", "revisions", "case-1", key], listDocuments: vi.fn().mockResolvedValue([caseDoc]),
+      listDocumentRevisions: vi.fn().mockResolvedValue([]), getDocument, upsertDocument: vi.fn().mockResolvedValue(caseDoc),
+      hideSystemDocuments: false, legacyPlanDocument: null, annotations: null,
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRoot(container);
+    await act(async () => { root.render(<QueryClientProvider client={queryClient}><IssueDocumentsSection subject={subject} canDeleteDocuments={false} mentions={[{ id: "u1", name: "User" }]} imageUploadHandler={vi.fn().mockResolvedValue("https://example.test/a.png")} /></QueryClientProvider>); });
+    await flush(); await flush();
+    await act(async () => { (container.querySelector('button[aria-label="Open body document in panel"]') as HTMLButtonElement).click(); });
+    await flush(); await flush(); await flush();
+    expect(getDocument).toHaveBeenCalledWith("body");
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Case panel body");
+    expect(mockIssuesApi.listDocuments).not.toHaveBeenCalled();
+    const newButton = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("New document")) as HTMLButtonElement;
+    await act(async () => { newButton.click(); });
+    await flush();
+    const editor = document.querySelector('[data-testid="document-panel-edit"] .mt-3:not([hidden]) [data-testid="markdown-editor"]');
+    expect(editor?.getAttribute("data-mentions")).toBe("1");
+    expect(editor?.getAttribute("data-upload")).toBe("true");
+    await act(async () => { root.unmount(); });
     queryClient.clear();
   });
 

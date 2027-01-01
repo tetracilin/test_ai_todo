@@ -13,7 +13,7 @@ import {
   type WatchdogDecisionInput,
 } from "../api/heartbeats";
 import { useToastActions } from "../context/ToastContext";
-import { cn, formatTokens, relativeTime, visibleRunCostUsd } from "../lib/utils";
+import { cn, formatTokens, relativeTime, usageNumber, visibleRunCostUsd } from "../lib/utils";
 import { queryKeys } from "../lib/queryKeys";
 import { keepPreviousDataForSameQueryTail } from "../lib/query-placeholder-data";
 import { describeRunRetryState } from "../lib/runRetryState";
@@ -206,15 +206,6 @@ function modelProfileTitle(summary: ModelProfileSummary) {
 
 function readNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]) {
-  if (!usage) return 0;
-  for (const key of keys) {
-    const value = readNumber(usage[key]);
-    if (value !== null) return value;
-  }
-  return 0;
 }
 
 function formatDuration(start: string | Date | null | undefined, end: string | Date | null | undefined) {

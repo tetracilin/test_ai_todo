@@ -44,7 +44,11 @@ vi.mock("../services/artifacts.js", () => ({
 
 const { wopiRoutes } = await import("../routes/wopi.js");
 
-function setup(now: () => number = Date.now, signedInAs?: Express.Request["actor"]) {
+function setup(
+  now: () => number = Date.now,
+  signedInAs?: Express.Request["actor"],
+  options: { trustedOrigins?: string[] } = {},
+) {
   const store = createWopiSessionStore({ now });
   const session = store.create({
     companyId: "company-a",
@@ -73,7 +77,7 @@ function setup(now: () => number = Date.now, signedInAs?: Express.Request["actor
       next();
     });
   }
-  app.use("/api", wopiRoutes(db, {} as StorageService, store));
+  app.use("/api", wopiRoutes(db, {} as StorageService, store, options));
   app.get("/api/other", (_req, res) => void res.json({ ok: true }));
   app.use(errorHandler);
   const call = (method: "get" | "post", path: string, token = session.token) =>
@@ -155,6 +159,55 @@ describe("Office editor callbacks", () => {
     state.loginEndsAt = new Date(Date.now() + 1000);
     state.role = "member";
     expect((await call("get", file)).status).toBe(401);
+  });
+
+  async function openEditorAndReadFileInfo(trustedOrigins: string[], headers: Record<string, string> = {}) {
+    const { app } = setup(
+      Date.now,
+      { type: "board", userId: "user-1", sessionId: "login-1", companyIds: ["company-a"], source: "session" },
+      { trustedOrigins },
+    );
+    const open = request(app)
+      .post("/api/companies/company-a/artifacts/artifact-a/editor-sessions")
+      .send({ versionName: "Review" });
+    for (const [name, value] of Object.entries(headers)) open.set(name, value);
+    const opened = await open;
+    const token = opened.body.formParameters?.access_token as string | undefined;
+    const info = token
+      ? await request(app).get("/api/wopi/files/artifact-a").query({ access_token: token }).set("Authorization", `Bearer ${token}`)
+      : null;
+    return { opened, info };
+  }
+
+  it("tells the editor the trusted origin of the page that opened the file", async () => {
+    const direct = await openEditorAndReadFileInfo(["https://app.example.test"], { Origin: "https://app.example.test" });
+    expect(direct.opened.status).toBe(201);
+    expect(direct.info!.status).toBe(200);
+    expect(direct.info!.body.PostMessageOrigin).toBe("https://app.example.test");
+
+    const viaReferer = await openEditorAndReadFileInfo(["https://app.example.test"], {
+      Referer: "https://app.example.test/companies/company-a/artifacts/artifact-a?tab=edit",
+    });
+    expect(viaReferer.opened.status).toBe(201);
+    expect(viaReferer.info!.body.PostMessageOrigin).toBe("https://app.example.test");
+  });
+
+  it("ignores an unknown or wildcard origin and still opens the editor", async () => {
+    const unknown = await openEditorAndReadFileInfo(["https://app.example.test"], { Origin: "https://evil.example.test" });
+    expect(unknown.opened.status).toBe(201);
+    expect(unknown.info!.status).toBe(200);
+    expect(unknown.info!.body).not.toHaveProperty("PostMessageOrigin");
+
+    const wildcard = await openEditorAndReadFileInfo(["*"], { Origin: "https://app.example.test" });
+    expect(wildcard.opened.status).toBe(201);
+    expect(wildcard.info!.body).not.toHaveProperty("PostMessageOrigin");
+  });
+
+  it("leaves PostMessageOrigin out when the page sends no origin", async () => {
+    const { opened, info } = await openEditorAndReadFileInfo(["https://app.example.test"]);
+    expect(opened.status).toBe(201);
+    expect(info!.status).toBe(200);
+    expect(info!.body).not.toHaveProperty("PostMessageOrigin");
   });
 
   it("opens a file only for a person with a login session", async () => {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
 import {
   buildAgentParams,
-  buildRecordedPromptForTest,
+  buildRecordedPrompt,
   execute,
   resolveClaimedApiKeyPath,
   resolveSessionKey,
@@ -278,9 +278,9 @@ describe("buildAgentParams", () => {
   });
 });
 
-describe("buildRecordedPromptForTest", () => {
+describe("buildRecordedPrompt", () => {
   it("joins the template message and wake text and counts each part", () => {
-    const { prompt, promptMetrics } = buildRecordedPromptForTest({
+    const { prompt, promptMetrics } = buildRecordedPrompt({
       templateMessage: "Do the thing",
       wakeText: "wake body",
     });
@@ -294,7 +294,7 @@ describe("buildRecordedPromptForTest", () => {
   });
 
   it("records the wake text alone when there is no template message", () => {
-    const { prompt, promptMetrics } = buildRecordedPromptForTest({
+    const { prompt, promptMetrics } = buildRecordedPrompt({
       templateMessage: null,
       wakeText: "wake body",
     });

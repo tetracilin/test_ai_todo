@@ -33,6 +33,7 @@ describe("instance settings service", () => {
       enableConferenceRoomChat: false,
       enableTaskChatRedesign: false,
       enableClassicTaskInterface: false,
+      enableTaskEstimates: false,
       enableExternalObjects: false,
       enableSmokeLab: false,
       enablePipelines: false,

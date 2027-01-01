@@ -9,6 +9,7 @@ import {
 } from "@paperclipai/shared";
 import { unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
+import { activeLoginExpiry } from "../services/wopi-access.js";
 
 async function loadCurrentUserProfile(db: Db, userId: string) {
   const user = await db
@@ -43,10 +44,15 @@ export function authRoutes(db: Db) {
     }
 
     const user = await loadCurrentUserProfile(db, req.actor.userId);
+    const loginSessionId = req.actor.sessionId;
+    const loginExpiresAt = loginSessionId
+      ? await activeLoginExpiry(db, loginSessionId, req.actor.userId)
+      : null;
     res.json(authSessionSchema.parse({
       session: {
         id: `paperclip:${req.actor.source ?? "none"}:${req.actor.userId}`,
         userId: req.actor.userId,
+        ...(loginExpiresAt ? { expiresAt: loginExpiresAt } : {}),
       },
       user,
     }));
