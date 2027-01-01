@@ -1,6 +1,6 @@
 # Hướng dẫn nhanh cho kỹ sư hiện trường (WP-0)
 
-> **English header.** One-page Vietnamese quickstart for a newly linked field engineer: link the chat account, send a first job order or photo, and ask for a brief (not available yet) — about five minutes.
+> **English header.** One-page Vietnamese quickstart for a newly linked field engineer: link the chat account, send a first job order, and ask for a brief (not available yet) — about five minutes. It also says what to do with site photos today: keep them in the Issue or give them to the PM.
 > Every Vietnamese phrase quoted below comes from `packages/shared/src/wp0-phrases.ts` (`WP0_VERB_PHRASES` and `renderWp0HelpMessage()`); the operator runbook is [`WP0-OPERATIONS.md`](WP0-OPERATIONS.md).
 
 Bạn chỉ cần làm ba bước dưới đây. Mỗi bước khoảng một đến hai phút.
@@ -18,7 +18,7 @@ Nhắn tin trực tiếp (DM) cho bot Paperclip trên Discord. Cách đang dùng
 - **Chuyển tiếp tin nhắn việc mới có chữ** cho bot: bot tự đọc và tạo Issue, rồi nhắn lại mã Issue, tiêu đề và link.
 - Hoặc tự gõ: gõ `ghi nhận:` rồi viết nội dung việc trên cùng dòng, hay gõ `ghi nhận` rồi xuống dòng ghi nội dung việc.
 
-Ảnh hiện trường gửi kèm theo một trong hai cách trên được ghi lại. Gửi ảnh không kèm chữ thì bot chưa tự tạo Issue — bạn hãy gửi thêm nội dung việc.
+**Ảnh hiện trường hiện chưa được lưu.** Nếu bạn gửi ảnh kèm theo một trong hai cách trên, bot chỉ ghi **tên tệp ảnh** vào mô tả Issue; bản thân ảnh không được lưu lại. Hãy tự tải ảnh lên Issue trong Paperclip, hoặc đưa ảnh cho PM. Gửi ảnh không kèm chữ thì bot chưa tự tạo Issue — bạn hãy gửi thêm nội dung việc.
 
 ## 3. Hỏi tóm tắt công việc
 
