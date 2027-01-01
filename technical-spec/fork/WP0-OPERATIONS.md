@@ -52,7 +52,7 @@ Never print a bot token, bridge token, link code, or MinIO key into a shared cha
 | 9 | Cards stop mirroring to Teable | [Teable outage during PC-005 sync](#9-teable-outage-during-pc-005-sync) | System (backoff) | No effect — mirroring is not the wedge metric |
 | 10 | No digest, or a digest-failure alert | [Digest alert response](#10-digest-alert-response) | Maintainer (manual send) | Affects the PM-engagement signal, not the band |
 | 11 | Leaked/expired token, scheduled rotation | [Secrets rotation](#11-secrets-rotation) | Maintainer | Discount the planned window |
-| 12 | Any outage longer than 15 minutes | [Downtime rule](#12-downtime-rule-op-ac9) | System notifies and the engineer waits — only once inbound persistence is verified live | Logged and discounted (segment split, §1) |
+| 12 | Any outage longer than 15 minutes | [Downtime rule](#12-downtime-rule-op-ac9) | System notifies and the engineer waits — only once inbound persistence is verified live | Logged and discounted (`exclude` window, §1) |
 | 13 | Bot cannot take it at all | [Manual fallback — hand it to the PM](#13-manual-fallback--hand-it-to-the-pm) | Engineer → PM | Counts as `manual` in the ratio |
 | 14 | WhatsApp rows | [Deferred](#14-deferred--whatsapp-rows-later-work-package) | — | Out of pilot scope |
 
@@ -78,32 +78,32 @@ outage is **what to exclude from the measurement window**.
 - Bands: **≥80% pass · 50–79% iterate one more week · <50% after one week = abort** and run
   the post-pilot channel comparison. Source of truth: the `metrics:` map in `backlog.md`.
 - **Minimum n = 15 evidence items.** Below 15, extend the window; do not call the band.
-- **Downtime is discounted, not averaged in — and the shipped query has no exclusion
-  parameter, so there is exactly one way to do it.** `getWedgeMetric()` takes a single
-  inclusive `from`/`to` range (`server/src/services/evidence-provenance.ts`); it cannot
-  subtract an interval. Discount by **splitting the window, not by editing numbers**:
+- **Downtime is discounted, not averaged in — one API call does it.** Ask the server for
+  the band with every downtime window logged in §12 passed as `exclude`:
 
-  1. Take the pilot window and cut out every downtime interval logged in §12. What is left
-     is a list of contiguous **uptime segments**.
-  2. Run `getWedgeMetric({ companyId, from, to })` once per segment.
-  3. Sum **all three** counts each row carries, across the segments: `botCount`,
-     `manualCount`, and `otherCount`.
-  4. Call `callEvidenceWedgeBand(botTotal, manualTotal, otherTotal)` on those three sums —
-     exported from the same module, and it takes three arguments. **Never re-derive the
-     band or the n≥15 floor by hand**; that function is the band call, and it is what makes
-     the result reproducible between two operators.
+  ```sh
+  curl -fsS -H "Authorization: Bearer $BOARD_TOKEN" \
+    "$PAPERCLIP_URL/api/companies/$COMPANY_ID/evidence/wedge-metric?from=<ISO>&to=<ISO>&groupBy=company&exclude=<start>/<end>&exclude=<start>/<end>"
+  ```
 
-     `otherTotal` is normally 0, and dropping it looks harmless right up to the day it is
-     not: the third argument defaults to 0, so a two-argument call is accepted silently,
-     shrinks the denominator, and inflates the ratio toward `pass` — the unsafe direction,
-     and enough to lift a real n≥15 sample back over the `extend_window` floor it should
-     have fallen under. Pass it even when it is zero.
+  - `GET /api/companies/:companyId/evidence/wedge-metric` is **board-only** (a board
+    session or board API key with access to the company; an agent key gets 403).
+  - `from` / `to` bound the pilot window, both ends **inclusive**. `groupBy` is `company`
+    (default), `engineer`, or `work_package`.
+  - `exclude=<start>/<end>` is one logged downtime window, both ends **inclusive**; repeat
+    the parameter once per window. A filing act inside any `exclude` window is in no count
+    and in no sample size, and the band is still called on the three remaining counts, so
+    an excluded window can only shrink n — it never raises the ratio.
+  - The answer is the metric rows: `botCount`, `manualCount`, `systemCount`, `otherCount`,
+    `sampleSize`, `ratio`, and the `band` from `callEvidenceWedgeBand`. **Never re-derive
+    the band or the n≥15 floor by hand**; that function is the band call, and it is what
+    makes the result reproducible between two operators. A non-zero `otherCount` is a
+    finding in its own right (see above); name the writer in the incident note.
 
   Nothing else counts as discounting. Do not hand-subtract items you believe fell in a
   window, and do not eyeball the ratio: an unlogged outage silently depresses the ratio and
   can turn a passing pilot into a false abort, and a hand-adjusted one is not a measurement
-  at all. (A one-call `excludeWindows` input would make this mechanical — filed as a
-  follow-up on the PC-011 lane, not available today.)
+  at all.
 - Op AC7's ≥90% card-matching bar separates "the verbs failed" from "the channel failed".
   When you triage an incident, record which of the two it was; that distinction is what the
   50–79% iterate band is diagnosed with.
@@ -346,7 +346,7 @@ handed. **The ratio alone cannot detect this failure mode.**
 So:
 
 - Do **not** log it as a downtime window (§12) — discounting a window it never entered
-  changes nothing and corrupts the segment split in §1.
+  changes nothing and corrupts the band call in §1.
 - **Do** record every §6 incident in the mis-file / capture-failure tally that op AC7
   already requires ("the live mis-file rate is tracked so a 50–79% band outcome can be
   diagnosed as a channel problem vs an accuracy problem"). One row per failed capture:
@@ -667,13 +667,13 @@ One rule, applied to every section above.
    | Date | Start | End | Surface (§) | Engineers affected | Captures persisted? | Runbook section |
    | --- | --- | --- | --- | --- | --- | --- |
 
-4. **The band call discounts logged windows — by the segment-split recipe in §1, and only
-   by that.** The start/end columns above are not documentation; they are the cut points
-   that turn the pilot window into the uptime segments you run `getWedgeMetric()` over. A
-   window logged without an exact start and end cannot be discounted at all. Unlogged
-   downtime is indistinguishable from engineers choosing not to use the bot — which is
-   precisely the signal the pilot exists to measure. Logging is not paperwork; it is what
-   keeps the abort criterion honest.
+4. **The band call discounts logged windows — by passing them as `exclude` to the
+   wedge-metric route in §1, and only by that.** The start/end columns above are not
+   documentation; they are the `exclude=<start>/<end>` values of the one call. A window
+   logged without an exact start and end cannot be discounted at all. Unlogged downtime is
+   indistinguishable from engineers choosing not to use the bot — which is precisely the
+   signal the pilot exists to measure. Logging is not paperwork; it is what keeps the abort
+   criterion honest.
 5. On recovery, send `agent_recovered` with the replayed count, and confirm the replayed
    captures actually produced evidence rows before you call it clean.
 
@@ -743,7 +743,7 @@ What is covered by an automated test today, and what is covered only by this pag
 | Discord bridge transport contracts (link/consume/unlink, delivery ack, idempotency) | `server/src/__tests__/` Discord integration suites; `discord-bridge/src/**/*.test.ts` |
 | Staging bring-up (DB, server, Hermes, bridge health) | `deploy-staging/scripts/healthcheck.sh` |
 | Digest-failure alert fires and is seen | **Manual, pre-pilot (§3).** Op AC11 requires this end-to-end test before pilot start; there is no automated coverage. |
-| Downtime logging and band discounting | **Manual (§12).** Nothing enforces it — it is a discipline, and the band call depends on it. The discount itself is a multi-call segment split (§1); the shipped query has no window-exclusion input, and nothing checks that the operator carried all three per-segment counts (`botCount`, `manualCount`, `otherCount`) into `callEvidenceWedgeBand`. |
+| Downtime logging and band discounting | **Manual (§12) logging; the discount itself is automated.** One `GET /api/companies/{companyId}/evidence/wedge-metric` call with one `exclude=<start>/<end>` per logged window leaves those acts out of every count and out of n, called on `callEvidenceWedgeBand`. Nothing enforces that the operator logged the window, or that the start/end are exact. Covered by `server/src/__tests__/evidence-wedge-metric-routes.test.ts`. |
 | Which storage provider the pilot deployment actually runs | **Manual (§8 step 1).** No test asserts the deployed config matches this runbook; `deploy-staging/paperclip-config.json` is the fact, and it says `local_disk`. |
 | Inbound capture persistence and replay across a gateway/agent outage (op AC9) | **Not built, not covered.** No message handler or inbound store exists in `discord-bridge/src/` (§2, §4). Every "the system retries, do not resend" instruction on this page is conditional on this landing and being verified. |
 | Pending-write queue and 5-minute replay for a rejected evidence write (op AC9) | **Not built, not covered.** No retry path in `server/src/services/assets.ts` (§2, §8). |

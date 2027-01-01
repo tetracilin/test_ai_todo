@@ -6292,6 +6292,27 @@ registry.registerPath({
   },
 });
 
+// PC-011 AC3 / WP-0 op AC9: the evidence-via-chat pilot band for a time range,
+// with any number of logged downtime windows left out (`exclude=<start>/<end>`,
+// repeated; both ends inclusive). Board-only: the counts say how much of a
+// person's filing a bot did.
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/evidence/wedge-metric",
+  tags: ["issues"],
+  summary: "Read the evidence-via-chat wedge metric for a time range",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({
+      from: z.string().optional(),
+      to: z.string().optional(),
+      groupBy: z.enum(["company", "engineer", "work_package"]).optional(),
+      exclude: z.union([z.string(), z.array(z.string())]).optional(),
+    }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
 // F-010-2 (PC-010 AC1/AC4/AC6, Slice-1 append-only subset): creates one row in the company's
 // single allowlisted Teable table, links it on the card, and appends a dossier Evidence-log
 // line. 422 is the allowlist/not-configured refusal; 502/503 are upstream Teable failures.
