@@ -110,10 +110,12 @@ export function buildAiAccounts(data: AiAccountsData, viewer: AiAccountsViewer):
     });
   }
 
-  const assigned = new Set(rows.flatMap(({ row }) => row.agents.map((a) => a.id)));
+  const visibleRows = rows.filter(
+    ({ row, ownerUserId }) => row.scope === "company" || viewer.isAdmin || viewer.userId === ownerUserId,
+  );
+  const assigned = new Set(visibleRows.flatMap(({ row }) => row.agents.map((a) => a.id)));
   const unassignedAgents = agentRefs([...agentIds].filter((id) => !assigned.has(id)));
-  const accounts = rows
-    .filter(({ row, ownerUserId }) => row.scope === "company" || viewer.isAdmin || viewer.userId === ownerUserId)
+  const accounts = visibleRows
     .map(({ row }) => row)
     .sort((a, b) =>
       Number(a.authType !== "api_key") - Number(b.authType !== "api_key")

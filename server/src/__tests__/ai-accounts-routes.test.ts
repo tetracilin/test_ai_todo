@@ -113,6 +113,23 @@ describe("ai-accounts routes", () => {
     expect(res.body.unassignedAgents).toEqual([{ id: "agent-free", name: "Unassigned Agent" }]);
   });
 
+  it("keeps an agent visible as unassigned when only another member's secret covers it", async () => {
+    const base = fixture();
+    fixtures.set("company-1", {
+      ...base,
+      agents: [...base.agents, agent("agent-hidden", "Hidden Key Agent", "process")],
+      declarations: [...base.declarations,
+        { userSecretDefinitionId: "definition-hidden", targetId: "agent-hidden", configPath: "env.ANTHROPIC_API_KEY" }],
+      secrets: [...base.secrets,
+        { id: "secret-hidden", scope: "user", ownerUserId: "user-2", userSecretDefinitionId: "definition-hidden", name: "Hidden key", status: "active" }],
+    });
+    const member = await request(createApp(board("member"))).get("/api/companies/company-1/ai-accounts");
+    expect(member.status).toBe(200);
+    expect(member.body.unassignedAgents.map((a: any) => a.id)).toContain("agent-hidden");
+    const admin = await request(createApp(board("admin"))).get("/api/companies/company-1/ai-accounts");
+    expect(admin.body.unassignedAgents.map((a: any) => a.id)).not.toContain("agent-hidden");
+  });
+
   it("refuses another company's id and agent keys", async () => {
     const other = await request(createApp(board("member"))).get("/api/companies/company-2/ai-accounts");
     expect(other.status).toBe(403);
