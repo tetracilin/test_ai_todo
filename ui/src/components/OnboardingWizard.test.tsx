@@ -17,6 +17,8 @@ vi.mock("../api/auth", async (importOriginal) => {
   return { ...actual, authApi: { ...actual.authApi, getSession: mockAuthApi.getSession } };
 });
 
+const mockRouter = vi.hoisted(() => ({ pathname: "/" }));
+
 const mockDialog = vi.hoisted(() => ({
   onboardingOpen: true,
   onboardingOptions: {} as { initialStep?: number; companyId?: string },
@@ -46,6 +48,7 @@ const mockGoalsApi = vi.hoisted(() => ({
   list: vi.fn(async () => []),
 }));
 const mockAgentsApi = vi.hoisted(() => ({
+  list: vi.fn(async () => []),
   adapterModels: vi.fn(async () => [] as Array<{ id: string; label: string }>),
   testEnvironment: vi.fn(async () => ({
     adapterType: "claude_local",
@@ -57,6 +60,10 @@ const mockAgentsApi = vi.hoisted(() => ({
   instructionsBundle: vi.fn(async () => ({ entryFile: "AGENTS.md" })),
   saveInstructionsFile: vi.fn(async () => ({})),
 }));
+const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn(async () => ({
+  user: null, userId: "user-b", isInstanceAdmin: false, companyIds: ["c1"], source: "session", keyId: null,
+  memberships: [{ companyId: "c1", membershipRole: "owner", status: "active" }],
+})) }));
 const mockApprovalsApi = vi.hoisted(() => ({
   create: vi.fn(),
 }));
@@ -77,7 +84,7 @@ const mockAdapterRegistry = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  useLocation: () => ({ pathname: "/", search: "", hash: "", state: null }),
+  useLocation: () => ({ pathname: mockRouter.pathname, search: "", hash: "", state: null }),
   useNavigate: () => vi.fn(),
   useParams: () => ({}),
 }));
@@ -90,6 +97,7 @@ vi.mock("../context/CompanyContext", () => ({
 vi.mock("../api/companies", () => ({ companiesApi: mockCompaniesApi }));
 vi.mock("../api/goals", () => ({ goalsApi: mockGoalsApi }));
 vi.mock("../api/agents", () => ({ agentsApi: mockAgentsApi }));
+vi.mock("../api/access", () => ({ accessApi: mockAccessApi }));
 vi.mock("../api/approvals", () => ({ approvalsApi: mockApprovalsApi }));
 vi.mock("../api/issues", () => ({ issuesApi: mockIssuesApi }));
 vi.mock("../api/projects", () => ({ projectsApi: mockProjectsApi }));
@@ -168,6 +176,7 @@ describe("OnboardingWizard restore-gate (stale localStorage across accounts)", (
       user: { id: SESSION_USER_ID, name: "B", email: "b@example.com", image: null },
     });
     window.localStorage.clear();
+    mockRouter.pathname = "/";
     mockDialog.onboardingOpen = true;
     mockDialog.onboardingOptions = {};
     mockDialog.onboardingRouteDismissed = false;
@@ -218,6 +227,10 @@ describe("OnboardingWizard restore-gate (stale localStorage across accounts)", (
       }),
     );
     mockDialog.onboardingOptions = {};
+    // A reload of the /onboarding route restores a saved draft; an explicit
+    // dialog open with no step starts a new company instead.
+    mockRouter.pathname = "/onboarding";
+    mockDialog.onboardingOpen = false;
     mockCompany.companies = [];
     mockCompany.loading = true;
     // Deferred rather than swapped later: the gate's fetch fires on the first

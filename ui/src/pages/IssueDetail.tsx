@@ -1781,6 +1781,13 @@ export function IssueDetail() {
   const [attachmentDragActive, setAttachmentDragActive] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryIndex, setGalleryIndex] = useState(0);
+  const [attachmentToOpen, setAttachmentToOpen] = useState<{ issueId: string; attachment: IssueAttachment; token: number } | null>(null);
+  const attachmentToOpenTokenRef = useRef(0);
+  const clearAttachmentToOpen = useCallback(() => setAttachmentToOpen(null), []);
+  // A request belongs to the issue where its attachment row was clicked; never carry it to another issue.
+  useEffect(() => {
+    setAttachmentToOpen(null);
+  }, [issueId]);
   const [treeControlOpen, setTreeControlOpen] = useState(false);
   const [treeControlMode, setTreeControlMode] = useState<IssueTreeControlMode>("pause");
   const [treeControlReason, setTreeControlReason] = useState("");
@@ -5186,6 +5193,8 @@ export function IssueDetail() {
         extraActions={!hasAttachments ? attachmentUploadButton : null}
         agentMap={agentMap}
         userProfileMap={userProfileMap}
+        attachmentToOpen={attachmentToOpen && attachmentToOpen.issueId === issue.id ? attachmentToOpen : null}
+        onAttachmentToOpenConsumed={clearAttachmentToOpen}
       />
       )}
 
@@ -5220,6 +5229,10 @@ export function IssueDetail() {
           dragActive={attachmentDragActive}
           deletePending={deleteAttachment.isPending}
           onDelete={(attachmentId) => deleteAttachment.mutate(attachmentId)}
+          onEditInPanel={canBoardWriteIssue(issue.companyId, boardAccess) ? (attachment) => {
+            attachmentToOpenTokenRef.current += 1;
+            setAttachmentToOpen({ issueId: issue.id, attachment, token: attachmentToOpenTokenRef.current });
+          } : undefined}
           onImageClick={(attachment) => {
             const idx = mediaGalleryItems.findIndex((a) => a.id === attachment.id);
             setGalleryIndex(idx >= 0 ? idx : 0);
