@@ -166,7 +166,12 @@ export function OfficeEditorEmbed({ session, artifactName, onModifiedChange, fra
           {saveIssue === "signed-out" ? (
             <>
               <span>You are no longer signed in, so the last changes are not saved. Your text stays in the editor.</span>
-              <a className="font-medium underline underline-offset-2" href={signInHref()}>
+              <a
+                className="font-medium underline underline-offset-2"
+                href={signInHref()}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 Sign in
               </a>
             </>

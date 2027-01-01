@@ -129,6 +129,9 @@ describe("OfficeEditorEmbed save messages", () => {
     const link = alert?.querySelector("a");
     expect(link?.textContent).toContain("Sign in");
     expect(link?.getAttribute("href")).toContain("/auth?next=");
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toContain("noopener");
+    expect(link?.getAttribute("rel")).toContain("noreferrer");
     expect(document.querySelector('[data-testid="artifact-editor-frame"]')).toBe(frame);
   });
 
