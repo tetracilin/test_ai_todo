@@ -144,6 +144,12 @@ This mode does not start Hermes. It creates runs with `POST /v1/runs`, streams
 Hermes events with SSE, polls run status as a fallback, and stops timed-out runs
 with `POST /v1/runs/{run_id}/stop`.
 
+When `paperclipApiUrl` is set, each run gets a temporary Paperclip key. The key
+works only for this agent in its company and only while the run is running. The
+adapter sends it in the `instructions` field, which Hermes does not save in the
+session, together with short `curl` examples. Without `paperclipApiUrl` the run
+gets no key. People who share one Hermes terminal can read the key during a run.
+
 ### Compatibility with the old gateway package
 
 `@paperclipai/adapter-hermes-gateway` remains as a deprecated compatibility shim
@@ -155,7 +161,8 @@ should use `@paperclipai/hermes-paperclip-adapter`; the adapter type remains
 
 ### Runtime API guidance
 
-Hermes receives Paperclip runtime identity through environment variables:
+With `hermes_local`, Hermes receives Paperclip runtime identity through environment
+variables. With `hermes_gateway`, the run instructions tell the agent to export them:
 
 - `PAPERCLIP_API_URL`
 - `PAPERCLIP_API_KEY`
