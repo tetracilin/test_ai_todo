@@ -590,6 +590,12 @@ export async function startServer(): Promise<StartedServer> {
   
   let authReady = config.deploymentMode === "local_trusted";
   let betterAuthHandler: RequestHandler | undefined;
+  // Origins the Word/Excel editor may send messages to. Only trusted configuration, never a request header.
+  let wopiTrustedOrigins: string[] = Array.from(new Set(
+    [config.authPublicBaseUrl, process.env.PAPERCLIP_PUBLIC_URL]
+      .map((value) => value?.trim())
+      .filter((value): value is string => Boolean(value)),
+  ));
   let resolveSession:
     | ((req: ExpressRequest) => Promise<BetterAuthSessionResult | null>)
     | undefined;
@@ -626,6 +632,7 @@ export async function startServer(): Promise<StartedServer> {
       .map((value) => value.trim())
       .filter((value) => value.length > 0);
     const effectiveTrustedOrigins = Array.from(new Set([...derivedTrustedOrigins, ...envTrustedOrigins]));
+    wopiTrustedOrigins = effectiveTrustedOrigins;
     logger.info(
       {
         authBaseUrlMode: config.authBaseUrlMode,
@@ -806,6 +813,7 @@ export async function startServer(): Promise<StartedServer> {
     pluginWorkerManager,
     decisionServiceOptions,
     managedPluginAutoInstall,
+    wopiTrustedOrigins,
   });
   const server = createServer(app as unknown as Parameters<typeof createServer>[0]);
 
