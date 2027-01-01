@@ -11,6 +11,7 @@ import {
   registerServerAdapter,
   requireServerAdapter,
   listSelectableServerAdapters,
+  listServerAdapters,
   unregisterServerAdapter,
 } from "../adapters/index.js";
 import {
@@ -181,6 +182,8 @@ describe("server adapter registry", () => {
 
     expect(builtInGateway).not.toBeNull();
     expect(builtInGateway?.supportsLocalAgentJwt).toBe(false);
+    // Only this adapter gets a key that ends with the run.
+    expect(listServerAdapters().filter((a) => a.resolveRunBoundAgentJwt).map((a) => a.type)).toEqual(["hermes_gateway"]);
     expect(builtInGateway?.supportsInstructionsBundle).toBe(false);
     expect(builtInGateway?.requiresMaterializedRuntimeSkills).toBe(false);
     expect(builtInGateway?.getConfigSchema).toBeTypeOf("function");
