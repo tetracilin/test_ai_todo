@@ -243,6 +243,7 @@ export function IssueDocumentsSection({
   forceEditDocumentKey,
   externalReferences,
   attachmentToOpen,
+  onAttachmentToOpenConsumed,
 }: {
   issue?: Issue;
   subject?: DocumentSubjectConfig;
@@ -271,8 +272,10 @@ export function IssueDocumentsSection({
   /** Force a doc into edit mode on mount (Storybook-only). */
   forceEditDocumentKey?: string | null;
   externalReferences?: MarkdownExternalReferenceMap;
-  /** A task page's request to open an attachment in its own panel tab; the token makes repeat clicks distinct. */
-  attachmentToOpen?: { attachment: DocumentPanelAttachmentRef; token: number } | null;
+  /** A task page's request to open an attachment in its own panel tab; the token makes repeat clicks distinct and the issue id keeps it on its own issue. */
+  attachmentToOpen?: { issueId: string; attachment: DocumentPanelAttachmentRef; token: number } | null;
+  /** Called once the panel has taken the attachment request, so the task page can clear it. */
+  onAttachmentToOpenConsumed?: () => void;
 }) {
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -329,9 +332,12 @@ export function IssueDocumentsSection({
 
   useEffect(() => {
     if (!attachmentToOpen) return;
+    const currentIssueId = issue?.id ?? documentSubject.id;
+    if (attachmentToOpen.issueId !== currentIssueId) return;
     panelRequestNonceRef.current += 1;
     setPanelRequest({ kind: "attachment", attachment: attachmentToOpen.attachment, nonce: panelRequestNonceRef.current });
-  }, [attachmentToOpen]);
+    onAttachmentToOpenConsumed?.();
+  }, [attachmentToOpen, documentSubject.id, issue?.id, onAttachmentToOpenConsumed]);
 
   const { data: activeDocumentRevisions, isFetching: isFetchingDocumentRevisions } = useQuery({
     queryKey: revisionMenuOpenKey
