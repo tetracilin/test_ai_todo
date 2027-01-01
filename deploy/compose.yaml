@@ -38,6 +38,10 @@ services:
       PAPERCLIP_BIND: lan
       PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:-http://127.0.0.1:33100}
       PAPERCLIP_ALLOWED_HOSTNAMES: ${PAPERCLIP_ALLOWED_HOSTNAMES:-localhost,127.0.0.1}
+      # Comma-separated email domains that may create an account; empty = no limit.
+      PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS: ${PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS:-}
+      # "true" lets every signed-in person create a company and own it.
+      PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION: ${PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION:-false}
       PAPERCLIP_MIGRATION_AUTO_APPLY: "true"
       PAPERCLIP_MIGRATION_PROMPT: never
       PAPERCLIP_SECRETS_STRICT_MODE: "true"
