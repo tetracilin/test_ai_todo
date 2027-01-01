@@ -102,6 +102,7 @@ export const companiesApi = {
         | "status"
         | "budgetMonthlyCents"
         | "attachmentMaxBytes"
+        | "evidenceGateEnabled"
         | "requireBoardApprovalForNewAgents"
         | "interactionResolverGovernance"
         | "feedbackDataSharingEnabled"
