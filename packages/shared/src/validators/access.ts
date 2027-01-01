@@ -196,6 +196,8 @@ export const authSessionSchema = z.object({
   session: z.object({
     id: z.string().min(1),
     userId: z.string().min(1),
+    /** End of the login session; missing for local mode and API keys. */
+    expiresAt: z.coerce.date().optional(),
   }),
   user: currentUserProfileSchema,
 });
