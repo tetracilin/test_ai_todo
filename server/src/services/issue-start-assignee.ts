@@ -24,3 +24,22 @@ export function resolveImplicitInProgressAssignee(input: {
   if (input.assigneeAgentId !== undefined || input.assigneeUserId !== undefined) return null;
   return input.actorUserId;
 }
+
+/**
+ * Second half of the decision, evaluated against the row as read under the
+ * write lock. The implicit assignee only applies when the locked row is still
+ * unassigned and the request did not carry its own assignee field. If another
+ * request assigned the issue first, that assignment is kept.
+ */
+export function resolveLockedImplicitInProgressAssignee(input: {
+  implicitAssigneeUserId: string | null;
+  lockedAssigneeAgentId: string | null | undefined;
+  lockedAssigneeUserId: string | null | undefined;
+  requestAssigneeAgentId: unknown;
+  requestAssigneeUserId: unknown;
+}): string | null {
+  if (!input.implicitAssigneeUserId) return null;
+  if (input.lockedAssigneeAgentId || input.lockedAssigneeUserId) return null;
+  if (input.requestAssigneeAgentId !== undefined || input.requestAssigneeUserId !== undefined) return null;
+  return input.implicitAssigneeUserId;
+}

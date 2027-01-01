@@ -10366,14 +10366,15 @@ export function issueRoutes(
       existingAssigneeAgentId: existing.assigneeAgentId,
       existingAssigneeUserId: existing.assigneeUserId,
     });
-    if (implicitStarterAssigneeUserId) {
-      updateFields.assigneeUserId = implicitStarterAssigneeUserId;
-    }
+    // The implicit assignment is applied by svc.update under the row lock, so
+    // it only lands if the issue is still unassigned at write time.
 
     const nextAssigneeAgentId =
       updateFields.assigneeAgentId === undefined ? existing.assigneeAgentId : (updateFields.assigneeAgentId as string | null);
     const nextAssigneeUserId =
-      updateFields.assigneeUserId === undefined ? existing.assigneeUserId : (updateFields.assigneeUserId as string | null);
+      updateFields.assigneeUserId === undefined
+        ? (implicitStarterAssigneeUserId ?? existing.assigneeUserId)
+        : (updateFields.assigneeUserId as string | null);
     const assigneeWillChange =
       nextAssigneeAgentId !== existing.assigneeAgentId || nextAssigneeUserId !== existing.assigneeUserId;
     const isAgentReturningIssueToCreator =
@@ -10432,6 +10433,7 @@ export function issueRoutes(
     const postCommitActivityPublications: ActivityPublication[] = [];
     const issueUpdateData = {
       ...updateFields,
+      ...(implicitStarterAssigneeUserId ? { implicitAssigneeUserId: implicitStarterAssigneeUserId } : {}),
       actorAgentId: actor.agentId ?? null,
       actorUserId: actor.actorType === "user" ? actor.actorId : null,
     };
@@ -10493,6 +10495,9 @@ export function issueRoutes(
         entityId: updated.id,
         details: {
           ...updateFields,
+          ...(implicitStarterAssigneeUserId && updated.assigneeUserId === implicitStarterAssigneeUserId
+            ? { assigneeUserId: implicitStarterAssigneeUserId }
+            : {}),
           identifier: updated.identifier,
           authorizationReason: issueMutationAuthorizationReason,
           changes,
@@ -10776,6 +10781,9 @@ export function issueRoutes(
       entityId: issue.id,
       details: {
         ...updateFields,
+        ...(implicitStarterAssigneeUserId && issue.assigneeUserId === implicitStarterAssigneeUserId
+          ? { assigneeUserId: implicitStarterAssigneeUserId }
+          : {}),
         identifier: issue.identifier,
         authorizationReason: issueMutationAuthorizationReason,
         changes: issueChanges,

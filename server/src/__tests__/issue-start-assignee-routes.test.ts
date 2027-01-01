@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { unprocessable } from "../errors.js";
 import { issueRoutes } from "../routes/issues.js";
-import { resolveImplicitInProgressAssignee } from "../services/issue-start-assignee.js";
+import { resolveImplicitInProgressAssignee, resolveLockedImplicitInProgressAssignee } from "../services/issue-start-assignee.js";
 
 const USER_ID = "user-1";
 
@@ -150,20 +150,32 @@ function issueFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function mockUpdateFromExisting(existing: ReturnType<typeof issueFixture>) {
+function mockUpdateFromExisting(
+  existing: ReturnType<typeof issueFixture>,
+  lockedRow: ReturnType<typeof issueFixture> = existing,
+) {
   mockIssueService.update.mockImplementation(async (_id: string, data: Record<string, unknown>) => {
+    const appliesImplicitAssignee =
+      typeof data.implicitAssigneeUserId === "string" &&
+      !lockedRow.assigneeAgentId &&
+      !lockedRow.assigneeUserId &&
+      data.assigneeAgentId === undefined &&
+      data.assigneeUserId === undefined;
     const next = {
       ...existing,
+      assigneeAgentId: lockedRow.assigneeAgentId,
+      assigneeUserId: lockedRow.assigneeUserId,
       ...(data.status !== undefined ? { status: data.status } : {}),
       ...(data.assigneeUserId !== undefined ? { assigneeUserId: data.assigneeUserId } : {}),
+      ...(appliesImplicitAssignee ? { assigneeUserId: data.implicitAssigneeUserId } : {}),
       ...(data.assigneeAgentId !== undefined ? { assigneeAgentId: data.assigneeAgentId } : {}),
     };
     return {
       ...next,
       changes: {
         ...(next.status !== existing.status ? { status: { from: existing.status, to: next.status } } : {}),
-        ...(next.assigneeUserId !== existing.assigneeUserId
-          ? { assigneeUserId: { from: existing.assigneeUserId, to: next.assigneeUserId } }
+        ...(next.assigneeUserId !== lockedRow.assigneeUserId
+          ? { assigneeUserId: { from: lockedRow.assigneeUserId, to: next.assigneeUserId } }
           : {}),
       },
     };
@@ -197,8 +209,10 @@ describe.sequential("PATCH /api/issues/:id starting an unassigned issue", () => 
     expect(res.status).toBe(200);
     expect(mockIssueService.update).toHaveBeenCalledWith(
       "issue-1",
-      expect.objectContaining({ status: "in_progress", assigneeUserId: USER_ID }),
+      expect.objectContaining({ status: "in_progress", implicitAssigneeUserId: USER_ID }),
     );
+    const data = mockIssueService.update.mock.calls.at(-1)?.[1];
+    expect(data.assigneeUserId).toBeUndefined();
   });
 
   it("logs both the status change and the assignment", async () => {
@@ -239,6 +253,22 @@ describe.sequential("PATCH /api/issues/:id starting an unassigned issue", () => 
       expect(data.assigneeAgentId).toBeUndefined();
       expect(data.assigneeUserId).toBeUndefined();
     }
+  });
+
+  it("keeps a concurrent assignee made before the write lock", async () => {
+    const existing = issueFixture();
+    const lockedByAnotherPerson = issueFixture({ assigneeUserId: "user-2" });
+    mockIssueService.getById.mockResolvedValue(existing);
+    mockUpdateFromExisting(existing, lockedByAnotherPerson);
+
+    const res = await request(createIssueApp())
+      .patch("/api/issues/issue-1")
+      .send({ status: "in_progress" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.assigneeUserId).toBe("user-2");
+    const updatedLog = mockLogActivity.mock.calls.find((call) => call[1]?.action === "issue.updated");
+    expect(updatedLog?.[1]?.details).not.toMatchObject({ assigneeUserId: USER_ID });
   });
 
   it("does not auto-assign when the request removes the assignee, so the service still refuses", async () => {
@@ -309,5 +339,38 @@ describe("resolveImplicitInProgressAssignee", () => {
     expect(resolveImplicitInProgressAssignee({ ...base, actorType: "agent", actorUserId: null })).toBeNull();
     expect(resolveImplicitInProgressAssignee({ ...base, actorUserId: null })).toBeNull();
     expect(resolveImplicitInProgressAssignee({ ...base, status: "todo" })).toBeNull();
+  });
+});
+
+describe("resolveLockedImplicitInProgressAssignee", () => {
+  const base = {
+    implicitAssigneeUserId: USER_ID,
+    lockedAssigneeAgentId: null,
+    lockedAssigneeUserId: null,
+    requestAssigneeAgentId: undefined,
+    requestAssigneeUserId: undefined,
+  };
+
+  it("applies the implicit assignee when the locked row is still unassigned", () => {
+    expect(resolveLockedImplicitInProgressAssignee(base)).toBe(USER_ID);
+  });
+
+  it("keeps a concurrent assignee on the locked row", () => {
+    expect(
+      resolveLockedImplicitInProgressAssignee({ ...base, lockedAssigneeAgentId: "agent-1" }),
+    ).toBeNull();
+    expect(
+      resolveLockedImplicitInProgressAssignee({ ...base, lockedAssigneeUserId: "user-2" }),
+    ).toBeNull();
+  });
+
+  it("does not apply when the request carried its own assignee field or no implicit id", () => {
+    expect(
+      resolveLockedImplicitInProgressAssignee({ ...base, requestAssigneeUserId: null }),
+    ).toBeNull();
+    expect(
+      resolveLockedImplicitInProgressAssignee({ ...base, requestAssigneeAgentId: "agent-1" }),
+    ).toBeNull();
+    expect(resolveLockedImplicitInProgressAssignee({ ...base, implicitAssigneeUserId: null })).toBeNull();
   });
 });
