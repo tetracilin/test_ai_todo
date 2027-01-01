@@ -23,6 +23,9 @@ Scope and sources:
   treat it as the evidence write path: staging runs the local-disk storage provider today.**
 - `packages/shared/src/wp0-phrases.ts` — the canonical Vietnamese phrase table. **Every
   Vietnamese line this page tells you to send comes from there**; never retype one by hand.
+- [`WP0-QUICKSTART-VI.md`](WP0-QUICKSTART-VI.md) — the one-page Vietnamese quickstart for a new
+  field engineer (PC-003 AC4(c)): link Discord, send a job order, ask for a brief. It carries
+  §13's manual fallback at onboarding.
 - `technical-spec/fork/hermes/HERMES_GATEWAY_ONBOARDING.md`, `technical-spec/architecture/TASK-WATCHDOG.md`, `technical-spec/architecture/MCP-RUNTIME-OPERATIONS.md`
   — adjacent runtime runbooks.
 
@@ -699,7 +702,8 @@ Why it is written down rather than tolerated silently:
 - It bounds the blast radius of every incident above. No outage on this page can lose a
   day's work; the worst case is that the day's work is filed by the PM and counts as manual.
 
-Tell the engineer this once, at onboarding (PC-003 quickstart), not for the first time
+Tell the engineer this once, at onboarding (PC-003 quickstart,
+[`WP0-QUICKSTART-VI.md`](WP0-QUICKSTART-VI.md)), not for the first time
 during an outage.
 
 ---

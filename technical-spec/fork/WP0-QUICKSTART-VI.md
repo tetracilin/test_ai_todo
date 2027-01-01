@@ -1,0 +1,44 @@
+# Hướng dẫn nhanh cho kỹ sư hiện trường (WP-0)
+
+> **English header.** One-page Vietnamese quickstart for a newly linked field engineer: link the chat account, send a first job order or photo, and ask for a brief — about five minutes.
+> Every Vietnamese phrase quoted below comes from `packages/shared/src/wp0-phrases.ts` (`WP0_VERB_PHRASES` and `renderWp0HelpMessage()`); the operator runbook is [`WP0-OPERATIONS.md`](WP0-OPERATIONS.md).
+
+Bạn chỉ cần làm ba bước dưới đây. Mỗi bước khoảng một đến hai phút.
+
+## 1. Liên kết tài khoản Discord với Paperclip
+
+1. Mở Paperclip, vào **Account Settings** (cài đặt tài khoản) → mục **Discord** → bấm tạo mã liên kết một lần. Mã chỉ dùng **một lần** và **hết hạn sau 10 phút**.
+2. Trong Discord, gõ lệnh `/paperclip link code:<mã>` cho bot, thay `<mã>` bằng mã vừa tạo. Hoặc gõ `/paperclip link` rồi nhập mã khi Discord hỏi.
+3. Bot trả lời riêng cho bạn là đã kết nối xong, và gửi tin nhắn chào đầu tiên. Nếu mã hết hạn hoặc đã dùng, tạo mã mới rồi làm lại bước 2.
+
+## 2. Gửi việc mới hoặc ảnh cho bot
+
+Nhắn tin trực tiếp (DM) cho bot Paperclip trên Discord:
+
+- **Chuyển tiếp tin nhắn việc mới** hoặc **gửi ảnh** hiện trường: gửi thẳng, không cần gõ từ khoá — bot tự hiểu và tạo thẻ, rồi nhắn lại thẻ vừa tạo.
+- Nếu muốn tự gõ: gõ `ghi nhận` rồi ghi nội dung việc ở dòng dưới.
+- Khi cần nộp ảnh, tệp hoặc link làm bằng chứng cho thẻ: gửi nội dung đó rồi gõ `nộp bằng chứng`.
+
+## 3. Hỏi tóm tắt công việc
+
+Gõ `tóm tắt` cho bot. Bot nhắc bạn đang ở thẻ nào, còn thiếu bằng chứng gì và việc tiếp theo là gì.
+
+Quên từ khoá thì gõ `trợ giúp` — bot gửi lại đúng danh sách ở phần phụ lục dưới đây.
+
+## Khi bot không trả lời
+
+Đây không phải lỗi của bạn. Hãy nhờ PM xử lý: đưa ảnh, tin nhắn hoặc nói trực tiếp với PM — cách nào nhanh nhất ở hiện trường cũng được. PM sẽ đưa việc đó vào đúng thẻ trên Paperclip, và việc vẫn được ghi nhận bình thường, không mất. Người vận hành xem thêm [`WP0-OPERATIONS.md` §13](WP0-OPERATIONS.md#13-manual-fallback--hand-it-to-the-pm).
+
+## Phụ lục — danh sách từ khoá bot nhận
+
+Đây đúng là tin nhắn bot gửi lại khi bạn gõ `trợ giúp` (nguồn: `packages/shared/src/wp0-phrases.ts`, `renderWp0HelpMessage()`):
+
+```text
+Mình nhận các từ khoá sau (viết có dấu hay không dấu đều được):
+- "ghi nhận" — gửi ảnh hoặc chuyển tiếp tin nhắn việc mới, mình tạo thẻ và ghi lại giúp bạn.
+- "tóm tắt" — mình nhắc bạn đang ở thẻ nào, còn thiếu bằng chứng gì, việc tiếp theo là gì.
+- "nộp bằng chứng" — gắn ảnh, tệp hoặc link vào thẻ làm bằng chứng để đóng được thẻ.
+- "báo cáo ngày" — bản tổng hợp trong ngày cho PM/CTO: ai nộp bằng chứng gì, thẻ nào đang kẹt.
+- "trợ giúp" — gửi lại đúng danh sách từ khoá này.
+Gửi ảnh hoặc chuyển tiếp tin nhắn thì mình tự hiểu, không cần gõ từ khoá.
+```

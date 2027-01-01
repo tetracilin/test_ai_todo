@@ -8,7 +8,7 @@ The single home for design and technical documentation. It replaces the former `
 | `product/` | Product definition and the V1 contract: `GOAL`, `PRODUCT`, `SPEC`, `SPEC-implementation`, companies spec, external task protocol |
 | `architecture/` | How subsystems work: execution semantics, run lifecycle, agent runs, watchdog, deployment modes, MCP access governance, secrets provider, plugin system (`plugins/`), connectors (`connections/`) |
 | `designs/` | UI design language (`DESIGN-UI`), token/component audits, T3 designs (`t3-*`), Discord and MinIO integration designs, CEO-agent MCP auto-provisioning |
-| `fork/` | Fork-owned operations: `ORIGIN`, WP-0 runbook, kmv8 stack inventory, operating with Claude Code, Hermes gateway, sign-up settings (`SIGN-UP-SETTINGS`), Factory0 (`FACTORY0`), factory drills and canaries (`factory-drills/`), K6 migration maps (`migration/`) |
+| `fork/` | Fork-owned operations: `ORIGIN`, WP-0 runbook (`WP0-OPERATIONS`) and its Vietnamese engineer quickstart (`WP0-QUICKSTART-VI`), kmv8 stack inventory, operating with Claude Code, Hermes gateway, sign-up settings (`SIGN-UP-SETTINGS`), Factory0 (`FACTORY0`), factory drills and canaries (`factory-drills/`), K6 migration maps (`migration/`) |
 | `engineering/` | Contributor references: `DEVELOPING`, `DATABASE`, `CLI`, `AGENT-ARTIFACTS` |
 | `plans/` | Dated implementation plans and ADRs (`YYYY-MM-DD-<slug>.md`) |
 | `specs/` | Dated design specs (`YYYY-MM-DD-<topic>-design.md`) |
