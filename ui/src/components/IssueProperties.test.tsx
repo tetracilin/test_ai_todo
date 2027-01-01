@@ -59,6 +59,12 @@ const mockInstanceSettingsApi = vi.hoisted(() => ({
   getExperimental: vi.fn(),
 }));
 
+const mockSchedulingApi = vi.hoisted(() => ({
+  getIssueScheduling: vi.fn(async () => ({ scheduling: null })),
+  upsertIssueScheduling: vi.fn(),
+  clearIssueScheduling: vi.fn(),
+}));
+
 const mockSidebarState = vi.hoisted(() => ({
   isMobile: false,
 }));
@@ -99,6 +105,10 @@ vi.mock("../api/access", () => ({
 
 vi.mock("../api/instanceSettings", () => ({
   instanceSettingsApi: mockInstanceSettingsApi,
+}));
+
+vi.mock("../api/scheduling", () => ({
+  schedulingApi: mockSchedulingApi,
 }));
 
 vi.mock("../context/ToastContext", () => ({
