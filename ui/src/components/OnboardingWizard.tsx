@@ -494,7 +494,6 @@ function OnboardingWizardInner({
     goalsFetching: existingMissionFetching,
   });
 
-  // The company's roster decides whether it still needs its chief of staff.
   const {
     data: companyAgents,
     isSuccess: companyAgentsLoaded,
@@ -520,8 +519,7 @@ function OnboardingWizardInner({
     Boolean(createdCompanyId) && companyAgentsLoaded && !rosterHasLeadAgent && !mayCreateAgents;
   // A failed roster lookup fails open: nobody is trapped in the wizard.
   const closeWouldStrand = missingChiefOfStaff && !companyAgentsError && mayCreateAgents;
-  // The company request is in flight: the company is about to be saved, so
-  // closing now strands it as surely as closing after the save would.
+  // The company request is in flight: closing now strands it as surely as after the save.
   const savingCompany = loading && !createdCompanyId;
   useEffect(() => { if (chiefOfStaffNotice) continueSetupRef.current?.focus(); }, [chiefOfStaffNotice]);
   // The step the request wants, mirrored for the same reason. `initialStep` is
@@ -582,12 +580,11 @@ function OnboardingWizardInner({
   // step; the same request re-deriving a fresher value does not.
   useEffect(() => {
     if (!effectiveOnboardingOpen) return;
-    // If explicit options are provided, they take precedence over saved state —
-    // but a request that names no company must not drag a restored draft
-    // holding one back to company creation after a reload. A route that
-    // withdraws its own company is a new request and does apply its step.
+    // Explicit options take precedence, but a route reload naming no company
+    // keeps a restored draft (and its step); an explicit dialog open does not.
     const requestNamesCompany = Boolean(effectiveOnboardingOptions.companyId);
     const restoringDraftCompany =
+      !onboardingOpen &&
       !requestNamesCompany &&
       routeCompanyIdRef.current === null &&
       Boolean(createdCompanyIdRef.current);
@@ -626,7 +623,7 @@ function OnboardingWizardInner({
       routeCompanyIdRef.current = routeCompanyId;
       return;
     }
-    if (routeCompanyIdRef.current) {
+    if (routeCompanyIdRef.current || (onboardingOpen && createdCompanyIdRef.current)) {
       // The route named a company and now does not - the user navigated from
       // an existing company's onboarding to `/onboarding`, or to a prefix that
       // matches nothing. Drop it. Keeping it leaves the wizard showing step 1,
@@ -645,7 +642,7 @@ function OnboardingWizardInner({
       routeCompanyIdRef.current = null;
       clearCompanyScopedState();
     }
-  }, [effectiveOnboardingOpen, effectiveOnboardingOptions.companyId]);
+  }, [effectiveOnboardingOpen, effectiveOnboardingOptions.companyId, onboardingOpen]);
 
   // Backfill issue prefix for an existing company once companies are loaded.
   useEffect(() => {
@@ -1330,7 +1327,6 @@ function OnboardingWizardInner({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    // The notice owns the screen while it is up; shortcuts must not act behind it.
     if (chiefOfStaffNotice) return;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -2362,7 +2358,6 @@ function OnboardingWizardInner({
           </div>
           </div>
 
-          {/* Close was refused because the company still has no chief of staff */}
           {chiefOfStaffNotice && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/80 p-6">
               <div className="w-full max-w-md space-y-4 rounded-md border border-border bg-card p-6 text-center">

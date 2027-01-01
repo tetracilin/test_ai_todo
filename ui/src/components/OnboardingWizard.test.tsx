@@ -58,12 +58,10 @@ const mockAgentsApi = vi.hoisted(() => ({
   instructionsBundle: vi.fn(async () => ({ entryFile: "AGENTS.md" })),
   saveInstructionsFile: vi.fn(async () => ({})),
 }));
-const mockAccessApi = vi.hoisted(() => ({
-  getCurrentBoardAccess: vi.fn(async () => ({
-    user: null, userId: "user-b", isInstanceAdmin: false, companyIds: ["c1"], source: "session", keyId: null,
-    memberships: [{ companyId: "c1", membershipRole: "owner", status: "active" }],
-  })),
-}));
+const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn(async () => ({
+  user: null, userId: "user-b", isInstanceAdmin: false, companyIds: ["c1"], source: "session", keyId: null,
+  memberships: [{ companyId: "c1", membershipRole: "owner", status: "active" }],
+})) }));
 const mockApprovalsApi = vi.hoisted(() => ({
   create: vi.fn(),
 }));
