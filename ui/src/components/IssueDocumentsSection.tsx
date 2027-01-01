@@ -37,7 +37,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Check, Copy, Diff, Download, FilePenLine, FileText, Lock, MoreHorizontal, PanelRightOpen, Plus, Trash2, Unlock } from "lucide-react";
-import { DocumentPopoverPanel, type DocumentPanelRequest } from "./DocumentPopoverPanel";
+import { DocumentPopoverPanel, panelRequestKey, type DocumentPanelAttachmentRef, type DocumentPanelRequest } from "./DocumentPopoverPanel";
 import { DocumentDiffModal } from "./DocumentDiffModal";
 import { DocumentFrameHeader, type DocumentFrameHeaderRevisionActor } from "./DocumentFrameHeader";
 import { SourceTrustBadge } from "./SourceTrustBadge";
@@ -242,6 +242,7 @@ export function IssueDocumentsSection({
   defaultAnnotationFocusedThreadIds,
   forceEditDocumentKey,
   externalReferences,
+  attachmentToOpen,
 }: {
   issue?: Issue;
   subject?: DocumentSubjectConfig;
@@ -270,6 +271,8 @@ export function IssueDocumentsSection({
   /** Force a doc into edit mode on mount (Storybook-only). */
   forceEditDocumentKey?: string | null;
   externalReferences?: MarkdownExternalReferenceMap;
+  /** A task page's request to open an attachment in its own panel tab; the token makes repeat clicks distinct. */
+  attachmentToOpen?: { attachment: DocumentPanelAttachmentRef; token: number } | null;
 }) {
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -323,6 +326,12 @@ export function IssueDocumentsSection({
     queryKey: documentSubject.documentsQueryKey,
     queryFn: documentSubject.listDocuments,
   });
+
+  useEffect(() => {
+    if (!attachmentToOpen) return;
+    panelRequestNonceRef.current += 1;
+    setPanelRequest({ kind: "attachment", attachment: attachmentToOpen.attachment, nonce: panelRequestNonceRef.current });
+  }, [attachmentToOpen]);
 
   const { data: activeDocumentRevisions, isFetching: isFetchingDocumentRevisions } = useQuery({
     queryKey: revisionMenuOpenKey
@@ -1342,7 +1351,7 @@ export function IssueDocumentsSection({
         })}
       </div>
 
-      <DocumentPopoverPanel documentKey={panelRequest ? (panelRequest.kind === "document" ? panelRequest.document.key : "new") : null} request={panelRequest} issue={{ id: issue?.id ?? documentSubject.id, identifier: issue?.identifier ?? null, title: issue?.title ?? null }} subject={documentSubject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDocumentSaved={(saved) => { syncDocumentCaches(saved as IssueDocument); invalidateIssueDocuments(); }} onClose={() => setPanelRequest(null)} returnFocusRef={panelOpenerRef} companyId={issue?.companyId} projectId={issue?.projectId} />
+      <DocumentPopoverPanel documentKey={panelRequestKey(panelRequest)} request={panelRequest} issue={{ id: issue?.id ?? documentSubject.id, identifier: issue?.identifier ?? null, title: issue?.title ?? null }} subject={documentSubject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDocumentSaved={(saved) => { syncDocumentCaches(saved as IssueDocument); invalidateIssueDocuments(); }} onClose={() => setPanelRequest(null)} returnFocusRef={panelOpenerRef} companyId={issue?.companyId} projectId={issue?.projectId} />
 
       {diffViewKey && (() => {
         const diffDoc = sortedDocuments.find((d) => d.key === diffViewKey);
