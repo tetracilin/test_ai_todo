@@ -32,6 +32,10 @@ import { toolAccessPolicyService } from "../services/tool-access-policy.js";
 import { toolAccessService } from "../services/tool-access.js";
 import { createToolGatewayService, ToolGatewayHttpError } from "../services/tool-gateway.js";
 
+// Rate-limit windows are aligned to the clock, so two calls around the end of a one-minute
+// window count separately and both pass. A year-long window has no end during a test run.
+const LONG_RATE_LIMIT_WINDOW_SECONDS = 365 * 24 * 60 * 60;
+
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
 
@@ -898,10 +902,10 @@ describeEmbeddedPostgres("tool access policy service", () => {
     });
     await db.insert(toolPolicies).values({
       companyId: company.id,
-      name: "One send per minute",
+      name: "One send",
       policyType: "rate_limit",
       selectors: { toolName: "send_email" },
-      config: { limit: 1, windowSeconds: 60, keyBy: ["agent", "tool"] },
+      config: { limit: 1, windowSeconds: LONG_RATE_LIMIT_WINDOW_SECONDS, keyBy: ["agent", "tool"] },
     });
     const input = {
       companyId: company.id,
@@ -934,10 +938,10 @@ describeEmbeddedPostgres("tool access policy service", () => {
     });
     await db.insert(toolPolicies).values({
       companyId: company.id,
-      name: "One concurrent send per minute",
+      name: "One concurrent send",
       policyType: "rate_limit",
       selectors: { toolName: "send_email" },
-      config: { limit: 1, windowSeconds: 60, keyBy: ["agent", "tool"] },
+      config: { limit: 1, windowSeconds: LONG_RATE_LIMIT_WINDOW_SECONDS, keyBy: ["agent", "tool"] },
     });
     const input = {
       companyId: company.id,

@@ -1259,6 +1259,18 @@ describeEmbeddedPostgres("pipeline routes", () => {
     expect(requestChangesDetail.body.stage.key).toBe("in_progress");
   });
 
+  it("answers 409 when a pipeline key is already taken", async () => {
+    const company = await seedCompany();
+    const http = request(app(boardActor));
+    const create = () => http.post(`/api/companies/${company.id}/pipelines`).send({ key: "taken", name: "Taken" });
+    await create().expect(201);
+
+    const res = await create();
+
+    expect(res.status).toBe(409);
+    expect(res.body.code ?? res.body.details?.code).toBe("duplicate_key");
+  });
+
   it("returns conflict bodies with code, current version, and stage", async () => {
     const company = await seedCompany();
     const http = request(app(boardActor));
