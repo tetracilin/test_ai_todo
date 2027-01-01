@@ -10,7 +10,7 @@ import type { ActivityPublication } from "../services/activity-log.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "../services/issue-assignment-wakeup.js";
 import { estimateGenerationService } from "../services/task-estimate-model.js";
-import { estimateQuality, filterEstimatorInputs, historyEstimateProvider, resolveEstimatorInputs, type EstimateProvider, type EstimatorAllowedInputs } from "../services/task-estimator.js";
+import { estimateQuality, filterEstimatorInputs, historyEstimateProvider, resolveEstimatorInputs, similarPastRunMinutes, type EstimateProvider, type EstimatorAllowedInputs, type EstimatorSourceIssue } from "../services/task-estimator.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 
 type EstimateRow = typeof issueEstimates.$inferSelect;
@@ -150,15 +150,9 @@ export function taskEstimateRoutes(
 
   async function providerInputsFor(companyId: string, issue: IssueScope & { description: string | null }, allowed: EstimatorAllowedInputs) {
     const subject = issue.assigneeAgentId ? { agentId: issue.assigneeAgentId, userId: null } : issue.assigneeUserId ? { agentId: null, userId: issue.assigneeUserId } : null;
-    const [experienceRow] = subject
-      ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), subject.agentId ? eq(estimatorExperience.agentId, subject.agentId) : eq(estimatorExperience.userId, subject.userId!)))
-      : [];
+    const [experienceRow] = subject ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), subject.agentId ? eq(estimatorExperience.agentId, subject.agentId) : eq(estimatorExperience.userId, subject.userId!))) : [];
     // Clarity is rated by the model provider later; past runs arrive with that provider too.
-    const inputs = filterEstimatorInputs(allowed, {
-      who: subject ? { kind: subject.agentId ? "agent" : "user", id: subject.agentId ?? subject.userId } : undefined,
-      experience: experienceRow?.level ?? undefined,
-      description: issue.description?.trim() || undefined,
-    });
+    const inputs = filterEstimatorInputs(allowed, { who: subject ? { kind: subject.agentId ? "agent" : "user", id: subject.agentId ?? subject.userId } : undefined, experience: experienceRow?.level ?? undefined, description: issue.description?.trim() || undefined });
     // The provider goes only the fields the company allows: never the description, and the assignee only while `who` is on.
     return { inputs, providerIssue: { id: issue.id, projectId: issue.projectId, status: issue.status, assigneeAgentId: allowed.who ? issue.assigneeAgentId : null, assigneeUserId: allowed.who ? issue.assigneeUserId : null } };
   }
@@ -290,17 +284,19 @@ export function taskEstimateRoutes(
     const issue = await loadIssueInCompany(companyId, issueId);
     const estimator = await loadEstimatorSettings(companyId);
     const { inputs, providerIssue } = await providerInputsFor(companyId, issue, estimator.allowedInputs);
+    const canRead = async (candidate: EstimatorSourceIssue) => (await access.decide({ actor: req.actor, action: "issue:read", resource: resourceForIssue(candidate), scope: scopeForIssue(candidate) })).allowed;
     if (estimator.provider === "model") {
-      const requested = await generations.requestGeneration({ companyId, issueId, inputs, inputKeys: Object.keys(inputs) as EstimatorInputKey[], actorUserId: req.actor.userId ?? null });
-      await logWrite(db, req, companyId, "issue.estimate_generation_requested", {
-        generationIssueId: requested.generationIssue.id, alreadyGenerating: requested.alreadyGenerating, inputs: Object.keys(inputs),
-      }, []);
+      // Past runs go the model as numbers only; a switched-off input is never read or sent.
+      const pastRuns = estimator.allowedInputs.pastRuns ? await similarPastRunMinutes(db, { companyId, issue: providerIssue, inputs, canRead }) : null;
+      const modelInputs = filterEstimatorInputs(estimator.allowedInputs, { ...inputs, pastRuns: pastRuns ?? undefined });
+      const requested = await generations.requestGeneration({ companyId, issueId, inputs: modelInputs, inputKeys: Object.keys(modelInputs) as EstimatorInputKey[], actorUserId: req.actor.userId ?? null });
+      await logWrite(db, req, companyId, "issue.estimate_generation_requested", { generationIssueId: requested.generationIssue.id, alreadyGenerating: requested.alreadyGenerating, inputs: Object.keys(modelInputs) }, []);
       if (!requested.alreadyGenerating) {
         await queueIssueAssignmentWakeup({
           heartbeat,
           issue: { id: requested.generationIssue.id, assigneeAgentId: requested.generationIssue.assigneeAgentId ?? null, status: requested.generationIssue.status },
           reason: "task_estimate_generation_requested", mutation: "issue.estimate_generate", contextSource: "task-estimate.generate",
-          requestedByActorType: "user", requestedByActorId: req.actor.userId ?? null, taskKey: `task-estimate:${companyId}:${issueId}`, rethrowOnError: true,
+          requestedByActorType: "user", requestedByActorId: req.actor.userId ?? null, taskKey: `task-estimate:${companyId}:${requested.generationIssue.id}`, rethrowOnError: true,
         });
       }
       const issueRow = requested.generationIssue;
@@ -315,10 +311,7 @@ export function taskEstimateRoutes(
       issue: providerIssue,
       inputs,
       pastRuns: estimator.allowedInputs.pastRuns,
-      canRead: async (candidate) =>
-        (
-          await access.decide({ actor: req.actor, action: "issue:read", resource: resourceForIssue(candidate), scope: scopeForIssue(candidate) })
-        ).allowed,
+      canRead,
     });
     const publications: ActivityPublication[] = [];
     const estimate = await db.transaction(async (tx) => {
@@ -358,8 +351,7 @@ export function taskEstimateRoutes(
     const companyId = req.params.companyId as string, issueId = req.params.issueId as string;
     assertCompanyAccess(req, companyId);
     if (req.actor.type !== "agent") throw forbidden("Only the Estimator built-in agent may write an estimate");
-    const actor = getActorInfo(req);
-    const estimate = await generations.submitModelEstimate({ companyId, issueId, agentId: actor.agentId ?? null, runId: actor.runId ?? null, body: req.body });
+    const actor = getActorInfo(req), estimate = await generations.submitModelEstimate({ companyId, issueId, agentId: actor.agentId ?? null, runId: actor.runId ?? null, body: req.body });
     await logWrite(db, req, companyId, "issue.estimate_generated", { estimateId: estimate.id, source: "model", model: estimate.model }, []);
     res.status(201).json({ estimate });
   });

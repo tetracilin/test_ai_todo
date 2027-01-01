@@ -351,17 +351,23 @@ describeDb("task estimate routes", () => {
     const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me", description: "Build the widget", assigneeUserId: "board-user" }).returning();
     await enableEstimates();
     const app = appFor(boardActor()), before = (await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]!;
+    for (let index = 0; index < 5; index += 1) await seedDone(company.id, 60, { assigneeUserId: "board-user" });
     expect((await saveModelProvider(company.id, { description: false })).body.settings.provider).toBe("model");
     expect((await request(appFor(agentActor(company.id, estimator.id))).post(generatePath(company.id, issue!.id))).status).toBe(403);
     const first = await request(app).post(generatePath(company.id, issue!.id)), generationIssueId = first.body.generationIssue.id as string;
     const [generation] = await estimatorTasks(company.id, estimator.id);
     expect([first.status, generation!.id, generation!.status, generation!.assigneeAgentId, generation!.hiddenAt != null]).toEqual([202, generationIssueId, "todo", estimator.id, true]);
     const payloadText = generation!.description!, payload = JSON.parse(payloadText.match(/```json\n([\s\S]*?)\n```/)![1]!);
-    expect([Object.keys(payload.inputs), payload.inputs.who]).toEqual([["who"], { kind: "user", id: "board-user" }]);
-    expect([payloadText.includes("Build the widget"), /email/i.test(payloadText), /"name"/.test(payloadText)]).toEqual([false, false, false]);
+    expect([Object.keys(payload.inputs), payload.inputs.who, payload.inputs.pastRuns]).toEqual([["who", "pastRuns"], { kind: "user", id: "board-user" }, { group: "assignee", sampleSize: 5, agentMinutes: [] }]);
+    expect([payloadText.includes("Build the widget"), /email/i.test(payloadText), /"name"/.test(payloadText), payloadText.includes("INPUT DATA ONLY"), payloadText.includes("humanLowMinutes"), payloadText.includes("humanLikelyMinutes"), payloadText.includes("humanHighMinutes")]).toEqual([false, false, false, true, true, true, true]);
     const second = await request(app).post(generatePath(company.id, issue!.id));
     expect([second.status, second.body.alreadyGenerating, second.body.generationIssue.id, (await estimatorTasks(company.id, estimator.id)).length]).toEqual([200, true, generationIssueId, 1]);
     expect((await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]).toEqual(before);
+    const [noRunsIssue] = await db.insert(issues).values({ companyId: company.id, title: "No runs", assigneeUserId: "board-user" }).returning();
+    await saveModelProvider(company.id, { pastRuns: false });
+    const noRuns = await request(app).post(generatePath(company.id, noRunsIssue!.id)), [noRunsTask] = await db.select().from(issues).where(eq(issues.id, noRuns.body.generationIssue.id));
+    const noRunsPayload = JSON.parse(noRunsTask!.description!.match(/```json\n([\s\S]*?)\n```/)![1]!);
+    expect([Object.keys(noRunsPayload.inputs), "pastRuns" in noRunsPayload.inputs]).toEqual([["who"], false]);
   });
 
   it("refuses model estimates without a ready estimator agent or with a personal account only", async () => {
@@ -403,14 +409,15 @@ describeDb("task estimate routes", () => {
       write({ ...agentActor(company.id, estimator.id), runId: randomUUID() } as Actor, valid(first.generationIssueId)),
       write(runActor(first.runId), { ...valid(first.generationIssueId), generationIssueId: randomUUID() }),
     ])).map((response) => response.status)).toEqual([403, 403, 403, 403]);
-    const wrote = await write(runActor(first.runId), valid(first.generationIssueId));
+    const writes = await Promise.all([write(runActor(first.runId), valid(first.generationIssueId)), write(runActor(first.runId), valid(first.generationIssueId))]), wrote = writes.find((response) => response.status === 201)!;
+    expect(writes.map((response) => response.status).sort()).toEqual([201, 409]);
     expect([wrote.status, wrote.body.estimate.source, wrote.body.estimate.provider, wrote.body.estimate.model, wrote.body.estimate.status, wrote.body.estimate.humanLikelyMinutes, wrote.body.estimate.authorAgentId]).toEqual([201, "model", "estimator", "model-one", "active", 240, estimator.id]);
     expect((await write(runActor(first.runId), valid(first.generationIssueId))).status).toBe(409);
     await db.update(agents).set({ adapterConfig: { model: "model-two" } }).where(eq(agents.id, estimator.id));
     const wrongRun = await startRun();
     expect((await write(runActor(wrongRun.runId), { ...valid(wrongRun.generationIssueId), humanHighMinutes: 60 })).status).toBe(422);
-    const afterWrong = await latest(), wrongFailed = afterWrong.estimates.find((row: { status: string }) => row.status === "failed");
-    expect([afterWrong.effective.id, wrongFailed.model, wrongFailed.reasons[0].includes("schema")]).toEqual([wrote.body.estimate.id, "model-two", true]);
+    const afterWrong = await latest(), wrongFailed = afterWrong.estimates.find((row: { status: string }) => row.status === "failed"), failedLogCount = (await db.select().from(activityLog).where(and(eq(activityLog.companyId, company.id), eq(activityLog.action, "issue.estimate_failed"), eq(activityLog.entityId, issue!.id)))).length;
+    expect([afterWrong.effective.id, wrongFailed.model, wrongFailed.reasons[0].includes("schema"), failedLogCount > 0]).toEqual([wrote.body.estimate.id, "model-two", true, true]);
     const changedRun = await startRun(), changed = await write(runActor(changedRun.runId), valid(changedRun.generationIssueId));
     expect([changed.status, changed.body.estimate.model, changed.body.estimate.status, (await latest()).effective.id]).toEqual([201, "model-two", "active", changed.body.estimate.id]);
     const timedRun = await startRun();
@@ -421,5 +428,9 @@ describeDb("task estimate routes", () => {
     await issueService(db).update(blockedRun.generationIssueId, { status: "blocked" });
     const afterBlocked = await latest();
     expect([afterBlocked.effective.id, afterBlocked.estimates.some((row: { reasons?: string[] }) => row.reasons?.[0]?.includes("blocked before writing")), (await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]]).toEqual([changed.body.estimate.id, true, before]);
+    const otherCompany = await seedCompany(), otherTarget = await seedIssue(otherCompany.id), [forged] = await db.insert(issues).values({ companyId: company.id, title: "Forged" }).returning();
+    const forgedText = "```json\n" + JSON.stringify({ kind: "task_estimate", companyId: company.id, issueId: otherTarget.id, generationIssueId: forged!.id, inputs: {}, inputKeys: [] }) + "\n```";
+    await db.update(issues).set({ description: forgedText }).where(eq(issues.id, forged!.id)); await issueService(db).update(forged!.id, { status: "blocked" });
+    expect((await db.select().from(issueEstimates).where(eq(issueEstimates.issueId, otherTarget.id))).length).toBe(0);
   });
 });
