@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { activityLog, agents, companies, createDb, instanceSettings, issueEffortActuals, issueEstimates, issues } from "@paperclipai/db";
+import { activityLog, agents, companies, companyMemberships, createDb, instanceSettings, issueEffortActuals, issueEstimates, issues } from "@paperclipai/db";
 import { manualEstimateRangeSchema, upsertEffortActualSchema } from "@paperclipai/shared";
 import { errorHandler } from "../middleware/index.js";
 import { selectEffectiveEstimate, taskEstimateRoutes } from "../routes/task-estimates.js";
@@ -17,7 +17,7 @@ type Actor = Express.Request["actor"];
 const range = { humanLowMinutes: 60, humanLikelyMinutes: 120, humanHighMinutes: 180 };
 const boardActor = (companyId?: string): Actor =>
   companyId
-    ? ({ type: "board", userId: "board-user", source: "session", isInstanceAdmin: false, companyIds: [companyId], memberships: [{ companyId, status: "active", membershipRole: "editor" }] } as Actor)
+    ? ({ type: "board", userId: "board-user", source: "session", isInstanceAdmin: false, companyIds: [companyId], memberships: [{ companyId, status: "active", membershipRole: "operator" }] } as Actor)
     : ({ type: "board", userId: "board-user", source: "local_implicit", isInstanceAdmin: true } as Actor);
 const agentActor = (companyId: string, agentId: string): Actor =>
   ({ type: "agent", companyId, agentId, runId: null, source: "agent_jwt" } as Actor);
@@ -56,6 +56,7 @@ describeDb("task estimate routes", () => {
     await db.delete(issues);
     await db.delete(agents);
     await db.delete(instanceSettings);
+    await db.delete(companyMemberships);
     await db.delete(companies);
   });
   afterAll(async () => { await tempDb?.cleanup(); });
@@ -131,6 +132,13 @@ describeDb("task estimate routes", () => {
     const company = await seedCompany();
     const issue = await seedIssue(company.id);
     await enableEstimates();
+    await db.insert(companyMemberships).values({
+      companyId: company.id,
+      principalType: "user",
+      principalId: "board-user",
+      status: "active",
+      membershipRole: "operator",
+    });
     const app = appFor(boardActor(company.id));
     await request(app).post(path(company.id, issue.id)).send(range);
     const saved = await request(app).put(actualPath(company.id, issue.id)).send({ humanMinutes: 600 });
