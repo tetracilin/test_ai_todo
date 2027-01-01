@@ -22,9 +22,10 @@
 # `unit` and `server-tests` are gates over parallel jobs: the work is in `unit-core`,
 # `unit-ui` and the `server-tests-shard` jobs, which are not required checks themselves.
 #
-# A push to beta does not repeat the tests when its files are exactly the files that were
-# green in the merged pull request (see `already_tested`). beta requires up-to-date
-# branches, so that is the normal case. Anything unclear runs everything.
+# A push to beta does not repeat a test group that ran and passed in the merged pull request
+# on exactly the same files (see scripts/already-tested.mjs). beta requires up-to-date
+# branches, so the files are normally the same. A group the pull request did not run, such as
+# the server tests of a ui change, runs here. Anything unclear runs everything.
 #
 # Hard fork of paperclipai/paperclip: upstream's pr.yml is gone. Its FAST code-behaviour
 # jobs live here; its SLOW jobs (sharded vitest, e2e) moved to t3-nightly.yml.
@@ -59,7 +60,9 @@ jobs:
       checks: read
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
-      already_tested: ${{ steps.tested.outputs.already_tested }}
+      unit_tested: ${{ steps.tested.outputs.unit_tested }}
+      build_tested: ${{ steps.tested.outputs.build_tested }}
+      server_tested: ${{ steps.tested.outputs.server_tested }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -89,8 +92,10 @@ jobs:
           echo "docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
       # Only for beta. develop is what staging and releases are built from, so it is
-      # always tested again. Every doubt or error leaves already_tested at false.
+      # always tested again. Every doubt or error means that the tests run.
       - id: tested
         if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
         shell: bash
@@ -99,7 +104,6 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          already_tested=false
           head=""
           # GitHub links the merge commit to its pull request a moment after the push.
           for _ in 1 2 3 4; do
@@ -108,23 +112,16 @@ jobs:
             [ -n "$head" ] && break
             sleep 5
           done
+          tree=""; head_tree=""; runs="[]"
           if [ -n "$head" ]; then
             tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || tree=""
             head_tree=$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha) || head_tree=""
-            # 15368 is GitHub Actions. `skipped` is what a docs-only pull request reports.
-            green=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" --jq '
-              [.check_runs[]
-                | select(.app.id == 15368)
-                | select(.name | IN("unit", "build", "build-image", "server-tests"))]
-              | (map(.name) | unique | length) == 4
-                and all(.[]; .conclusion == "success" or .conclusion == "skipped")') || green=""
-            echo "head=$head tree=$tree head_tree=$head_tree green=$green"
-            if [ -n "$tree" ] && [ "$tree" = "$head_tree" ] && [ "$green" = "true" ]; then
-              already_tested=true
-            fi
+            runs=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" \
+              --jq '[.check_runs[] | {name, conclusion, appId: .app.id}]') || runs="[]"
           fi
-          echo "already_tested=$already_tested"
-          echo "already_tested=$already_tested" >> "$GITHUB_OUTPUT"
+          echo "head=$head tree=$tree head_tree=$head_tree"
+          jq -n --arg tree "$tree" --arg headTree "$head_tree" --argjson checkRuns "$runs" \
+            '{$tree, $headTree, $checkRuns}' | node ./scripts/already-tested.mjs | tee -a "$GITHUB_OUTPUT"
 
   # Salvaged from pr.yml `policy` (fork guards only — the release-manifest and
   # lockfile-bot steps were deleted) plus the typecheck half of
@@ -132,7 +129,7 @@ jobs:
   unit_core:
     name: unit-core
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -165,6 +162,8 @@ jobs:
         run: node --test ./scripts/__tests__/run-vitest-stable-shard.test.mjs
       - name: Test e2e shard partition
         run: node --test ./scripts/__tests__/e2e-shard.test.mjs
+      - name: Test which groups a beta push may skip
+        run: node --test ./scripts/__tests__/already-tested.test.mjs
       - name: Test standalone package build concurrency
         run: node --test ./scripts/__tests__/build-standalone-concurrency.test.mjs
       - name: Test agent loop guard and state scripts
@@ -214,7 +213,7 @@ jobs:
   unit_ui:
     name: unit-ui
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -232,7 +231,7 @@ jobs:
         run: pnpm run test:run:general --group general-workspaces-a
 
   # The required check `unit` - use the EXACT name. It passes only when both jobs passed,
-  # or when this exact tree was already green in its pull request.
+  # or when they already passed on exactly these files in the merged pull request.
   unit:
     name: unit
     needs: [changes, unit_core, unit_ui]
@@ -242,13 +241,13 @@ jobs:
     steps:
       - name: Gate on the unit jobs
         env:
-          TESTED: ${{ needs.changes.outputs.already_tested }}
+          TESTED: ${{ needs.changes.outputs.unit_tested }}
           CORE: ${{ needs.unit_core.result }}
           UI: ${{ needs.unit_ui.result }}
         run: |
-          echo "already_tested=$TESTED core=$CORE ui=$UI"
+          echo "unit_tested=$TESTED core=$CORE ui=$UI"
           if [ "$TESTED" = "true" ]; then
-            echo "this tree was green in its pull request; nothing to run"
+            echo "these files passed the unit jobs in their pull request; nothing to run"
             exit 0
           fi
           [ "$CORE" = "success" ] && [ "$UI" = "success" ]
@@ -259,7 +258,7 @@ jobs:
   build:
     name: build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.build_tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -349,7 +348,7 @@ jobs:
   server_tests_general:
     name: server-tests-shard (general-server ${{ matrix.shard }})
     needs: [changes, server_changes]
-    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.already_tested != 'true'
+    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.server_tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -373,7 +372,7 @@ jobs:
   server_tests_serialized:
     name: server-tests-shard (serialized ${{ matrix.shard }})
     needs: [changes, server_changes]
-    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.already_tested != 'true'
+    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.server_tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -403,15 +402,15 @@ jobs:
     steps:
       - name: Gate on the shards
         env:
-          TESTED: ${{ needs.changes.outputs.already_tested }}
+          TESTED: ${{ needs.changes.outputs.server_tested }}
           CHANGES: ${{ needs.server_changes.result }}
           RELEVANT: ${{ needs.server_changes.outputs.relevant }}
           GENERAL: ${{ needs.server_tests_general.result }}
           SERIALIZED: ${{ needs.server_tests_serialized.result }}
         run: |
-          echo "already_tested=$TESTED changes=$CHANGES relevant=$RELEVANT general=$GENERAL serialized=$SERIALIZED"
+          echo "server_tested=$TESTED changes=$CHANGES relevant=$RELEVANT general=$GENERAL serialized=$SERIALIZED"
           if [ "$TESTED" = "true" ]; then
-            echo "this tree was green in its pull request; nothing to run"
+            echo "these files passed the server shards in their pull request; nothing to run"
             exit 0
           fi
           if [ "$CHANGES" != "success" ]; then
