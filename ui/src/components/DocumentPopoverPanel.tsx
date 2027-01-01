@@ -4,12 +4,7 @@ import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import type { CompanyArtifact } from "../api/artifacts";
 import { DocumentPanelFileTree } from "./DocumentPanelFileTree";
 import { DocumentPanelTabs } from "./DocumentPanelTabs";
-import {
-  DocumentPanelEditor,
-  DocumentPanelNewDocument,
-  type DocumentPanelSubject,
-  type SavedPanelDocument,
-} from "./DocumentPanelEditor";
+import { DocumentPanelEditor, DocumentPanelNewDocument, type DocumentPanelSubject, type SavedPanelDocument } from "./DocumentPanelEditor";
 import type { MentionOption } from "./MarkdownEditor";
 import { ResizablePropertiesPanel } from "./PropertiesPanel";
 import { useOptionalPanel } from "../context/PanelContext";
@@ -30,8 +25,7 @@ export function documentPanelArtifact(document: DocumentPanelDocumentRef, issue:
 }
 
 type DocumentPanelTab =
-  | { kind: "artifact"; id: string; title: string; artifact: CompanyArtifact }
-  | { kind: "new-document"; id: string; title: string };
+  | { kind: "artifact"; id: string; title: string; artifact: CompanyArtifact } | { kind: "new-document"; id: string; title: string };
 
 export interface DocumentPopoverPanelProps {
   documentKey: string | null;
@@ -155,7 +149,7 @@ export function DocumentPopoverPanel({ documentKey, request, issue, subject, men
           {openTabs.length > 0 ? <DocumentPanelTabs tabs={openTabs} activeId={activeId} unsavedIds={unsavedIds} onSelect={setActiveId} onClose={closeTab} /> : "Edit pane"}
           {openTabs.map((tab) => (
             <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground">
-              {tab.kind === "artifact" ? <DocumentPanelEditor artifact={tab.artifact} companyId={companyId} subject={subject} onDirtyChange={onDirtyChange} /> : (
+              {tab.kind === "artifact" ? <DocumentPanelEditor artifact={tab.artifact} companyId={companyId} subject={tab.artifact.issue.id === issue?.id ? subject : undefined} onDirtyChange={onDirtyChange} /> : (
                 <DocumentPanelNewDocument tabId={tab.id} issueId={issue?.id ?? ""} subject={subject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDirtyChange={onDirtyChange} onCancel={() => closeTab(tab.id)} onCreated={(saved) => handleNewDocumentCreated(tab.id, saved)} />
               )}
             </div>

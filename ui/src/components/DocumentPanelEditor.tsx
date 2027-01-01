@@ -129,14 +129,8 @@ function MarkdownPanelEditor({ artifact, subject, onDirtyChange }: Pick<Document
 
 export interface SavedPanelDocument { id: string; key: string; title: string | null; updatedAt?: Date | string }
 export interface DocumentPanelNewDocumentProps {
-  tabId: string;
-  issueId: string;
-  subject?: DocumentPanelSubject | null;
-  mentions?: MentionOption[];
-  imageUploadHandler?: (file: File) => Promise<string>;
-  onDirtyChange: (id: string, dirty: boolean) => void;
-  onCancel: () => void;
-  onCreated: (document: SavedPanelDocument) => void;
+  tabId: string; issueId: string; subject?: DocumentPanelSubject | null; mentions?: MentionOption[]; imageUploadHandler?: (file: File) => Promise<string>;
+  onDirtyChange: (id: string, dirty: boolean) => void; onCancel: () => void; onCreated: (document: SavedPanelDocument) => void;
 }
 const NEW_DOCUMENT_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 
@@ -144,9 +138,7 @@ const NEW_DOCUMENT_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 export function DocumentPanelNewDocument({ tabId, issueId, subject, mentions, imageUploadHandler, onDirtyChange, onCancel, onCreated }: DocumentPanelNewDocumentProps) {
   const queryClient = useQueryClient();
   const api = panelSubject(subject, issueId);
-  const [key, setKey] = useState("");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
+  const [key, setKey] = useState(""); const [title, setTitle] = useState(""); const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
   const isPlan = key.trim().toLowerCase() === "plan";
   const keyError = key.trim().length > 0 && !NEW_DOCUMENT_KEY_PATTERN.test(key.trim()) ? "Use lowercase letters, numbers, -, or _, and start with a letter or number." : null;
