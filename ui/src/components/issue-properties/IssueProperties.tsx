@@ -94,6 +94,7 @@ import {
   thinkingEffortValueFor,
   toDateTimeLocalValue,
 } from "./helpers";
+import { IssueEffortRow } from "./IssueEffortRow";
 import { PropertyPicker } from "./property-picker";
 import { PropertyChip, PropertyRow, PropertySection } from "./primitives";
 import { issueReviewPolicyBadge } from "../../lib/review-policy";
@@ -216,6 +217,7 @@ export function IssueProperties({
     queryFn: () => instanceSettingsApi.getExperimental(),
   });
   const taskWatchdogsEnabled = experimentalSettings?.enableTaskWatchdogs === true;
+  const taskEstimatesEnabled = experimentalSettings?.enableTaskEstimates === true;
   // Canonical positive gate controls the Properties | Plans | Artifacts shell.
   // The hook fails closed to the classic stacked sections while loading/error
   // and when no QueryClient is available; Classic Task Interface still wins.
@@ -2184,6 +2186,14 @@ export function IssueProperties({
         >
           {assigneeContent}
         </PropertyPicker>
+
+        <IssueEffortRow
+          key={issue.id}
+          companyId={companyId ?? null}
+          issueId={issue.id}
+          status={issue.status}
+          enabled={taskEstimatesEnabled}
+        />
 
         {showAssigneeAdapterOptions ? (
           <PropertyPicker
