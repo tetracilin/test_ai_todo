@@ -28,6 +28,8 @@ describe("prompt handoff", () => {
   beforeEach(() => {
     process.env = { ...ORIGINAL_ENV };
     delete process.env.PAPERCLIP_API_KEY;
+    // Without this the commands read the CLI profile of the person who runs the tests.
+    process.env.PAPERCLIP_CONTEXT = createTempContextPath();
     vi.restoreAllMocks();
   });
 
