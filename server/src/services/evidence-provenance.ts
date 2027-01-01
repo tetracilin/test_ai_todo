@@ -100,6 +100,13 @@ export interface EvidenceWedgeMetricInput {
   engineerUserId?: string;
   /** Restrict to one work package (`issues.parent_id`). */
   workPackageIssueId?: string;
+  /**
+   * Downtime windows left out of the measurement (WP-0 op AC9). A filing act
+   * inside ANY of these windows is in no count and in no sample size; both
+   * ends are inclusive, exactly like `from`/`to`. The band is still called on
+   * the three remaining counts, so an excluded window can only shrink n.
+   */
+  exclude?: Array<{ from: Date; to: Date }>;
 }
 
 /**
@@ -162,6 +169,15 @@ export function evidenceProvenanceService(db: Db) {
       // exactly at `to`, is inside the window.
       if (input.from) conditions.push(sql`f.created_at >= ${input.from.toISOString()}::timestamptz`);
       if (input.to) conditions.push(sql`f.created_at <= ${input.to.toISOString()}::timestamptz`);
+      // Excluded downtime windows: both ends inclusive, and expressed as a
+      // SQL condition on the filing act rather than a post-filter so an
+      // excluded row leaves EVERY count (total, bot, manual, system) and
+      // therefore n as well. Callers that pass no window give identical SQL.
+      for (const window of input.exclude ?? []) {
+        conditions.push(
+          sql`NOT (f.created_at >= ${window.from.toISOString()}::timestamptz AND f.created_at <= ${window.to.toISOString()}::timestamptz)`,
+        );
+      }
       if (input.engineerUserId) conditions.push(sql`i.assignee_user_id = ${input.engineerUserId}`);
       if (input.workPackageIssueId) conditions.push(sql`i.parent_id = ${input.workPackageIssueId}::uuid`);
       const filter = conditions.length > 0 ? sql` AND ${sql.join(conditions, sql` AND `)}` : sql``;
