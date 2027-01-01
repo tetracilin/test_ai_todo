@@ -41,6 +41,7 @@ export interface DiscordSettings {
     status: "linked" | "unlinked";
     discordUserId: string | null;
   };
+  bridgeConfigured: boolean;
   preferences: DiscordNotificationPreference[];
   guilds: DiscordGuild[];
   channels: DiscordNotificationChannel[];

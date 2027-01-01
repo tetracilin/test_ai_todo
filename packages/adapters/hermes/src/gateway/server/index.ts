@@ -1,6 +1,7 @@
 import type { AdapterSessionCodec } from "@paperclipai/adapter-utils";
 
 export { execute, resolveSessionKey, parseSseFramesForTest, mapFinalResultForTest } from "./execute.js";
+export { resolveRunBoundAgentJwt } from "./run-key.js";
 export { testEnvironment } from "./test.js";
 export { getConfigSchema } from "./config-schema.js";
 

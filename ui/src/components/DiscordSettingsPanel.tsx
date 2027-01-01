@@ -150,8 +150,10 @@ export function DiscordSettingsPanel({ companyId }: { companyId: string | null }
               <h3 id="discord-identity-heading" className="font-medium">Discord identity</h3>
               {linked ? (
                 <p className="text-sm text-muted-foreground">Connected to Discord user {settings.link.discordUserId}.</p>
-              ) : (
+              ) : settings.bridgeConfigured ? (
                 <p className="text-sm text-muted-foreground">Not connected. Create a one-time code, then use `/paperclip link code:&lt;code&gt;` in Discord.</p>
+              ) : (
+                <p className="text-sm text-muted-foreground">The Discord bot is not set up on this server yet.</p>
               )}
             </div>
 
@@ -186,7 +188,7 @@ export function DiscordSettingsPanel({ companyId }: { companyId: string | null }
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
-            ) : (
+            ) : settings.bridgeConfigured ? (
               <div className="space-y-3">
                 <Button type="button" onClick={() => linkCodeMutation.mutate()} disabled={busy}>
                   {linkCodeMutation.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Link2 className="size-4" />}
@@ -200,7 +202,7 @@ export function DiscordSettingsPanel({ companyId }: { companyId: string | null }
                   </div>
                 ) : null}
               </div>
-            )}
+            ) : null}
           </section>
 
           <form

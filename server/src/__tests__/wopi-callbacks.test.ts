@@ -42,12 +42,12 @@ vi.mock("../services/artifacts.js", () => ({
   }),
 }));
 
-const { wopiRoutes } = await import("../routes/wopi.js");
+const { officeEditorRoutes } = await import("../routes/wopi.js");
 
 function setup(
   now: () => number = Date.now,
   signedInAs?: Express.Request["actor"],
-  options: { trustedOrigins?: string[] } = {},
+  options: { trustedOrigins?: string[]; editorEnabled?: boolean } = {},
 ) {
   const store = createWopiSessionStore({ now });
   const session = store.create({
@@ -77,8 +77,13 @@ function setup(
       next();
     });
   }
-  app.use("/api", wopiRoutes(db, {} as StorageService, store, options));
+  app.use("/api", officeEditorRoutes(db, {} as StorageService, store, {
+    trustedOrigins: options.trustedOrigins,
+    enabled: options.editorEnabled ?? true,
+  }));
   app.get("/api/other", (_req, res) => void res.json({ ok: true }));
+  // Same catch-all as server/src/app.ts, so a request no route owns answers like production.
+  app.use("/api", (_req, res) => void res.status(404).json({ error: "API route not found" }));
   app.use(errorHandler);
   const call = (method: "get" | "post", path: string, token = session.token) =>
     request(app)[method](path).query({ access_token: token }).set("Authorization", `Bearer ${token}`);
@@ -249,5 +254,56 @@ describe("Office editor callbacks", () => {
     expect((await save("after an hour")).status).toBe(200);
     clock += DEFAULT_SESSION_TTL_MS;
     expect((await save("too late")).status).toBe(401);
+  });
+});
+
+describe("Office editor turned off", () => {
+  const openSession = (app: express.Express, companyId = "company-a") =>
+    request(app).post(`/api/companies/${companyId}/artifacts/artifact-a/editor-sessions`).send({ versionName: "Review" });
+
+  it("tells the person the editor is not turned on instead of route not found", async () => {
+    const { app } = setup(
+      Date.now,
+      { type: "board", userId: "user-1", sessionId: "login-1", companyIds: ["company-a"], source: "session" },
+      { editorEnabled: false },
+    );
+    const response = await openSession(app);
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: "The Word and Excel editor is not turned on on this server.",
+      code: "office_editor_disabled",
+    });
+  });
+
+  it("still refuses a company the person cannot access, as today", async () => {
+    const { app } = setup(
+      Date.now,
+      { type: "agent", agentId: "agent-1", companyId: "company-a", source: "agent_api_key" },
+      { editorEnabled: false },
+    );
+    const response = await openSession(app, "company-b");
+    expect(response.status).toBe(403);
+    expect(response.body.error).toBe("Agent key cannot access another company");
+  });
+
+  it("answers file callbacks with 404 and no file information", async () => {
+    const { app, file } = setup(
+      Date.now,
+      { type: "board", userId: "user-1", sessionId: "login-1", companyIds: ["company-a"], source: "session" },
+      { editorEnabled: false },
+    );
+    const response = await request(app).get(file).query({ access_token: "x".repeat(43) }).set("Authorization", `Bearer ${"x".repeat(43)}`);
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ error: "API route not found" });
+    expect(JSON.stringify(response.body)).not.toContain("report.docx");
+  });
+
+  it("still opens an editor session when the editor is turned on", async () => {
+    const { app } = setup(
+      Date.now,
+      { type: "board", userId: "user-1", sessionId: "login-1", companyIds: ["company-a"], source: "session" },
+      { editorEnabled: true },
+    );
+    expect((await openSession(app)).status).toBe(201);
   });
 });
