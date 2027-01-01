@@ -49,13 +49,11 @@ describe("task estimate validators", () => {
 
 describe("estimator input filter", () => {
   it("defaults every input on and keeps a switched-off input out of the provider input", () => {
-    const keys = ["who", "experience", "description", "clarity", "pastRuns"] as const;
-    const all = { who: true, experience: true, description: true, clarity: true, pastRuns: true };
-    const facts = { who: { kind: "user", id: "u1" }, experience: 3, description: "text", clarity: 4, pastRuns: [60] };
+    const all = { who: true, experience: true, description: true, clarity: true, pastRuns: true }, facts = { who: { kind: "user", id: "u1" }, experience: 3, description: "text", clarity: 4, pastRuns: [60] };
     expect(resolveEstimatorInputs(null)).toEqual(all);
     expect(resolveEstimatorInputs({ description: false, who: "no" })).toMatchObject({ who: true, description: false, pastRuns: true });
     expect(filterEstimatorInputs(all, facts)).toEqual(facts);
-    for (const key of keys) {
+    for (const key of ["who", "experience", "description", "clarity", "pastRuns"] as const) {
       const kept = filterEstimatorInputs({ ...all, [key]: false }, facts);
       expect([key in kept, Object.keys(kept).length]).toEqual([false, 4]);
     }
@@ -296,15 +294,13 @@ describeDb("task estimate routes", () => {
     expect((await request(appFor(boardActor(company.id))).put(settingsPath(company.id)).send(body)).status).toBe(403);
     expect((await request(appFor(agentActor(company.id, (await seedAgent(company.id)).id))).get(settingsPath(company.id))).status).toBe(403);
     const saved = await request(appFor(boardActor())).put(settingsPath(company.id)).send(body);
-    expect(saved.status).toBe(200);
-    expect(saved.body.settings).toMatchObject({ enabled: true, minutesPerManDay: 480, allowedInputs: { description: false, who: true } });
+    expect([saved.status, saved.body.settings.enabled, saved.body.settings.minutesPerManDay, saved.body.settings.allowedInputs.description, saved.body.settings.allowedInputs.who]).toEqual([200, true, 480, false, true]);
     expect((await request(appFor(boardActor())).post(generatePath(company.id, issue.id))).status).toBe(201);
   });
   it("changing man-day hours never alters stored estimate minutes", async () => {
     const company = await seedCompany(), issue = await seedIssue(company.id);
     await enableEstimates();
-    const created = await request(appFor(boardActor())).post(path(company.id, issue.id)).send({ humanLowMinutes: 480, humanLikelyMinutes: 720, humanHighMinutes: 960 });
-    expect(created.status).toBe(201);
+    expect((await request(appFor(boardActor())).post(path(company.id, issue.id)).send({ humanLowMinutes: 480, humanLikelyMinutes: 720, humanHighMinutes: 960 })).status).toBe(201);
     const saved = await request(appFor(boardActor())).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 360 });
     expect(saved.body.settings.minutesPerManDay).toBe(360);
     const rows = await db.select().from(issueEstimates).where(eq(issueEstimates.issueId, issue.id));
@@ -317,29 +313,26 @@ describeDb("task estimate routes", () => {
     let captured: Parameters<EstimateProvider["estimate"]>[0] | null = null;
     const capture: EstimateProvider = {
       name: "capture", destination: "local",
-      estimate: async (input) => {
-        captured = input;
-        return { provider: "capture", destination: "local", humanLowMinutes: 60, humanLikelyMinutes: 120, humanHighMinutes: 180, agentLowMinutes: null, agentHighMinutes: null, clarity: null, confidence: "low", reasons: ["fake"], openQuestions: [], sampleSize: 5, group: "company" };
-      },
+      estimate: async (input) => { captured = input; return { provider: "capture", destination: "local", humanLowMinutes: 60, humanLikelyMinutes: 120, humanHighMinutes: 180, agentLowMinutes: null, agentHighMinutes: null, clarity: null, confidence: "low", reasons: ["fake"], openQuestions: [], sampleSize: 5, group: "company" }; },
     };
     const app = appFor(boardActor(), () => capture);
     const save = (allowedInputs: Record<string, boolean>) => request(appFor(boardActor())).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 480, allowedInputs });
     await save({ description: false, who: false });
     const generated = await request(app).post(generatePath(company.id, issue!.id));
-    expect(generated.status).toBe(201);
-    expect(captured!.inputs).toEqual({});
-    expect([Object.keys(captured!.inputs!), generated.body.estimate.inputsUsed.inputs]).toEqual([[], []]);
+    expect([generated.status, captured!.inputs, Object.keys(captured!.inputs!), generated.body.estimate.inputsUsed.inputs, "description" in captured!.issue, captured!.issue.assigneeUserId, captured!.issue.assigneeAgentId]).toEqual([201, {}, [], [], false, null, null]);
     await save({ description: true });
     captured = null;
     await request(app).post(generatePath(company.id, issue!.id));
-    expect(captured!.inputs).toEqual({ description: "Build the widget" });
+    expect([captured!.inputs, captured!.issue.assigneeUserId, "description" in captured!.issue]).toEqual([{ description: "Build the widget" }, null, false]);
+    await save({ description: true, who: true });
+    captured = null;
+    await request(app).post(generatePath(company.id, issue!.id));
+    expect([captured!.inputs, captured!.issue.assigneeUserId]).toEqual([{ who: { kind: "user", id: "board-user" }, description: "Build the widget" }, "board-user"]);
   });
-
   it("lets only an admin change an experience level, shows it to the person and logs it without the level", async () => {
     const company = await seedCompany(), other = await seedCompany();
     await db.insert(companyMemberships).values({ companyId: company.id, principalType: "user", principalId: "board-user", status: "active", membershipRole: "operator" });
-    const admin = appFor(boardActor()), member = appFor(boardActor(company.id)), exp = experiencePath(company.id);
-    const body = (level: number | null) => ({ subjectType: "user", subjectId: "board-user", level });
+    const admin = appFor(boardActor()), member = appFor(boardActor(company.id)), exp = experiencePath(company.id), body = (level: number | null) => ({ subjectType: "user", subjectId: "board-user", level });
     expect((await request(admin).put(exp).send(body(5))).status).toBe(400);
     expect((await request(member).put(exp).send(body(3))).status).toBe(403);
     expect((await request(admin).put(exp).send(body(3))).status).toBe(200);

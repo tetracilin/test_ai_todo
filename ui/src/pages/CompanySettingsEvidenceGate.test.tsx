@@ -29,11 +29,7 @@ const mockCompaniesApi = vi.hoisted(() => ({
   get: vi.fn(),
 }));
 
-const mockTaskEstimatesApi = vi.hoisted(() => ({
-  getEstimatorSettings: vi.fn(),
-  saveEstimatorSettings: vi.fn(),
-  getMyExperience: vi.fn(),
-}));
+const mockTaskEstimatesApi = vi.hoisted(() => ({ getEstimatorSettings: vi.fn(), saveEstimatorSettings: vi.fn(), getMyExperience: vi.fn() }));
 
 const mockAssetsApi = vi.hoisted(() => ({
   uploadCompanyLogo: vi.fn(),
@@ -45,9 +41,7 @@ vi.mock("../api/companies", () => ({
   companiesApi: mockCompaniesApi,
 }));
 
-vi.mock("../api/taskEstimates", () => ({
-  taskEstimatesApi: mockTaskEstimatesApi,
-}));
+vi.mock("../api/taskEstimates", () => ({ taskEstimatesApi: mockTaskEstimatesApi }));
 
 vi.mock("../api/assets", () => ({
   assetsApi: mockAssetsApi,
@@ -301,9 +295,7 @@ describe("CompanySettings evidence gate toggle", () => {
     await act(async () => { click(checkbox!); });
     const save = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Save estimator settings"));
     await act(async () => { click(save!); });
-    await waitForAssertion(() => {
-      expect(mockTaskEstimatesApi.saveEstimatorSettings).toHaveBeenCalledWith("company-1", { enabled: false, minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: false, clarity: true, pastRuns: true } });
-    });
+    await waitForAssertion(() => { expect(mockTaskEstimatesApi.saveEstimatorSettings).toHaveBeenCalledWith("company-1", { enabled: false, minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: false, clarity: true, pastRuns: true } }); });
     await act(() => { root.unmount(); });
   });
 });

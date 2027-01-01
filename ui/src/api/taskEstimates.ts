@@ -24,19 +24,8 @@ export interface TaskEstimatesResponse {
   actual: TaskEffortActual | null;
 }
 
-export interface EstimatorSettings {
-  companyId: string;
-  enabled: boolean;
-  provider: string;
-  minutesPerManDay: number;
-  allowedInputs: Record<string, boolean>;
-}
-
-export interface EstimatorSettingsUpdate {
-  enabled: boolean;
-  minutesPerManDay: number;
-  allowedInputs?: Record<string, boolean>;
-}
+export interface EstimatorSettings { companyId: string; enabled: boolean; provider: string; minutesPerManDay: number; allowedInputs: Record<string, boolean>; }
+export interface EstimatorSettingsUpdate { enabled: boolean; minutesPerManDay: number; allowedInputs?: Record<string, boolean>; }
 
 export const taskEstimatesApi = {
   get: (companyId: string, issueId: string) =>

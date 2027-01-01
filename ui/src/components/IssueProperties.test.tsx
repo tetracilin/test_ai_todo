@@ -59,6 +59,8 @@ const mockInstanceSettingsApi = vi.hoisted(() => ({
   getExperimental: vi.fn(),
 }));
 
+const mockTaskEstimatesApi = vi.hoisted(() => ({ get: vi.fn(), saveManual: vi.fn(), saveActual: vi.fn(), getEstimatorSettings: vi.fn(), getMyExperience: vi.fn(), saveEstimatorSettings: vi.fn() }));
+
 const mockSchedulingApi = vi.hoisted(() => ({
   getIssueScheduling: vi.fn(async () => ({ scheduling: null })),
   upsertIssueScheduling: vi.fn(),
@@ -109,6 +111,10 @@ vi.mock("../api/instanceSettings", () => ({
 
 vi.mock("../api/scheduling", () => ({
   schedulingApi: mockSchedulingApi,
+}));
+
+vi.mock("../api/taskEstimates", () => ({
+  taskEstimatesApi: mockTaskEstimatesApi,
 }));
 
 vi.mock("../context/ToastContext", () => ({
@@ -442,7 +448,7 @@ function createExecutionState(overrides: Partial<IssueExecutionState> = {}): Iss
   };
 }
 
-function renderPropertiesWithQueryClient(container: HTMLDivElement, props: ComponentProps<typeof IssueProperties>) {
+function renderPropertiesWithQueryClient(container: HTMLDivElement, props: ComponentProps<typeof IssueProperties>, experimental: Record<string, unknown> = {}, seed?: (client: QueryClient) => void) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -454,7 +460,9 @@ function renderPropertiesWithQueryClient(container: HTMLDivElement, props: Compo
   queryClient.setQueryData(queryKeys.instance.experimentalSettings, {
     enableTaskChatRedesign: true,
     enableClassicTaskInterface: false,
+    ...experimental,
   });
+  seed?.(queryClient);
   const root = createRoot(container);
   act(() => {
     root.render(
@@ -3520,5 +3528,19 @@ describe("IssueProperties", () => {
     expect(findApprovalsRow()?.textContent).toContain("Anyone else");
 
     act(() => root.unmount());
+  });
+
+  it("shows the effort row only when the instance flag and the company estimator switch are both on", async () => {
+    const settings = (enabled: boolean) => ({ settings: { companyId: "company-1", enabled, provider: "history", minutesPerManDay: 480, allowedInputs: {} } });
+    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue(settings(false));
+    mockTaskEstimatesApi.get.mockResolvedValue({ estimates: [], effective: null, actual: null });
+    const props = { issue: createIssue(), childIssues: [], onUpdate: vi.fn(), inline: true };
+    const first = renderPropertiesWithQueryClient(container, props, { enableTaskEstimates: true });
+    await waitForAssertion(() => { expect(first.queryClient.getQueryData(queryKeys.companies.estimatorSettings("company-1"))).toEqual(settings(false)); });
+    expect([container.textContent?.includes("Set my own"), mockTaskEstimatesApi.get.mock.calls.length]).toEqual([false, 0]);
+    act(() => first.root.unmount());
+    const second = renderPropertiesWithQueryClient(container, props, { enableTaskEstimates: true }, (client) => client.setQueryData(queryKeys.companies.estimatorSettings("company-1"), settings(true)));
+    await waitForAssertion(() => { expect(container.textContent).toContain("Set my own"); });
+    act(() => second.root.unmount());
   });
 });

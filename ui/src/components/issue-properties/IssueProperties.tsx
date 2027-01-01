@@ -19,6 +19,7 @@ import { executionWorkspacesApi } from "../../api/execution-workspaces";
 import { instanceSettingsApi } from "../../api/instanceSettings";
 import { issuesApi } from "../../api/issues";
 import { projectsApi } from "../../api/projects";
+import { taskEstimatesApi } from "../../api/taskEstimates";
 import { useCompany } from "../../context/CompanyContext";
 import { useSidebar } from "../../context/SidebarContext";
 import { queryKeys } from "../../lib/queryKeys";
@@ -223,6 +224,13 @@ export function IssueProperties({
   });
   const taskWatchdogsEnabled = experimentalSettings?.enableTaskWatchdogs === true;
   const taskEstimatesEnabled = experimentalSettings?.enableTaskEstimates === true;
+  const { data: estimatorSettings } = useQuery({
+    queryKey: queryKeys.companies.estimatorSettings(companyId ?? ""),
+    queryFn: () => taskEstimatesApi.getEstimatorSettings(companyId!),
+    enabled: taskEstimatesEnabled && !!companyId,
+  });
+  // Both the instance flag and the company switch must be on; the switch is off by default.
+  const taskEstimatesVisible = taskEstimatesEnabled && estimatorSettings?.settings.enabled === true;
   // Canonical positive gate controls the Properties | Plans | Artifacts shell.
   // The hook fails closed to the classic stacked sections while loading/error
   // and when no QueryClient is available; Classic Task Interface still wins.
@@ -2197,7 +2205,7 @@ export function IssueProperties({
           companyId={companyId ?? null}
           issueId={issue.id}
           status={issue.status}
-          enabled={taskEstimatesEnabled}
+          enabled={taskEstimatesVisible}
         />
 
         <IssueScheduleRow

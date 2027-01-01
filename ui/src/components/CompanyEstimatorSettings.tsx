@@ -2,32 +2,32 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DEFAULT_ESTIMATOR_ALLOWED_INPUTS, DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY, ESTIMATOR_INPUT_KEYS, type EstimatorInputKey } from "@paperclipai/shared";
 import { taskEstimatesApi } from "../api/taskEstimates";
+import { queryKeys } from "../lib/queryKeys";
 import { Field, ToggleField } from "./agent-config-primitives";
 import { Button } from "@/components/ui/button";
 const INPUT_LABELS: Record<EstimatorInputKey, string> = { who: "Who is assigned", experience: "Experience level", description: "Task description", clarity: "How clear the task is", pastRuns: "Past run times" };
 const ESTIMATES_ONLY = "Experience level is used for estimates only, never to judge performance.";
 export function CompanyEstimatorSettings({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
-  const settingsKey = ["companies", companyId, "estimator-settings"];
+  const settingsKey = queryKeys.companies.estimatorSettings(companyId);
   const settingsQuery = useQuery({ queryKey: settingsKey, queryFn: () => taskEstimatesApi.getEstimatorSettings(companyId), retry: false });
   const experienceQuery = useQuery({ queryKey: ["companies", companyId, "estimator-experience-me"], queryFn: () => taskEstimatesApi.getMyExperience(companyId), retry: false });
-  const saved = settingsQuery.data?.settings;
+  const saved = settingsQuery.data?.settings, loaded = saved?.companyId === companyId;
   const [enabled, setEnabled] = useState(false);
   const [hours, setHours] = useState(String(DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY / 60));
   const [allowedInputs, setAllowedInputs] = useState<Record<EstimatorInputKey, boolean>>({ ...DEFAULT_ESTIMATOR_ALLOWED_INPUTS });
+  // Only settings loaded for this company fill the draft; a company change resets it.
   useEffect(() => {
-    if (!saved) return;
-    setEnabled(saved.enabled);
-    setHours(String(Number((saved.minutesPerManDay / 60).toFixed(2))));
-    setAllowedInputs(Object.fromEntries(ESTIMATOR_INPUT_KEYS.map((key) => [key, saved.allowedInputs?.[key] ?? DEFAULT_ESTIMATOR_ALLOWED_INPUTS[key]])) as Record<EstimatorInputKey, boolean>);
-  }, [saved]);
+    setEnabled(saved?.enabled ?? false);
+    setHours(String(Number(((saved?.minutesPerManDay ?? DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY) / 60).toFixed(2))));
+    setAllowedInputs(Object.fromEntries(ESTIMATOR_INPUT_KEYS.map((key) => [key, saved?.allowedInputs?.[key] ?? DEFAULT_ESTIMATOR_ALLOWED_INPUTS[key]])) as Record<EstimatorInputKey, boolean>);
+  }, [saved, companyId]);
   const saveMutation = useMutation({
     mutationFn: (minutesPerManDay: number) => taskEstimatesApi.saveEstimatorSettings(companyId, { enabled, minutesPerManDay, allowedInputs }),
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: settingsKey }); },
   });
-  const hoursValue = Number(hours);
-  const hoursValid = hours.trim() !== "" && Number.isFinite(hoursValue) && hoursValue >= 1 && hoursValue <= 24;
-
+  const hoursValue = Number(hours), hoursValid = hours.trim() !== "" && Number.isFinite(hoursValue) && hoursValue >= 1 && hoursValue <= 24;
+  const experienceText = experienceQuery.isError ? "Could not load your experience level." : experienceQuery.isPending ? "Your experience level: loading..." : `Your experience level: ${experienceQuery.data?.level ?? "Not set"}`;
   return (
     <div className="max-w-2xl space-y-4" data-testid="company-settings-estimator-section">
       <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Task estimator</div>
@@ -55,9 +55,9 @@ export function CompanyEstimatorSettings({ companyId }: { companyId: string }) {
               ))}
             </div>
           </div>
-          <div className="text-xs text-muted-foreground">Your experience level: {experienceQuery.data?.level ?? "Not set"}</div>
+          <div className="text-xs text-muted-foreground">{experienceText}</div>
           <div className="flex items-center gap-2">
-            <Button size="sm" onClick={() => saveMutation.mutate(Math.round(hoursValue * 60))} disabled={saveMutation.isPending || !hoursValid}>{saveMutation.isPending ? "Saving..." : "Save estimator settings"}</Button>
+            <Button size="sm" onClick={() => saveMutation.mutate(Math.round(hoursValue * 60))} disabled={saveMutation.isPending || !hoursValid || !loaded}>{saveMutation.isPending ? "Saving..." : "Save estimator settings"}</Button>
             {saveMutation.isError && <span className="text-xs text-destructive">{saveMutation.error instanceof Error ? saveMutation.error.message : "Failed to save estimator settings"}</span>}
           </div>
         </div>

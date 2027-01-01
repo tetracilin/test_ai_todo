@@ -61,7 +61,6 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
     const actor = getActorInfo(req);
     await logActivity(db, { companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId, runId: actor.runId, agentApiKeyId: actor.agentApiKeyId, action, entityType: "company", entityId: companyId, details });
   }
-
   type IssueScope = {
     id: string;
     companyId: string;
@@ -272,20 +271,27 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
     if (req.actor.type !== "board") throw forbidden("Only board users can generate estimates");
     await assertCanWrite(req, companyId, issueId);
     const issue = await loadIssueInCompany(companyId, issueId);
-    const companySettings = await loadEstimatorSettings(companyId);
+    const allowed = (await loadEstimatorSettings(companyId)).allowedInputs;
     const subject = issue.assigneeAgentId ? { agentId: issue.assigneeAgentId, userId: null } : issue.assigneeUserId ? { agentId: null, userId: issue.assigneeUserId } : null;
     const [experienceRow] = subject
       ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), subject.agentId ? eq(estimatorExperience.agentId, subject.agentId) : eq(estimatorExperience.userId, subject.userId!)))
       : [];
     // Clarity is rated by the model provider later; past runs arrive with that provider too.
-    const inputs = filterEstimatorInputs(companySettings.allowedInputs, {
+    const inputs = filterEstimatorInputs(allowed, {
       who: subject ? { kind: subject.agentId ? "agent" : "user", id: subject.agentId ?? subject.userId } : undefined,
       experience: experienceRow?.level ?? undefined,
       description: issue.description?.trim() || undefined,
     });
+    // The provider goes only the fields the company allows: never the description, and the
+    // assignee only while `who` is on, so history groups never use a switched-off assignee.
+    const providerIssue = {
+      id: issue.id, projectId: issue.projectId, status: issue.status,
+      assigneeAgentId: allowed.who ? issue.assigneeAgentId : null,
+      assigneeUserId: allowed.who ? issue.assigneeUserId : null,
+    };
     const result = await estimateProvider(db).estimate({
       companyId,
-      issue,
+      issue: providerIssue,
       inputs,
       canRead: async (candidate) =>
         (
@@ -335,19 +341,16 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
 
   // Settings stay editable while the instance flag is off, so a company can configure ahead.
   router.get("/companies/:companyId/estimator-settings", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertBoardCompany(req, companyId);
-    res.json({ settings: await loadEstimatorSettings(companyId) });
+    assertBoardCompany(req, req.params.companyId as string);
+    res.json({ settings: await loadEstimatorSettings(req.params.companyId as string) });
   });
 
   router.put("/companies/:companyId/estimator-settings", validate(estimatorSettingsSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     await requireCompanyAdmin(req, companyId);
     const current = await loadEstimatorSettings(companyId);
-    const allowedInputs = { ...current.allowedInputs, ...(req.body.allowedInputs ?? {}) };
-    const values = { companyId, enabled: req.body.enabled, provider: current.provider, minutesPerManDay: req.body.minutesPerManDay, allowedInputs };
-    const [saved] = await db.insert(estimatorSettings).values(values)
-      .onConflictDoUpdate({ target: estimatorSettings.companyId, set: { enabled: values.enabled, minutesPerManDay: values.minutesPerManDay, allowedInputs, updatedAt: new Date() } }).returning();
+    const allowedInputs = { ...current.allowedInputs, ...(req.body.allowedInputs ?? {}) }, values = { companyId, enabled: req.body.enabled, provider: current.provider, minutesPerManDay: req.body.minutesPerManDay, allowedInputs };
+    const [saved] = await db.insert(estimatorSettings).values(values).onConflictDoUpdate({ target: estimatorSettings.companyId, set: { enabled: values.enabled, minutesPerManDay: values.minutesPerManDay, allowedInputs, updatedAt: new Date() } }).returning();
     const view: EstimatorSettingsView = { companyId, enabled: saved!.enabled, provider: saved!.provider, minutesPerManDay: saved!.minutesPerManDay, allowedInputs: resolveEstimatorInputs(saved!.allowedInputs) };
     await logCompanyActivity(req, companyId, "company.estimator_settings_updated", { enabled: view.enabled, minutesPerManDay: view.minutesPerManDay, allowedInputs: view.allowedInputs });
     res.json({ settings: view });
@@ -365,24 +368,14 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
     const companyId = req.params.companyId as string;
     await requireCompanyAdmin(req, companyId);
     const { subjectType, subjectId, level } = req.body as { subjectType: "user" | "agent"; subjectId: string; level: number | null };
-    if (subjectType === "user") {
-      const [member] = await db.select({ id: companyMemberships.id }).from(companyMemberships)
-        .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"), eq(companyMemberships.principalId, subjectId), eq(companyMemberships.status, "active")));
-      if (!member) throw notFound("Company member not found");
-    } else {
-      const [agent] = await db.select({ id: agents.id }).from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, subjectId)));
-      if (!agent) throw notFound("Agent not found");
-    }
-    const now = new Date();
-    if (level === null) {
-      await db.delete(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), subjectType === "user" ? eq(estimatorExperience.userId, subjectId) : eq(estimatorExperience.agentId, subjectId)));
-    } else if (subjectType === "user") {
-      await db.insert(estimatorExperience).values({ companyId, userId: subjectId, level, createdAt: now, updatedAt: now })
-        .onConflictDoUpdate({ target: [estimatorExperience.companyId, estimatorExperience.userId], set: { level, updatedAt: now } });
-    } else {
-      await db.insert(estimatorExperience).values({ companyId, agentId: subjectId, level, createdAt: now, updatedAt: now })
-        .onConflictDoUpdate({ target: [estimatorExperience.companyId, estimatorExperience.agentId], set: { level, updatedAt: now } });
-    }
+    const exists = subjectType === "user"
+      ? (await db.select({ id: companyMemberships.id }).from(companyMemberships).where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"), eq(companyMemberships.principalId, subjectId), eq(companyMemberships.status, "active")))).length > 0
+      : (await db.select({ id: agents.id }).from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, subjectId)))).length > 0;
+    if (!exists) throw notFound(subjectType === "user" ? "Company member not found" : "Agent not found");
+    const now = new Date(), subjectColumn = subjectType === "user" ? estimatorExperience.userId : estimatorExperience.agentId;
+    if (level === null) await db.delete(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), eq(subjectColumn, subjectId)));
+    else if (subjectType === "user") await db.insert(estimatorExperience).values({ companyId, userId: subjectId, level, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [estimatorExperience.companyId, estimatorExperience.userId], set: { level, updatedAt: now } });
+    else await db.insert(estimatorExperience).values({ companyId, agentId: subjectId, level, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [estimatorExperience.companyId, estimatorExperience.agentId], set: { level, updatedAt: now } });
     // Logged without the level itself: only who changed it and for which subject.
     await logCompanyActivity(req, companyId, "company.estimator_experience_updated", { subjectType, subjectId });
     res.json({ experience: { subjectType, subjectId, level } });
