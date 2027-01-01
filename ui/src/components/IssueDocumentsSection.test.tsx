@@ -530,6 +530,40 @@ describe("IssueDocumentsSection", () => {
     queryClient.clear();
   });
 
+  it("opens a document row in a filled tab and adds a second document as a second tab", async () => {
+    const issue = createIssue();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const plan = createIssueDocument({ id: "document-plan", key: "plan", title: "Plan", body: "Plan body text" });
+    const notes = createIssueDocument({ id: "document-notes", key: "notes", title: "Notes", body: "Notes body text" });
+    mockIssuesApi.listDocuments.mockResolvedValue([plan, notes]);
+    mockIssuesApi.getDocument.mockImplementation(async (_id: string, key: string) => (key === "notes" ? notes : plan));
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueDocumentsSection issue={issue} canDeleteDocuments={false} />
+        </QueryClientProvider>,
+      );
+    });
+    await flush(); await flush();
+    const openRow = (key: string) => container.querySelector(`button[aria-label="Open ${key} document in panel"]`) as HTMLButtonElement;
+    const tabs = () => [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
+    await act(async () => { openRow("plan").click(); });
+    await flush(); await flush();
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan"]);
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Plan body text");
+    await act(async () => { openRow("notes").click(); });
+    await flush(); await flush();
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan", "Notes"]);
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Notes body text");
+
+    await act(async () => {
+      root.unmount();
+    });
+    queryClient.clear();
+  });
+
   it("keeps system handoff documents out of the normal document surface", async () => {
     const issue = createIssue();
     const root = createRoot(container);
