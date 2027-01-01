@@ -1662,6 +1662,10 @@ export function createPluginWorkerHandle(
     // `open`. The host holds these frames here and replays them in order right
     // after it binds the route, so a batched frame is never lost.
     preOpen: JsonRpcNotification[];
+    // Set when a frame would pass the pre-bind frame bound before the route binds.
+    // That frame and every later one are dropped, so the route must end after the
+    // replay: an open route with missing data would look complete to the caller.
+    preOpenOverflow: boolean;
     pendingRequests: number;
     protocolErrors: number;
     totalDataBytes: number;
@@ -1708,8 +1712,9 @@ export function createPluginWorkerHandle(
     route.terminalized = true;
     route.state = "closed";
     route.listener = null;
-    route.buffered = [];
-    route.bufferedChars = 0;
+    // Drop any frame held before the route bound. Chunks already accepted into
+    // `buffered` stay, same as for the login pseudo-terminal route: a listener that
+    // attaches after the route ended still receives them. The route accepts no new frame.
     route.preOpen = [];
     clearDuplexChannelLifetimeTimer(route);
     // A terminalized route reports a null exit code, which the caller treats as a
@@ -1742,13 +1747,15 @@ export function createPluginWorkerHandle(
   // host replays the held frames in order after it binds the route. Bound the
   // hold by the pre-bind frame count, so a worker that floods frames before it
   // replies to the open cannot make the host hold an unbounded number of frames.
-  // Count one protocol error for each frame past the bound.
+  // A frame past the bound ends the route right after the replay, the same as a
+  // frame past the bound on an open route without a listener.
   function bufferPreOpenDuplexChannelNotification(
     route: DuplexChannelRoute,
     notification: JsonRpcNotification,
   ): void {
+    if (route.preOpenOverflow) return;
     if (route.preOpen.length >= maxDuplexChannelPreBindFrames) {
-      recordDuplexChannelProtocolError(route);
+      route.preOpenOverflow = true;
       return;
     }
     route.preOpen.push(notification);
@@ -1769,6 +1776,9 @@ export function createPluginWorkerHandle(
       } else if (notification.method === DUPLEX_CHANNEL_EXIT_NOTIFICATION) {
         routeDuplexChannelExit(notification);
       }
+    }
+    if (route.preOpenOverflow && route.state === "open") {
+      void terminalizeDuplexChannelRoute(route);
     }
   }
 
@@ -1914,6 +1924,7 @@ export function createPluginWorkerHandle(
       buffered: [],
       bufferedChars: 0,
       preOpen: [],
+      preOpenOverflow: false,
       pendingRequests: 0,
       protocolErrors: 0,
       totalDataBytes: 0,

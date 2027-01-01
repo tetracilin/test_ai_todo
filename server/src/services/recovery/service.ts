@@ -720,18 +720,10 @@ function livenessRecoveryLeafKey(companyId: string, state: string, leafIssueId: 
 }
 
 function isUniqueLivenessRecoveryConflict(error: unknown) {
-  if (!error || typeof error !== "object") return false;
-  const maybe = error as { code?: string; constraint?: string; message?: string };
-  return maybe.code === "23505" &&
-    (
-      maybe.constraint === "issues_active_liveness_recovery_incident_uq" ||
-      maybe.constraint === "issues_active_liveness_recovery_leaf_uq" ||
-      typeof maybe.message === "string" &&
-        (
-          maybe.message.includes("issues_active_liveness_recovery_incident_uq") ||
-          maybe.message.includes("issues_active_liveness_recovery_leaf_uq")
-        )
-    );
+  return (
+    isUniqueViolation(error, "issues_active_liveness_recovery_incident_uq") ||
+    isUniqueViolation(error, "issues_active_liveness_recovery_leaf_uq")
+  );
 }
 
 function formatDependencyPath(finding: IssueLivenessFinding) {

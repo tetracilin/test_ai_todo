@@ -11,16 +11,13 @@ import type {
   UpdateFolder,
 } from "@paperclipai/shared";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { isForeignKeyViolation, isUniqueViolation } from "../db-errors.js";
 
 const MAX_FOLDER_DEPTH = 4;
 const RESERVED_ROOT_SLUGS = new Set(["bundled", "my", "projects"]);
 const RESERVED_CHILD_ROOT_SYSTEM_KEYS = new Set(["my", "projects"]);
 
 type FolderRow = typeof folders.$inferSelect;
-
-function isPostgresError(error: unknown, code: string) {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
-}
 
 function normalizeName(name: string) {
   return name.trim();
@@ -236,7 +233,7 @@ export function folderService(db: Db, mutationLockHeld = false) {
         .returning()
         .then((rows) => rows[0]!);
     } catch (error) {
-      if (isPostgresError(error, "23505")) throw conflict("Folder slug already exists under this parent");
+      if (isUniqueViolation(error)) throw conflict("Folder slug already exists under this parent");
       throw error;
     }
     return (await getFolder(companyId, row.id))!;
@@ -267,7 +264,7 @@ export function folderService(db: Db, mutationLockHeld = false) {
         })
         .where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
     } catch (error) {
-      if (isPostgresError(error, "23505")) throw conflict("Folder slug already exists under this parent");
+      if (isUniqueViolation(error)) throw conflict("Folder slug already exists under this parent");
       throw error;
     }
     return getFolder(companyId, folderId);
@@ -325,8 +322,8 @@ export function folderService(db: Db, mutationLockHeld = false) {
         .set({ parentId, position: input.position, updatedAt: new Date() })
         .where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
     } catch (error) {
-      if (isPostgresError(error, "23505")) throw conflict("Folder slug already exists under this parent");
-      if (isPostgresError(error, "23503")) throw conflict("Parent folder changed during move");
+      if (isUniqueViolation(error)) throw conflict("Folder slug already exists under this parent");
+      if (isForeignKeyViolation(error)) throw conflict("Parent folder changed during move");
       throw error;
     }
     return getFolder(companyId, folderId);
@@ -348,7 +345,7 @@ export function folderService(db: Db, mutationLockHeld = false) {
     try {
       await db.delete(folders).where(and(eq(folders.companyId, companyId), eq(folders.id, folderId)));
     } catch (error) {
-      if (isPostgresError(error, "23503")) throw conflict("Move or delete nested folders first");
+      if (isForeignKeyViolation(error)) throw conflict("Move or delete nested folders first");
       throw error;
     }
     return existing;
