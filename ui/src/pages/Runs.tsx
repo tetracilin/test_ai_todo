@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { HEARTBEAT_RUN_STATUSES, type HeartbeatRun } from "@paperclipai/shared";
 import { ListVideo } from "lucide-react";
@@ -17,6 +17,35 @@ import { formatDateTime, formatDurationMs, formatTokens, runMetrics } from "../l
 const RUNS_PAGE_LIMIT = 100;
 const ERROR_RUN_STATUSES = ["failed", "timed_out"] as const;
 const SELECT_CLASS = "rounded-md border border-border bg-background px-2 py-1 text-xs";
+
+const RUN_SORT_KEYS = ["started", "cost", "duration"] as const;
+type RunSortKey = (typeof RUN_SORT_KEYS)[number];
+
+function runDurationMs(run: HeartbeatRun): number | null {
+  if (!run.startedAt || !run.finishedAt) return null;
+  const ms = new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
+}
+
+/** Runs with no value for the sort key go last in both directions. */
+export function sortRuns(runs: HeartbeatRun[], key: RunSortKey, direction: "asc" | "desc"): HeartbeatRun[] {
+  const sign = direction === "asc" ? 1 : -1;
+  const valueOf = (run: HeartbeatRun): number | null => {
+    if (key === "cost") { const metrics = runMetrics(run); return metrics.costReported ? metrics.cost : null; }
+    if (key === "duration") return runDurationMs(run);
+    const time = run.startedAt ? new Date(run.startedAt).getTime() : NaN;
+    return Number.isFinite(time) ? time : null;
+  };
+  return runs
+    .map((run, index) => ({ run, index, value: valueOf(run) }))
+    .sort((a, b) => {
+      if (a.value === null && b.value === null) return a.index - b.index;
+      if (a.value === null) return 1;
+      if (b.value === null) return -1;
+      return (a.value - b.value) * sign || a.index - b.index;
+    })
+    .map((entry) => entry.run);
+}
 
 function readRunIssueId(run: HeartbeatRun): string | null {
   const value = run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId;
@@ -56,6 +85,13 @@ export function Runs() {
   const agentId = searchParams.get("agentId") ?? "";
   const rawStatus = searchParams.get("status") ?? "";
   const status = (HEARTBEAT_RUN_STATUSES as readonly string[]).includes(rawStatus) ? rawStatus : "";
+  const adapterType = searchParams.get("adapterType") ?? "";
+  const model = searchParams.get("model") ?? "";
+  const from = searchParams.get("from") ?? "";
+  const to = searchParams.get("to") ?? "";
+  const rawSort = searchParams.get("sort") ?? "";
+  const sortKey: RunSortKey = (RUN_SORT_KEYS as readonly string[]).includes(rawSort) ? (rawSort as RunSortKey) : "started";
+  const sortDirection = searchParams.get("dir") === "asc" ? "asc" : "desc";
   const errorsOnly = searchParams.get("errors") === "1";
   const statuses = errorsOnly ? [...ERROR_RUN_STATUSES] : status ? [status] : [];
   const updateParams = (mutate: (params: URLSearchParams) => void) =>
@@ -70,18 +106,36 @@ export function Runs() {
     queryFn: () => issuesApi.list(selectedCompanyId!), enabled: Boolean(selectedCompanyId),
   });
   const runsQuery = useQuery({
-    queryKey: [...queryKeys.heartbeats(selectedCompanyId ?? "__none__", agentId || undefined), "company-runs", statuses.join(",") || "__all__"],
-    queryFn: () => heartbeatsApi.list(selectedCompanyId!, agentId || undefined, RUNS_PAGE_LIMIT, statuses.length > 0 ? { status: statuses } : {}),
+    queryKey: [...queryKeys.heartbeats(selectedCompanyId ?? "__none__", agentId || undefined), "company-runs", statuses.join(",") || "__all__", adapterType, model, from, to],
+    queryFn: () => heartbeatsApi.list(selectedCompanyId!, agentId || undefined, RUNS_PAGE_LIMIT, {
+      ...(statuses.length > 0 ? { status: statuses } : {}),
+      ...(adapterType ? { adapterType } : {}),
+      ...(model ? { model } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+    }),
     enabled: Boolean(selectedCompanyId),
   });
+  const adapterTypes = useMemo(
+    () => Array.from(new Set([...agents.map((agent) => agent.adapterType), ...(adapterType ? [adapterType] : [])])).sort(),
+    [agents, adapterType],
+  );
+  const loadedRuns = runsQuery.data;
+  const models = useMemo(
+    () => Array.from(new Set([
+      ...(loadedRuns ?? []).map((run) => runMetrics(run).model).filter((value): value is string => Boolean(value)),
+      ...(model ? [model] : []),
+    ])).sort(),
+    [loadedRuns, model],
+  );
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   const issueLabels = new Map(issues.map((issue) => [issue.id, issue.identifier ?? issue.id.slice(0, 8)]));
   const failedLookups = [agentsError && "agents", issuesError && "issues"].filter(Boolean).join(" and ");
 
   if (!selectedCompanyId) return <EmptyState icon={ListVideo} message="Select a company to view runs." />;
 
-  const runs = runsQuery.data ?? [];
-  const hasFilters = Boolean(agentId || status || errorsOnly);
+  const runs = sortRuns(runsQuery.data ?? [], sortKey, sortDirection);
+  const hasFilters = Boolean(agentId || status || errorsOnly || adapterType || model || from || to);
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
@@ -104,6 +158,47 @@ export function Runs() {
           >
             <option value="">All statuses</option>
             {HEARTBEAT_RUN_STATUSES.map((value) => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-muted-foreground">
+          <span>Adapter</span>
+          <select
+            aria-label="Filter by adapter" className={SELECT_CLASS} value={adapterType}
+            onChange={(event) => { const value = event.target.value; updateParams((params) => (value ? params.set("adapterType", value) : params.delete("adapterType"))); }}
+          >
+            <option value="">All adapters</option>
+            {adapterTypes.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-muted-foreground">
+          <span>Model</span>
+          <select
+            aria-label="Filter by model" className={SELECT_CLASS} value={model}
+            onChange={(event) => { const value = event.target.value; updateParams((params) => (value ? params.set("model", value) : params.delete("model"))); }}
+          >
+            <option value="">All models</option>
+            {models.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-muted-foreground">
+          <span>Sort</span>
+          <select
+            aria-label="Sort by" className={SELECT_CLASS} value={sortKey}
+            onChange={(event) => { const value = event.target.value; updateParams((params) => (value === "started" ? params.delete("sort") : params.set("sort", value))); }}
+          >
+            <option value="started">Start time</option>
+            <option value="cost">Cost</option>
+            <option value="duration">Duration</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-muted-foreground">
+          <span>Order</span>
+          <select
+            aria-label="Sort direction" className={SELECT_CLASS} value={sortDirection}
+            onChange={(event) => { const value = event.target.value; updateParams((params) => (value === "asc" ? params.set("dir", "asc") : params.delete("dir"))); }}
+          >
+            <option value="desc">Descending</option>
+            <option value="asc">Ascending</option>
           </select>
         </label>
         <label className="flex items-center gap-2">

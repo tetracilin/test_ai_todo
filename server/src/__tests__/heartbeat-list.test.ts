@@ -101,6 +101,39 @@ describeEmbeddedPostgres("heartbeat list", () => {
     }
   });
 
+  it("filters runs by adapter type and model, and returns an empty list for an unknown value", async () => {
+    const companyId = randomUUID();
+    const codexAgentId = randomUUID();
+    const claudeAgentId = randomUUID();
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Paperclip",
+      issuePrefix: `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    for (const [id, name, adapterType] of [
+      [codexAgentId, "CodexCoder", "codex_local"],
+      [claudeAgentId, "ClaudeCoder", "claude_local"],
+    ] as const) {
+      await db.insert(agents).values({
+        id, companyId, name, role: "engineer", status: "idle", adapterType,
+        adapterConfig: {}, runtimeConfig: {}, permissions: {},
+      });
+    }
+    const codexRunId = randomUUID();
+    const claudeRunId = randomUUID();
+    await db.insert(heartbeatRuns).values([
+      { id: codexRunId, companyId, agentId: codexAgentId, invocationSource: "assignment", status: "succeeded", usageJson: { model: "gpt-5" } },
+      { id: claudeRunId, companyId, agentId: claudeAgentId, invocationSource: "assignment", status: "succeeded", usageJson: { model: "sonnet" } },
+    ]);
+
+    const service = heartbeatService(db);
+    expect((await service.list(companyId, undefined, undefined, { adapterType: "codex_local" })).map((run) => run.id)).toEqual([codexRunId]);
+    expect((await service.list(companyId, undefined, undefined, { model: "sonnet" })).map((run) => run.id)).toEqual([claudeRunId]);
+    expect(await service.list(companyId, undefined, undefined, { adapterType: "no_such_adapter" })).toEqual([]);
+    expect(await service.list(companyId, undefined, undefined, { model: "no-such-model" })).toEqual([]);
+  });
+
   it("returns small result json payloads unchanged from getRun", async () => {
     const companyId = randomUUID();
     const agentId = randomUUID();

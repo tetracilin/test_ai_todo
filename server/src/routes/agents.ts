@@ -268,6 +268,8 @@ function readHeartbeatRunListDate(value: unknown, parameter: "from" | "to"): Dat
 function readHeartbeatRunListFilters(query: Request["query"]): {
   status?: string[];
   issueId?: string;
+  adapterType?: string;
+  model?: string;
   from?: Date;
   to?: Date;
 } {
@@ -295,12 +297,19 @@ function readHeartbeatRunListFilters(query: Request["query"]): {
     issueId = raw.toLowerCase();
   }
 
+  const readText = (value: unknown): string | undefined =>
+    typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const adapterType = readText(query.adapterType);
+  const model = readText(query.model);
+
   const from = readHeartbeatRunListDate(query.from, "from");
   const to = readHeartbeatRunListDate(query.to, "to");
 
   return {
     ...(status ? { status } : {}),
     ...(issueId ? { issueId } : {}),
+    ...(adapterType ? { adapterType } : {}),
+    ...(model ? { model } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
   };

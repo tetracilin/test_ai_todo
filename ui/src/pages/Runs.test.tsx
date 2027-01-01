@@ -132,6 +132,46 @@ describe("Runs page", () => {
     expect(statusSelect.disabled).toBe(true);
     flushSync(() => root.unmount());
   });
+  it("keeps the adapter and model filters in the URL and the query", async () => {
+    apiMocks.agentsList.mockResolvedValue([
+      { id: "agent-1", name: "Ada", adapterType: "codex_local" },
+      { id: "agent-2", name: "Grace", adapterType: "claude_local" },
+    ] as Agent[]);
+    apiMocks.heartbeatList.mockResolvedValue([makeRun({ usageJson: { model: "gpt-5", costUsd: 1 } })]);
+    routerMock.search = new URLSearchParams("adapterType=codex_local&model=gpt-5&from=2026-12-01T00:00:00.000Z");
+    const root = await renderRuns();
+    expect(apiMocks.heartbeatList).toHaveBeenCalledWith("company-1", undefined, 100, {
+      adapterType: "codex_local", model: "gpt-5", from: "2026-12-01T00:00:00.000Z",
+    });
+    const adapterSelect = container.querySelector('select[aria-label="Filter by adapter"]') as HTMLSelectElement;
+    adapterSelect.value = "claude_local";
+    flushSync(() => adapterSelect.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(routerMock.search.get("adapterType")).toBe("claude_local");
+    const modelSelect = container.querySelector('select[aria-label="Filter by model"]') as HTMLSelectElement;
+    modelSelect.value = "";
+    flushSync(() => modelSelect.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(routerMock.search.get("model")).toBeNull();
+    flushSync(() => root.unmount());
+  });
+  it("sorts by cost and duration in both directions with missing values last", async () => {
+    apiMocks.heartbeatList.mockResolvedValue([
+      makeRun({ id: "cheap", usageJson: { costUsd: 1 }, finishedAt: new Date("2026-12-30T10:00:10.000Z") }),
+      makeRun({ id: "none", usageJson: null, finishedAt: null }),
+      makeRun({ id: "dear", usageJson: { costUsd: 5 }, finishedAt: new Date("2026-12-30T10:05:00.000Z") }),
+    ]);
+    const order = () => Array.from(container.querySelectorAll("li a")).map((a) => a.getAttribute("href")?.split("/").pop());
+    for (const [sort, dir, expected] of [
+      ["cost", "asc", ["cheap", "dear", "none"]],
+      ["cost", "desc", ["dear", "cheap", "none"]],
+      ["duration", "asc", ["cheap", "dear", "none"]],
+      ["duration", "desc", ["dear", "cheap", "none"]],
+    ] as const) {
+      routerMock.search = new URLSearchParams(`sort=${sort}&dir=${dir}`);
+      const root = await renderRuns();
+      expect(order()).toEqual(expected);
+      flushSync(() => root.unmount());
+    }
+  });
   it("shows the empty state when there are no runs", async () => {
     apiMocks.heartbeatList.mockResolvedValue([]);
     const root = await renderRuns();

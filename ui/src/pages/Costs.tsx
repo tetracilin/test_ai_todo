@@ -24,6 +24,7 @@ import { PageSkeleton } from "../components/PageSkeleton";
 import { PageTabBar } from "../components/PageTabBar";
 import { ProviderQuotaCard } from "../components/ProviderQuotaCard";
 import { StatusBadge } from "../components/StatusBadge";
+import { Link } from "@/lib/router";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { useDateRange, PRESET_KEYS, PRESET_LABELS } from "../hooks/useDateRange";
@@ -34,6 +35,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const NO_COMPANY = "__none__";
+
+function agentRunsPath(agentId: string, from: string, to: string): string {
+  const params = new URLSearchParams({ agentId });
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  return `/runs?${params.toString()}`;
+}
 
 function currentWeekRange(): { from: string; to: string } {
   const now = new Date();
@@ -744,6 +752,13 @@ export function Costs() {
                                 )}
                                 <Identity name={row.agentName ?? row.agentId} size="sm" />
                                 {row.agentStatus === "terminated" ? <StatusBadge status="terminated" /> : null}
+                                <Link
+                                  to={agentRunsPath(row.agentId, from, to)}
+                                  className="text-xs text-muted-foreground underline"
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  View runs
+                                </Link>
                               </div>
                               <div className="text-right text-sm tabular-nums">
                                 <div className="font-medium">{formatCents(row.costCents)}</div>
