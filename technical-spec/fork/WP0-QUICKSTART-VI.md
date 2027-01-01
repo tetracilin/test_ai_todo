@@ -9,7 +9,7 @@ Bạn chỉ cần làm ba bước dưới đây. Mỗi bước khoảng một đ
 
 1. Trên Paperclip, chọn đúng công ty của bạn ở thanh bên trái (**Switch company**) trước đã. Sau đó vào **Settings** → **Profile**, tìm mục **Discord notifications** → phần **Discord identity**, bấm **Create link code**. Mã chỉ dùng **một lần** và **hết hạn sau 10 phút**.
 2. Trong Discord, gõ lệnh `/paperclip link code:<mã>` cho bot, thay `<mã>` bằng mã vừa tạo. Hoặc gõ `/paperclip link` rồi nhập mã khi Discord hỏi.
-3. Bot trả lời riêng cho bạn là đã kết nối xong, và gửi tin nhắn chào đầu tiên. Nếu mã hết hạn hoặc đã dùng, tạo mã mới rồi làm lại bước 2.
+3. Bot trả lời riêng cho bạn là tài khoản Discord đã được liên kết với Paperclip (bot không gửi thêm tin nhắn nào khác). Nếu mã hết hạn hoặc đã dùng, tạo mã mới rồi làm lại bước 2.
 
 ## 2. Gửi việc mới hoặc ảnh cho bot
 
