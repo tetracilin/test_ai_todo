@@ -1,9 +1,14 @@
 import fs from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ensurePostgresDatabase, inspectMigrations } from "./client.js";
 import {
   __embeddedPostgresStartMaxAttemptsForTests as MAX_ATTEMPTS,
   __setEmbeddedPostgresCtorProviderForTests,
   __startEmbeddedPostgresWithRetryForTests as startWithRetry,
+  getEmbeddedPostgresTestSupport,
+  startEmbeddedPostgresTestDatabase,
 } from "./test-embedded-postgres.js";
 
 // A fake embedded-postgres constructor. It records every constructed instance so
@@ -110,4 +115,70 @@ describe("startEmbeddedPostgresWithRetry", () => {
     // generic "embedded Postgres startup failed" text.
     expect((error as Error).message).toContain("Address already in use");
   });
+});
+
+describe("getEmbeddedPostgresTestSupport", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("does not turn a host without PostgreSQL into skipped tests", async () => {
+    vi.stubEnv("PAPERCLIP_SKIP_DB_TESTS", "");
+    const { ctor } = makeFakeCtor(Number.POSITIVE_INFINITY);
+    __setEmbeddedPostgresCtorProviderForTests(async () => ctor);
+    try {
+      expect(await getEmbeddedPostgresTestSupport()).toEqual({ supported: true });
+      await expect(startEmbeddedPostgresTestDatabase("paperclip-no-postgres-")).rejects.toThrow(
+        "Address already in use",
+      );
+    } finally {
+      __setEmbeddedPostgresCtorProviderForTests(null);
+    }
+  });
+
+  it("skips only on request, and never in CI", async () => {
+    vi.stubEnv("PAPERCLIP_SKIP_DB_TESTS", "1");
+    vi.stubEnv("CI", "");
+    expect((await getEmbeddedPostgresTestSupport()).supported).toBe(false);
+    vi.stubEnv("CI", "true");
+    expect((await getEmbeddedPostgresTestSupport()).supported).toBe(true);
+  });
+});
+
+describe("migrated database template", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("gives every caller its own fully migrated cluster", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "paperclip-template-test-"));
+    vi.stubEnv("PAPERCLIP_TEST_PG_TEMPLATE_DIR", root);
+    const first = await startEmbeddedPostgresTestDatabase("paperclip-template-first-");
+    const second = await startEmbeddedPostgresTestDatabase("paperclip-template-second-");
+    try {
+      expect((await inspectMigrations(first.connectionString)).status).toBe("upToDate");
+      expect((await inspectMigrations(second.connectionString)).status).toBe("upToDate");
+
+      // A change in one cluster must not reach the other one or the template.
+      const admin = (url: string) => url.replace(/\/paperclip$/, "/postgres");
+      expect(await ensurePostgresDatabase(admin(first.connectionString), "only_in_first")).toBe("created");
+      expect(await ensurePostgresDatabase(admin(second.connectionString), "only_in_first")).toBe("created");
+    } finally {
+      await first.cleanup();
+      await second.cleanup();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("starts from an empty cluster when it cannot build a template", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "paperclip-no-template-"));
+    vi.stubEnv("PAPERCLIP_TEST_PG_TEMPLATE_DIR", path.join(root, "missing"));
+    const database = await startEmbeddedPostgresTestDatabase("paperclip-no-template-db-");
+    try {
+      expect((await inspectMigrations(database.connectionString)).status).toBe("upToDate");
+    } finally {
+      await database.cleanup();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

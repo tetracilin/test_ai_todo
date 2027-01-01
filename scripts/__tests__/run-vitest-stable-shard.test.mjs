@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import {
   formatSummary,
   normalizeExitStatus,
 } from "../vitest-run-summary.mjs";
+import { NAMESPACE_MARKER, needsUserNamespace } from "../vitest-host.mjs";
 import { applySuiteFilter, validateSuiteFilter } from "../vitest-suite-filter.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -432,4 +433,45 @@ test("--skip-suite in a full run drops the serialized invocation but the general
     generalServer.includes("--exclude src/__tests__/workspace-runtime.test.ts"),
     "the general-server lane must keep excluding the skipped suite, or it would run there instead",
   );
+});
+
+test("a serialized shard is one vitest invocation that names every suite, one file at a time", () => {
+  const args = ["--mode", "serialized", "--shard-index", "0", "--shard-count", "5"];
+  const expected = suiteDryRun(args).json.selectedSerializedSuites;
+  const { result, calls, output } = runWithFakePnpm(args, "^$never-matches");
+  assert.equal(result.status, 0, output);
+  assert.equal(calls.length, 1, output);
+  const words = calls[0].split(" ");
+  assert.deepEqual(words.filter((word) => word.endsWith(".test.ts")), expected);
+  for (const flag of ["--no-file-parallelism", "--maxWorkers=1", "--pool=forks", "--isolate"]) {
+    assert.ok(words.includes(flag), `${flag} keeps the suites apart: ${calls[0]}`);
+  }
+});
+
+test("a failing serialized shard fails the run", () => {
+  const { result, output } = runWithFakePnpm(
+    ["--mode", "serialized", "--shard-index", "0", "--shard-count", "5"],
+    "serialized|routes",
+  );
+  assert.equal(result.status, 1, output);
+  assert.match(result.stdout, /FAIL \(exit 1\) serialized shard 1\/5/);
+});
+
+test("the runner removes its temporary folders", () => {
+  const before = new Set(readdirSync("/tmp").filter((name) => name.startsWith("pcvt-")));
+  const { result, output } = runWithFakePnpm(["--mode", "general", "--group", "general-workspaces-b"], "^$never-matches");
+  assert.equal(result.status, 0, output);
+  const pid = /pcvt-(\d+)-/;
+  const left = readdirSync("/tmp").filter((name) => name.startsWith("pcvt-") && !before.has(name));
+  // Another run on the same host may be active; only this runner's folders count.
+  assert.deepEqual(left.filter((name) => pid.exec(name)?.[1] === String(result.pid)), []);
+});
+
+test("only a vitest command line that runs as root on Linux is moved into a user namespace", () => {
+  const root = { platform: "linux", uid: 0, env: {}, entry: "/repo/node_modules/vitest/vitest.mjs" };
+  assert.equal(needsUserNamespace(root), true);
+  assert.equal(needsUserNamespace({ ...root, uid: 1001 }), false);
+  assert.equal(needsUserNamespace({ ...root, platform: "darwin" }), false);
+  assert.equal(needsUserNamespace({ ...root, entry: "/repo/node_modules/eslint/bin/eslint.js" }), false);
+  assert.equal(needsUserNamespace({ ...root, env: { [NAMESPACE_MARKER]: "1" } }), false, "no endless restart");
 });
