@@ -52,7 +52,7 @@ export function createMailLimit() {
  *
  * An account that was made at or after `since` and has no verified address cannot get a
  * session. The rule is in the hook that makes the session row, so it holds for every way to
- * sign in. Older accounts need no proof. The server itself writes `createdAt`, and no
+ * sign in, and a session from before the switch is not accepted either. Older accounts need no proof. The server itself writes `createdAt`, and no
  * route can change it, so a new account cannot look old.
  *
  * The codes come from the Better Auth email OTP plugin. Its functions are called from here
@@ -121,6 +121,12 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
     return answer;
   });
 
+  // A session can be older than the switch. It must not open the app either.
+  const afterGetSession = createAuthMiddleware(async (ctx) => {
+    const user = (ctx.context.returned as { user?: User } | null | undefined)?.user;
+    if (user && needsProof(user)) return ctx.json(null);
+  });
+
   return {
     id: "email-proof",
     init: () => ({
@@ -146,6 +152,7 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
     hooks: {
       after: [
         { matcher: (ctx) => ctx.path === "/sign-up/email" || ctx.path === "/sign-in/email", handler: afterSignUpOrSignIn },
+        { matcher: (ctx) => ctx.path === "/get-session", handler: afterGetSession },
       ],
     },
     endpoints: {

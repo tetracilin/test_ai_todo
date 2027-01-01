@@ -209,7 +209,8 @@ export function InviteLandingPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
-  const [needsEmailCode, setNeedsEmailCode] = useState(false);
+  // The credentials that the server accepted, and not the fields, which can change during the request.
+  const [waitsForCode, setWaitsForCode] = useState<{ email: string; password: string } | null>(null);
   // The server can ask for the code when the health request failed and the field was not shown.
   const [serverAskedForCode, setServerAskedForCode] = useState(false);
   const [agentName, setAgentName] = useState("");
@@ -408,20 +409,21 @@ export function InviteLandingPage() {
 
   const authMutation = useMutation({
     mutationFn: async () => {
-      if (authMode === "sign_in") {
-        return authApi.signInEmail({ email: email.trim(), password });
-      }
-      return authApi.signUpEmail({
-        name: name.trim(),
-        email: email.trim(),
-        password,
-        ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
-      });
+      const credentials = { email: email.trim(), password };
+      const result =
+        authMode === "sign_in"
+          ? await authApi.signInEmail(credentials)
+          : await authApi.signUpEmail({
+              name: name.trim(),
+              ...credentials,
+              ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
+            });
+      return result?.needsEmailCode ? credentials : null;
     },
-    onSuccess: async (result) => {
-      if (!result?.needsEmailCode) return finishSignIn();
+    onSuccess: async (credentials) => {
+      if (!credentials) return finishSignIn();
       setAuthFeedback(null);
-      setNeedsEmailCode(true);
+      setWaitsForCode(credentials);
     },
     onError: (err) => {
       if (getAuthErrorCode(err) === "SIGN_UP_CODE_REQUIRED") setServerAskedForCode(true);
@@ -672,15 +674,14 @@ export function InviteLandingPage() {
                   {acceptMutation.isPending ? "Working..." : joinButtonLabel}
                 </Button>
               </div>
-            ) : requiresHumanAccount && needsEmailCode ? (
+            ) : requiresHumanAccount && waitsForCode ? (
               <div>
                 <h2 className="text-lg font-semibold">Confirm your email address</h2>
                 <EmailCodeForm
-                  email={email.trim()}
-                  password={password}
+                  {...waitsForCode}
                   inputClassName={fieldClassName}
                   onVerified={() => void finishSignIn()}
-                  onBack={() => setNeedsEmailCode(false)}
+                  onBack={() => setWaitsForCode(null)}
                 />
               </div>
             ) : requiresHumanAccount ? (

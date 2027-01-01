@@ -228,10 +228,15 @@ describe("AuthPage", () => {
   });
 
   it("asks for the code from the email before it opens the app", async () => {
-    signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
+    let answer = (_: unknown) => {};
+    signUpEmailMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     signInEmailMock.mockResolvedValue({ needsEmailCode: true });
     const { root } = await openSignUp();
     await submit({ name: "Jane", email: "jane@example.com", password: "supersecret" });
+    // The person changes the fields before the answer arrives. The code belongs to the first values.
+    await submit({ email: "other@example.com", password: "another-password" });
+    await act(async () => answer({ needsEmailCode: true }));
+    await flushReact();
     expect(container.textContent).toContain("We sent an email to jane@example.com");
     expect(healthGetMock).toHaveBeenCalledTimes(1);
 

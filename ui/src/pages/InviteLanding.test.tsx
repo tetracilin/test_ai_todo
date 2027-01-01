@@ -282,7 +282,6 @@ describe("InviteLandingPage", () => {
     ["the server refuses a sign-up without it", {}],
   ])("asks for the sign-up code when %s, and then for the code from the email", async (_case, health) => {
     healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", ...health });
-    signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
     const root = createRoot(container);
     await act(async () => {
       root.render(
@@ -320,8 +319,17 @@ describe("InviteLandingPage", () => {
       signUpEmailMock.mockRejectedValueOnce(Object.assign(new Error("Enter the code"), { code: "SIGN_UP_CODE_REQUIRED" }));
       await fillAndSubmit();
     }
+    let answer = (_: unknown) => {};
+    signUpEmailMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     await fillAndSubmit();
     expect(signUpEmailMock).toHaveBeenLastCalledWith(values);
+    // The person changes a field before the answer arrives. The code belongs to the first values.
+    await act(async () => {
+      const email = container.querySelector('input[name="email"]') as HTMLInputElement;
+      setValue.call(email, "other@example.com");
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => answer({ needsEmailCode: true }));
 
     await flushReact();
     const otp = container.querySelector('input[name="otp"]') as HTMLInputElement;

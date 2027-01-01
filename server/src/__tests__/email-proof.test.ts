@@ -16,6 +16,7 @@ import {
   MAILS_PER_ADDRESS,
 } from "../auth/email-proof.js";
 import { parseEmailProofSince, readMailSettings } from "../auth/email-proof-settings.js";
+import { resolveBetterAuthSessionFromHeaders } from "../auth/better-auth.js";
 import { createMailer } from "../auth/mail.js";
 import { buildSignUpProtection } from "../auth/sign-up-code.js";
 import { logger } from "../middleware/logger.js";
@@ -149,6 +150,7 @@ describe("email proof", () => {
         }),
       );
     return {
+      auth,
       db,
       post,
       signUp: (email = "a@example.com", password = "a-test-password", extra: Row = {}) =>
@@ -217,8 +219,15 @@ describe("email proof", () => {
 
   it("asks for proof when the account was made after the date while the switch was off", async () => {
     const before = createAuth({ proof: false });
-    await before.signUp();
-    expect((await createAuth({ proof: true }, before.db).signIn()).status).toBe(403);
+    const cookie = (await before.signUp()).headers.getSetCookie().map((entry) => entry.split(";")[0]).join("; ");
+    const session = (auth: typeof before.auth) => resolveBetterAuthSessionFromHeaders(auth, new Headers({ cookie }));
+    expect(await session(before.auth)).not.toBeNull();
+
+    const after = createAuth({ proof: true }, before.db);
+    expect((await after.signIn()).status).toBe(403);
+    expect(await session(after.auth)).toBeNull();
+    await after.verify(codeOf(await mailNumber(1)));
+    expect(await session(after.auth)).not.toBeNull();
   });
 
   it("does not let a new account say that it is old or proved", async () => {

@@ -23,7 +23,8 @@ export function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
-  const [needsEmailCode, setNeedsEmailCode] = useState(false);
+  // The credentials that the server accepted, and not the fields, which can change during the request.
+  const [waitsForCode, setWaitsForCode] = useState<{ email: string; password: string } | null>(null);
   // The server can ask for the code when the health request failed and the field was not shown.
   const [serverAskedForCode, setServerAskedForCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,18 +67,21 @@ export function AuthPage() {
 
   const mutation = useMutation({
     mutationFn: async () => {
-      if (mode === "sign_in") return authApi.signInEmail({ email: email.trim(), password });
-      return authApi.signUpEmail({
-        name: name.trim(),
-        email: email.trim(),
-        password,
-        ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
-      });
+      const credentials = { email: email.trim(), password };
+      const result =
+        mode === "sign_in"
+          ? await authApi.signInEmail(credentials)
+          : await authApi.signUpEmail({
+              name: name.trim(),
+              ...credentials,
+              ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
+            });
+      return result?.needsEmailCode ? credentials : null;
     },
-    onSuccess: async (result) => {
-      if (!result?.needsEmailCode) return finishSignIn();
+    onSuccess: async (credentials) => {
+      if (!credentials) return finishSignIn();
       setError(null);
-      setNeedsEmailCode(true);
+      setWaitsForCode(credentials);
     },
     onError: (err) => {
       if ((err as { code?: unknown }).code === "SIGN_UP_CODE_REQUIRED") setServerAskedForCode(true);
@@ -113,19 +117,18 @@ export function AuthPage() {
           </div>
 
           <h1 className="text-xl font-semibold">
-            {needsEmailCode
+            {waitsForCode
               ? "Confirm your email address"
               : mode === "sign_in"
                 ? "Sign in to Paperclip"
                 : "Create your Paperclip account"}
           </h1>
-          {needsEmailCode ? (
+          {waitsForCode ? (
             <EmailCodeForm
-              email={email.trim()}
-              password={password}
+              {...waitsForCode}
               inputClassName="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
               onVerified={() => void finishSignIn()}
-              onBack={() => setNeedsEmailCode(false)}
+              onBack={() => setWaitsForCode(null)}
             />
           ) : (
           <>
