@@ -1171,6 +1171,246 @@ describe("plugin worker manager setup-token pty route gate", () => {
     }
   });
 
+  it("holds and replays output and exit that arrive in the open-reply read batch", async () => {
+    const handle = makeSetupTokenPtyHandle();
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          // The worker writes the open reply and the output and exit frames in
+          // one stdout write. The host reads them in one batch, so the output
+          // and exit arrive before the route binds. The host must hold the
+          // frames and replay them after the bind, not drop them.
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [{ chunk: "batched-one" }, { chunk: "batched-two" }],
+          exitCode: 0,
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      await expect(session.wait()).resolves.toEqual({ exitCode: 0 });
+      expect(chunks).toEqual(["batched-one", "batched-two"]);
+      await session.close();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("drops a batched output that carries a wrong worker session id before the bind", async () => {
+    const handle = makeSetupTokenPtyHandle();
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [
+            { chunk: "good-1" },
+            { chunk: "forged", sid: "ws-EVIL" },
+            { chunk: "good-2" },
+          ],
+          exitCode: 0,
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      await expect(session.wait()).resolves.toEqual({ exitCode: 0 });
+      // The forged frame arrived before the bind and is replayed after it; the
+      // exact bound session id check still drops it, and the bound chunks arrive.
+      expect(chunks).toEqual(["good-1", "good-2"]);
+      await session.close();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("bounds batched output by the existing per-chunk limit before the bind", async () => {
+    const handle = makeSetupTokenPtyHandle({
+      setupTokenPtyLimits: { maxChunkChars: 4 },
+    });
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [{ chunk: "ok" }, { chunk: "this-one-chunk-is-too-large" }],
+          exitCode: 0,
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      await expect(session.wait()).resolves.toEqual({ exitCode: 0 });
+      // The oversized frame is never held or replayed; the valid one arrives.
+      expect(chunks).toEqual(["ok"]);
+      await session.close();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("bounds batched output by the existing total limit", async () => {
+    const handle = makeSetupTokenPtyHandle({
+      setupTokenPtyLimits: { maxTotalChars: 10 },
+    });
+    try {
+      await handle.start();
+      // The batched frames total 15 characters, above the per-route bound. The
+      // host holds only the frames up to the bound, replays them, then ends the
+      // route: the first two chunks arrive and the third never does.
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [
+            { chunk: "aaaaa" },
+            { chunk: "bbbbb" },
+            { chunk: "ccccc" },
+          ],
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      await expect(session.wait()).resolves.toEqual({ exitCode: null });
+      expect(chunks).toEqual(["aaaaa", "bbbbb"]);
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("clears held frames when a batched open fails", async () => {
+    const handle = makeSetupTokenPtyHandle();
+    try {
+      await handle.start();
+      // A malformed batched open holds frames, then terminalizes the route and
+      // fails the open. The held frames are cleared, so the next open starts
+      // clean and never sees them.
+      await expect(
+        handle.openSetupTokenPtySession(
+          ptyOpenInput({
+            mode: "malformed-open",
+            batchWithOpenReply: true,
+            workerSessionId: "ws-A",
+            outputs: [{ chunk: "stale" }],
+          }),
+        ),
+      ).rejects.toThrow("SETUP_TOKEN_PTY_OPEN_FAILED");
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          workerSessionId: "ws-B",
+          outputs: [{ chunk: "fresh" }],
+          exitCode: 0,
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      await expect(session.wait()).resolves.toEqual({ exitCode: 0 });
+      expect(chunks).toEqual(["fresh"]);
+      await session.close();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("bounds held pre-open frames by the pre-open frame cap", async () => {
+    const handle = makeSetupTokenPtyHandle({
+      setupTokenPtyLimits: { maxPreOpenFrames: 2 },
+    });
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [{ chunk: "a" }, { chunk: "b" }, { chunk: "c" }],
+          exitCode: 0,
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      // The third pre-open frame hits the frame-count cap, so it and the exit
+      // frame are dropped and the route ends after the held frames replay.
+      await expect(session.wait()).resolves.toEqual({ exitCode: null });
+      expect(chunks).toEqual(["a", "b"]);
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("counts repeated exit frames against the pre-open frame cap", async () => {
+    const handle = makeSetupTokenPtyHandle({
+      setupTokenPtyLimits: { maxPreOpenFrames: 2 },
+    });
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          exitCode: 7,
+          exitRepeats: 5,
+        }),
+      );
+      // Only the first two exit frames are held. The third hits the frame cap,
+      // so it and every later exit frame are dropped and the route ends after
+      // replay. The first held exit frame settles the login wait.
+      await expect(session.wait()).resolves.toEqual({ exitCode: 7 });
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("ignores extra params fields on a batched pre-open output frame", async () => {
+    const handle = makeSetupTokenPtyHandle({
+      setupTokenPtyLimits: { maxTotalChars: 10 },
+    });
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [{ chunk: "ok" }],
+          outputExtraParams: { padding: "x".repeat(100_000) },
+          exitCode: 0,
+        }),
+      );
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      // Only the checked chunk counts against the total limit; the extra params
+      // field is ignored and never held.
+      await expect(session.wait()).resolves.toEqual({ exitCode: 0 });
+      expect(chunks).toEqual(["ok"]);
+      await session.close();
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
+  it("delivers accepted buffered chunks to a listener attached after the route terminalizes", async () => {
+    const handle = makeSetupTokenPtyHandle();
+    try {
+      await handle.start();
+      const session = await handle.openSetupTokenPtySession(
+        ptyOpenInput({
+          batchWithOpenReply: true,
+          workerSessionId: "ws-A",
+          outputs: [{ chunk: "early" }],
+        }),
+      );
+      // No listener is attached yet, so the replayed chunk is buffered. Closing
+      // terminalizes the route; the accepted chunk stays buffered for a listener
+      // that attaches after the terminal end.
+      await session.close();
+      const chunks: string[] = [];
+      session.onData((chunk) => chunks.push(chunk));
+      expect(chunks).toEqual(["early"]);
+    } finally {
+      await handle.stop().catch(() => undefined);
+    }
+  });
+
   it("routes delayed input to the worker and back to the listener", async () => {
     const handle = makeSetupTokenPtyHandle();
     try {

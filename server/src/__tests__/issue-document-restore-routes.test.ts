@@ -317,6 +317,19 @@ describe("issue document revision routes", () => {
     ]);
   });
 
+  it("refuses another company's agent before listing task documents", async () => {
+    const res = await request(await createApp({
+      type: "agent",
+      agentId: "agent-other-company",
+      companyId: "33333333-3333-4333-8333-333333333333",
+      source: "agent_jwt",
+    })).get(`/api/issues/${issueId}/documents`);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Issue not found" });
+    expect(mockDocumentsService.listIssueDocuments).not.toHaveBeenCalled();
+  });
+
   it("restores a revision through the append-only route and logs the action", async () => {
     const res = await request(await createApp())
       .post(`/api/issues/${issueId}/documents/plan/revisions/revision-1/restore`)

@@ -208,3 +208,66 @@ describe("ScheduleAgendaGrid slot labels", () => {
     expect(ongoing).toHaveLength(1);
   });
 });
+
+describe("ScheduleAgendaGrid empty slot", () => {
+  let container: HTMLDivElement | null = null;
+  let root: ReturnType<typeof createRoot> | null = null;
+
+  afterEach(() => {
+    flushSync(() => root?.unmount());
+    container?.remove();
+    container = null;
+    root = null;
+  });
+
+  it("schedules at the clicked time when the empty grid hint is clicked", () => {
+    const onSlotClick = vi.fn();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    flushSync(() => {
+      root!.render(
+        <ScheduleAgendaGrid
+          date={new Date(2026, 9, 14)}
+          startHour={7}
+          endHour={20}
+          pixelsPerHour={60}
+          items={[]}
+          onSelectItem={() => {}}
+          onSlotClick={onSlotClick}
+        />,
+      );
+    });
+
+    const hint = Array.from(container.querySelectorAll("div")).find(
+      (node) =>
+        node.textContent?.startsWith("Nothing scheduled") && !node.querySelector("div"),
+    );
+    expect(hint).toBeDefined();
+    // Playwright cannot click an element with pointer-events: none; the grid
+    // hint must receive the click like the empty grid behind it.
+    expect(hint!.className).not.toContain("pointer-events-none");
+
+    const grid = hint!.parentElement as HTMLElement;
+    grid.getBoundingClientRect = () =>
+      ({
+        top: 100,
+        left: 0,
+        right: 400,
+        bottom: 880,
+        width: 400,
+        height: 780,
+        x: 0,
+        y: 100,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    // 09:00 is two hours below the 07:00 grid start: 120px.
+    hint!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientY: 220 }));
+
+    expect(onSlotClick).toHaveBeenCalledTimes(1);
+    const at = onSlotClick.mock.calls[0][0] as Date;
+    expect(at.getHours()).toBe(9);
+    expect(at.getMinutes()).toBe(0);
+  });
+});

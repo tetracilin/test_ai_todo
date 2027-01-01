@@ -65,6 +65,8 @@ runtime boundary:
 - workspace runtime-service mutations are denied unless the boundary explicitly
   grants the `runtime.manage` tool class
 
-The Docker workflow in `doc/UNTRUSTED-PR-REVIEW.md` remains useful for manual
-local review, but Paperclip-managed low-trust execution requires a sandboxed
-environment instead of a host-local adapter process.
+The Docker workflow in `docker/docker-compose.untrusted-review.yml` (formerly
+documented in `UNTRUSTED-PR-REVIEW.md`, removed in the doc cleanup; see git
+history) remains useful for manual local review, but Paperclip-managed
+low-trust execution requires a sandboxed environment instead of a host-local
+adapter process.

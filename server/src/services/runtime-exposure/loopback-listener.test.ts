@@ -1,8 +1,6 @@
 import net from "node:net";
 import { describe, expect, it } from "vitest";
 
-import { RUNTIME_EXPOSURE_APP_PORT_MIN, deriveViteHmrPort } from "@paperclipai/shared";
-
 import {
   diagnoseRuntimeListenerBinds,
   formatProcAddressHex,
@@ -130,17 +128,13 @@ describe("listenerBindFactsForPort", () => {
 
 // The diagnosis reads /proc/net/tcp{,6}, which only exists on Linux (the broker
 // host). The pure parsers above are covered on every platform; the live-socket
-// tests are guarded to Linux. Fixed ports are derived from the dedicated
-// exposure range, so a collision with another local process would surface as an
-// EADDRINUSE at listen time rather than a silent pass.
+// tests are guarded to Linux. Each test asks the OS for ephemeral loopback ports
+// so parallel CI shards and host processes cannot collide with a fixed port.
 describe.skipIf(process.platform !== "linux")("diagnoseRuntimeListenerBinds against live listeners", () => {
-  const appPort = RUNTIME_EXPOSURE_APP_PORT_MIN + 900;
-  const hmrPort = deriveViteHmrPort(appPort);
-
   async function withListener<T>(
     port: number,
     host: string | undefined,
-    body: () => Promise<T>,
+    body: (port: number) => Promise<T>,
   ): Promise<T> {
     const server = net.createServer();
     await new Promise<void>((resolve, reject) => {
@@ -148,21 +142,26 @@ describe.skipIf(process.platform !== "linux")("diagnoseRuntimeListenerBinds agai
       if (host === undefined) server.listen(port, () => resolve());
       else server.listen(port, host, () => resolve());
     });
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      throw new Error("listener did not expose a TCP port");
+    }
     try {
-      return await body();
+      return await body(address.port);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }
 
   it("stays silent for a real loopback listener", async () => {
-    await withListener(appPort, "127.0.0.1", async () => {
+    await withListener(0, "127.0.0.1", async (appPort) => {
       expect(await diagnoseRuntimeListenerBinds([appPort])).toBeNull();
     });
   });
 
   it("names the port and the wildcard address for a real 0.0.0.0 listener", async () => {
-    await withListener(appPort, undefined, async () => {
+    await withListener(0, undefined, async (appPort) => {
       const diagnosis = await diagnoseRuntimeListenerBinds([appPort]);
       expect(diagnosis).toContain(`port ${appPort}`);
       // Node's hostless listen is dual-stack, so /proc shows :: and/or 0.0.0.0.
@@ -171,17 +170,19 @@ describe.skipIf(process.platform !== "linux")("diagnoseRuntimeListenerBinds agai
     });
   });
 
-  it("catches the HMR companion port too, not just the app port", async () => {
-    await withListener(appPort, "127.0.0.1", async () => {
-      await withListener(hmrPort, undefined, async () => {
-        const diagnosis = await diagnoseRuntimeListenerBinds([appPort, hmrPort]);
-        expect(diagnosis).toContain(`port ${hmrPort}`);
+  it("catches a second listener too, not just the first port", async () => {
+    await withListener(0, "127.0.0.1", async (appPort) => {
+      await withListener(0, undefined, async (secondPort) => {
+        const diagnosis = await diagnoseRuntimeListenerBinds([appPort, secondPort]);
+        expect(diagnosis).toContain(`port ${secondPort}`);
         expect(diagnosis).not.toContain(`port ${appPort} is bound`);
       });
     });
   });
 
   it("stays silent for a port with no listener, leaving the verdict to the broker", async () => {
-    expect(await diagnoseRuntimeListenerBinds([appPort])).toBeNull();
+    await withListener(0, "127.0.0.1", async (appPort) => {
+      expect(await diagnoseRuntimeListenerBinds([appPort + 1])).toBeNull();
+    });
   });
 });

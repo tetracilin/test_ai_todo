@@ -1,9 +1,8 @@
 import { useRef, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
-import type { CompanyArtifact } from "../api/artifacts";
 
 export interface DocumentPanelTabsProps {
-  tabs: CompanyArtifact[];
+  tabs: { id: string; title: string }[];
   activeId: string | null;
   /** Ids of tabs with unsaved changes; they are marked and closing them asks first. */
   unsavedIds?: ReadonlySet<string>;

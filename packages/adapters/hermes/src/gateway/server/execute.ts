@@ -25,6 +25,13 @@ import {
   isRemotePlainHttp,
   remotePlainHttpDeniedMessage,
 } from "./transport-security.js";
+import {
+  buildRunKeyInstructions,
+  redactRunKeys,
+  resolvePaperclipBaseUrl,
+  resolveRunBoundAgentJwt,
+  splitUnfinishedRunKey,
+} from "./run-key.js";
 
 type SessionKeyStrategy = "issue" | "agent" | "run" | "none";
 
@@ -51,6 +58,8 @@ type TerminalState = {
 type ExecutionState = {
   runId: string;
   outputChunks: string[];
+  /** End of the streamed text that can be the start of a run key. */
+  heldDelta: string;
   lastEventName: string | null;
   terminal: TerminalState | null;
   resolveTerminal: (state: TerminalState) => void;
@@ -172,7 +181,7 @@ function stringifyForLog(value: unknown, maxChars = 4_000): string {
 }
 
 function sanitizeSensitiveText(value: string): string {
-  return value
+  return redactRunKeys(value)
     .replace(BEARER_TOKEN_PATTERN, "Bearer [redacted]")
     .replace(HERMES_SESSION_KEY_HEADER_PATTERN, "$1[redacted]")
     .replace(PAPERCLIP_SESSION_KEY_PATTERN, "[redacted-session-key]");
@@ -319,7 +328,12 @@ function buildInput(ctx: AdapterExecutionContext, paperclipApiUrl: string | null
   return lines.filter((line) => line !== null && line !== undefined).join("\n").trim();
 }
 
-function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): Record<string, unknown> {
+type HermesRunBody = Record<string, unknown> & {
+  input: string;
+  instructions: string;
+};
+
+function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): HermesRunBody {
   const paperclipApiUrl = nonEmpty(ctx.config.paperclipApiUrl);
   const payloadTemplate = parseObject(ctx.config.payloadTemplate);
   const input = nonEmpty(payloadTemplate.input) ?? buildInput(ctx, paperclipApiUrl);
@@ -327,11 +341,50 @@ function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): 
     nonEmpty(ctx.config.instructions) ??
     nonEmpty(payloadTemplate.instructions) ??
     "Follow the Paperclip wake instructions exactly. Do not expose secrets in logs, comments, or final output.";
+  // Hermes uses `instructions` as an ephemeral system prompt: it is not saved in
+  // the session, so a resumed session never replays this block with an old key.
+  const baseUrl = resolvePaperclipBaseUrl(ctx.config);
+  const runKeyInstructions = ctx.authToken && baseUrl && resolveRunBoundAgentJwt(ctx.config)
+    ? buildRunKeyInstructions({
+        baseUrl,
+        runKey: ctx.authToken,
+        runId: ctx.runId,
+        agentId: ctx.agent.id,
+        issueId: issueIdFromContext(ctx),
+      })
+    : null;
   return {
     ...payloadTemplate,
     input,
-    instructions,
+    instructions: runKeyInstructions ? `${instructions}\n\n${runKeyInstructions}` : instructions,
     ...(sessionKey ? { session_id: sessionKey } : {}),
+  };
+}
+
+export function buildRecordedPrompt(input: {
+  instructions: string;
+  input: string;
+  redactText?: TextRedactor;
+}): { prompt: string; promptMetrics: Record<string, number> } {
+  const redactText = input.redactText ?? sanitizeSensitiveText;
+  const instructions = redactText(input.instructions);
+  const runInput = redactText(input.input);
+  const prompt = [
+    "## Instructions",
+    "",
+    instructions,
+    "",
+    "## Input",
+    "",
+    runInput,
+  ].join("\n");
+  return {
+    prompt,
+    promptMetrics: {
+      promptChars: prompt.length,
+      instructionsChars: instructions.length,
+      inputChars: runInput.length,
+    },
   };
 }
 
@@ -365,12 +418,33 @@ function fetchFailureMessage(err: unknown): string {
   return causeCode ? `${message} (${causeCode}: ${causeMessage})` : `${message} (${causeMessage})`;
 }
 
+function safeHostAndPort(input: RequestInfo | URL): string | null {
+  const raw =
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  try {
+    const url = new URL(raw);
+    return url.port ? `${url.hostname}:${url.port}` : url.hostname;
+  } catch {
+    return null;
+  }
+}
+
+function connectFailureMessage(input: RequestInfo | URL, err: unknown): string {
+  const address = safeHostAndPort(input);
+  const target = address ? `at ${address}` : "at the configured address";
+  return (
+    `Paperclip could not reach the Hermes gateway ${target}. ` +
+    `Check apiBaseUrl in the agent settings and use the "Test" button on the agent page. ` +
+    `Cause: ${fetchFailureMessage(err)}`
+  );
+}
+
 async function fetchJson(input: RequestInfo | URL, init: RequestInit): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(input, init);
   } catch (err) {
-    const fetchErr = new Error(`Hermes gateway request failed: ${fetchFailureMessage(err)}`) as HermesHttpError;
+    const fetchErr = new Error(connectFailureMessage(input, err)) as HermesHttpError;
     fetchErr.code = "hermes_gateway_connect_failed";
     throw fetchErr;
   }
@@ -437,6 +511,7 @@ function createExecutionState(runId: string): ExecutionState {
   return {
     runId,
     outputChunks: [],
+    heldDelta: "",
     lastEventName: null,
     terminal: null,
     resolveTerminal,
@@ -469,6 +544,29 @@ function extractOutput(value: unknown): string | null {
   return nested ? extractOutput(nested) : null;
 }
 
+async function emitDelta(
+  ctx: AdapterExecutionContext,
+  state: ExecutionState,
+  record: Record<string, unknown>,
+  redactText: TextRedactor,
+): Promise<void> {
+  await ctx.onLog(
+    "stdout",
+    `[hermes-gateway:event] run=${state.runId} event=message.delta data=${stringifyForLog(redactForLog(record, [], 0, redactText), 8_000)}\n`,
+  );
+  const delta = asString(record.delta, "") || asString(record.text_delta, "");
+  // Keep the spaces: the answer is joined from these pieces when Hermes sends no final output.
+  const sanitizedDelta = redactText(delta);
+  state.outputChunks.push(sanitizedDelta);
+  if (sanitizedDelta.trim()) await ctx.onLog("stdout", sanitizedDelta.trim());
+}
+
+async function flushHeldDelta(ctx: AdapterExecutionContext, state: ExecutionState, redactText: TextRedactor): Promise<void> {
+  const held = state.heldDelta;
+  state.heldDelta = "";
+  if (held) await emitDelta(ctx, state, { delta: held }, redactText);
+}
+
 async function handleEvent(
   ctx: AdapterExecutionContext,
   state: ExecutionState,
@@ -479,20 +577,24 @@ async function handleEvent(
   const record = asRecord(parsed);
   const eventName = eventNameFromData(parsed, frame.event);
   state.lastEventName = eventName;
+
+  const status = extractStatus(parsed) ?? (eventName?.startsWith("run.") ? eventName.slice(4) : null);
+  const isTerminal = Boolean(status && TERMINAL_STATUSES.has(status));
+  const deltaField = typeof record?.delta === "string" ? "delta" : "text_delta";
+  const rawDelta = record?.[deltaField];
+  if (eventName === "message.delta" && typeof rawDelta === "string" && !isTerminal) {
+    const { safe, held } = splitUnfinishedRunKey(state.heldDelta + rawDelta);
+    state.heldDelta = held;
+    if (safe || !held) await emitDelta(ctx, state, { ...record, [deltaField]: safe }, redactText);
+    return;
+  }
+  if (isTerminal) await flushHeldDelta(ctx, state, redactText);
   await ctx.onLog(
     "stdout",
     `[hermes-gateway:event] run=${state.runId} event=${eventName ?? "message"} data=${stringifyForLog(redactForLog(parsed, [], 0, redactText), 8_000)}\n`,
   );
 
-  const delta = nonEmpty(record?.delta) ?? nonEmpty(record?.text_delta);
-  if (eventName === "message.delta" && delta) {
-    const sanitizedDelta = redactText(delta);
-    state.outputChunks.push(sanitizedDelta);
-    await ctx.onLog("stdout", sanitizedDelta);
-  }
-
-  const status = extractStatus(parsed) ?? (eventName?.startsWith("run.") ? eventName.slice(4) : null);
-  if (status && TERMINAL_STATUSES.has(status)) {
+  if (status && isTerminal) {
     markTerminal(state, {
       runId: state.runId,
       status,
@@ -848,17 +950,26 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   });
   const redactText = createTextRedactor([
     apiKey,
+    ctx.authToken,
     sessionKey,
     runHeaders.Authorization,
     runHeaders["X-Hermes-Session-Key"],
   ]);
   const body = buildRunBody(ctx, sessionKey);
+  const runKeySent = Boolean(ctx.authToken && body.instructions.includes(ctx.authToken));
+  const { prompt, promptMetrics } = buildRecordedPrompt({
+    instructions: body.instructions,
+    input: body.input,
+    redactText,
+  });
   const createRunUrl = apiUrl(baseUrl, "/v1/runs");
 
   await ctx.onMeta?.({
     adapterType: ADAPTER_TYPE,
     command: "POST /v1/runs",
     commandArgs: [createRunUrl],
+    prompt,
+    promptMetrics,
     context: {
       runId: ctx.runId,
       timeoutSec,
@@ -868,6 +979,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     },
   });
   await ctx.onLog("stdout", `[hermes-gateway] creating run at ${createRunUrl} (timeout=${timeoutSec}s, session=${strategy})\n`);
+  await ctx.onLog(
+    "stdout",
+    runKeySent
+      ? "[hermes-gateway] Paperclip run key: sent\n"
+      : "[hermes-gateway] Paperclip run key: not sent (needs paperclipApiUrl, and HTTPS or loopback for both URLs)\n",
+  );
   await ctx.onLog("stdout", `[hermes-gateway] request headers (redacted): ${stringifyForLog(redactForLog(runHeaders, [], 0, redactText), 3_000)}\n`);
 
   let runId: string | null = null;
@@ -924,6 +1041,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const outcome = await Promise.race([state.terminalPromise, timeoutPromise]);
   if (timeoutTimer) clearTimeout(timeoutTimer);
   controller.abort();
+  // The end can also come from status polling or the timeout, without a last event.
+  await flushHeldDelta(ctx, state, redactText);
 
   if (outcome === "timeout") {
     await stopRun({ ctx, baseUrl, headers: eventHeaders, runId, redactText });

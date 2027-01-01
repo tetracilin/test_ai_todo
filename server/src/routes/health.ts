@@ -12,6 +12,7 @@ import {
   isCloudManagedInstance,
   type CloudInstanceEnv,
 } from "../services/cloud-instance.js";
+import { isMemberCompanyCreationEnabled } from "../services/member-company-creation.js";
 import { getHiddenSettings } from "../services/settings-visibility.js";
 import {
   inspectDatabaseBackupHealth,
@@ -104,6 +105,8 @@ export function healthRoutes(
     deploymentExposure: DeploymentExposure;
     authReady: boolean;
     companyDeletionEnabled: boolean;
+    /** True when a new account needs the shared sign-up code. Only this fact is public. */
+    signUpCodeRequired?: boolean;
     serverInfo?: ServerInfoSnapshot;
     databaseBackupHealth?: InspectDatabaseBackupHealthOptions;
     runtimeEnv?: CloudInstanceEnv;
@@ -307,6 +310,7 @@ export function healthRoutes(
         commit,
         bootstrapStatus,
         bootstrapInviteActive,
+        ...(opts.signUpCodeRequired ? { signUpCodeRequired: true } : {}),
         ...(redactedDatabaseBackup ? { databaseBackup: redactedDatabaseBackup } : {}),
         ...(redactedWarnings ? { warnings: redactedWarnings } : {}),
         ...(devServer ? { devServer } : {}),
@@ -330,8 +334,10 @@ export function healthRoutes(
       authReady: opts.authReady,
       bootstrapStatus,
       bootstrapInviteActive,
+      ...(opts.signUpCodeRequired ? { signUpCodeRequired: true } : {}),
       features: {
         companyDeletionEnabled: opts.companyDeletionEnabled,
+        ...(isMemberCompanyCreationEnabled(runtimeEnv) ? { memberCompanyCreationEnabled: true } : {}),
       },
       serverInfo,
       ...(databaseBackup ? { databaseBackup } : {}),

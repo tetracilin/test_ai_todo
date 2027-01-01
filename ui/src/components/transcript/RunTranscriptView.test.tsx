@@ -1,12 +1,59 @@
-// @vitest-environment node
+// @vitest-environment jsdom
 
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseAcpxStdoutLine } from "@paperclipai/adapter-utils/acpx-engine/ui";
 import { buildTranscript, type RunLogChunk, type TranscriptEntry } from "../../adapters";
 import type { ToolRunDecision } from "@paperclipai/shared";
 import { ThemeProvider } from "../../context/ThemeContext";
-import { RunTranscriptView, keyTranscriptBlocks, normalizeTranscript } from "./RunTranscriptView";
+import {
+  RunTranscriptView,
+  TranscriptPayload,
+  TRANSCRIPT_PAYLOAD_LIMIT,
+  formatToolDuration,
+  keyTranscriptBlocks,
+  normalizeTranscript,
+} from "./RunTranscriptView";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+function renderTranscript(entries: TranscriptEntry[]) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(
+      <ThemeProvider>
+        <RunTranscriptView entries={entries} />
+      </ThemeProvider>,
+    );
+  });
+  return {
+    container,
+    cleanup: () => {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+function findControl(container: HTMLElement, label: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.getAttribute("aria-label") === label || candidate.textContent?.trim() === label,
+  );
+  if (!button) throw new Error(`Control not found: ${label}`);
+  return button;
+}
+
+function clickControl(container: HTMLElement, label: string) {
+  const button = findControl(container, label);
+  act(() => {
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
 
 describe("RunTranscriptView", () => {
   it("folds repeated tool_call status updates for the same toolUseId into one block", () => {
@@ -418,5 +465,187 @@ describe("RunTranscriptView", () => {
     expect(new Set(nextKeys).size).toBe(nextKeys.length);
     // Existing blocks keep their identity when a new block appends after them.
     expect(nextKeys.slice(0, baseKeys.length)).toEqual(baseKeys);
+  });
+
+  it("formats a finished tool call's duration and hides invalid or running times", () => {
+    expect(formatToolDuration("2026-03-12T00:00:00.000Z", "2026-03-12T00:00:00.850Z")).toBe("850 ms");
+    expect(formatToolDuration("2026-03-12T00:00:00.000Z", "2026-03-12T00:00:12.400Z")).toBe("12.4 s");
+    expect(formatToolDuration("2026-03-12T00:00:00.000Z", "2026-03-12T00:02:05.000Z")).toBe("2 min 5 s");
+    expect(formatToolDuration("2026-03-12T00:00:00.000Z", undefined)).toBeNull();
+    expect(formatToolDuration(undefined, "2026-03-12T00:00:01.000Z")).toBeNull();
+    expect(formatToolDuration("not-a-date", "2026-03-12T00:00:01.000Z")).toBeNull();
+    expect(formatToolDuration("2026-03-12T00:00:02.000Z", "2026-03-12T00:00:01.000Z")).toBeNull();
+  });
+
+  it("shows a finished tool call's duration in the transcript", () => {
+    const html = renderToStaticMarkup(
+      <ThemeProvider>
+        <RunTranscriptView
+          entries={[
+            { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "tool-1", input: { file: "README.md" } },
+            { kind: "tool_result", ts: "2026-03-12T00:00:00.850Z", toolUseId: "tool-1", toolName: "read", content: "ok", isError: false },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(html).toContain("850 ms");
+  });
+
+  it("shortens an input or result over the 4000 character limit and notes the full size", () => {
+    const longText = `${"x".repeat(TRANSCRIPT_PAYLOAD_LIMIT)}TAIL_MARKER`;
+    const html = renderToStaticMarkup(<TranscriptPayload text={longText} />);
+
+    expect(html).toContain("Show all");
+    expect(html).toContain(`Full size: ${(longText.length).toLocaleString("en-US")} characters`);
+    expect(html).not.toContain("TAIL_MARKER");
+
+    const atLimit = renderToStaticMarkup(<TranscriptPayload text={"y".repeat(TRANSCRIPT_PAYLOAD_LIMIT)} />);
+    expect(atLimit).not.toContain("Show all");
+  });
+
+  it("expands a large tool group payload when Show all is clicked", () => {
+    const longInput = `${"a".repeat(4100)}TOOL_TAIL_MARKER`;
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "tool-1", input: longInput },
+      { kind: "tool_result", ts: "2026-03-12T00:00:01.000Z", toolUseId: "tool-1", toolName: "read", content: "ok", isError: false },
+    ]);
+    try {
+      clickControl(container, "Expand tool details");
+      expect(container.textContent).toContain("Full size:");
+      expect(container.textContent).not.toContain("TOOL_TAIL_MARKER");
+
+      clickControl(container, "Show all");
+      expect(container.textContent).toContain("TOOL_TAIL_MARKER");
+      expect(findControl(container, "Show less")).toBeTruthy();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("shortens command group results through the shared payload view", () => {
+    const longResult = `${"b".repeat(4100)}CMD_TAIL_MARKER`;
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "command_execution", toolUseId: "cmd-1", input: { command: "cat big.log" } },
+      { kind: "tool_result", ts: "2026-03-12T00:00:00.500Z", toolUseId: "cmd-1", toolName: "command_execution", content: longResult, isError: false },
+    ]);
+    try {
+      clickControl(container, "Expand command details");
+      expect(container.textContent).toContain("Full size:");
+      expect(container.textContent).not.toContain("CMD_TAIL_MARKER");
+
+      clickControl(container, "Show all");
+      expect(container.textContent).toContain("CMD_TAIL_MARKER");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("shows no duration for a running call without a result", () => {
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "send_email", toolUseId: "tool-1", input: { to: "ops@example.com" } },
+    ]);
+    try {
+      expect(container.textContent).toContain("Using Send Email");
+      expect(container.textContent).not.toContain("Completed");
+      clickControl(container, "Expand tool details");
+      expect(container.textContent).toContain("Running");
+      expect(container.textContent).toContain("Input");
+      expect(container.textContent).not.toContain("Result");
+      expect(container.textContent).not.toMatch(/\d+(?:\.\d+)? (?:ms|s|min|h)\b/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("marks a failed call as an error and shows its error text after expanding", () => {
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "tool-1", input: { file: "secret.txt" } },
+      { kind: "tool_result", ts: "2026-03-12T00:00:00.200Z", toolUseId: "tool-1", toolName: "read", content: "boom: permission denied", isError: true },
+    ]);
+    try {
+      clickControl(container, "Expand tool details");
+      expect(container.textContent).toContain("Errored");
+      expect(container.textContent).toContain("boom: permission denied");
+      const errorPre = Array.from(container.querySelectorAll("pre")).find((pre) => pre.textContent?.includes("boom: permission denied"));
+      expect(errorPre?.className).toContain("text-red-700");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("uses the latest end time for a tool group header when calls finish out of order", () => {
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "a", input: { file: "a.ts" } },
+      { kind: "tool_call", ts: "2026-03-12T00:00:01.000Z", name: "read", toolUseId: "b", input: { file: "b.ts" } },
+      { kind: "tool_result", ts: "2026-03-12T00:00:12.400Z", toolUseId: "a", toolName: "read", content: "ok", isError: false },
+      { kind: "tool_result", ts: "2026-03-12T00:00:02.000Z", toolUseId: "b", toolName: "read", content: "ok", isError: false },
+    ]);
+    try {
+      const text = container.textContent ?? "";
+      expect(text).toContain("Used Read (2 calls)");
+      expect(text).toContain("12.4 s");
+      expect(text).not.toContain("2.0 s");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("uses the latest end time for a command group header when calls finish out of order", () => {
+    const { container, cleanup } = renderTranscript([
+      { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "command_execution", toolUseId: "c1", input: { command: "sleep 9" } },
+      { kind: "tool_call", ts: "2026-03-12T00:00:01.000Z", name: "command_execution", toolUseId: "c2", input: { command: "true" } },
+      { kind: "tool_result", ts: "2026-03-12T00:00:12.400Z", toolUseId: "c1", toolName: "command_execution", content: "done", isError: false },
+      { kind: "tool_result", ts: "2026-03-12T00:00:02.000Z", toolUseId: "c2", toolName: "command_execution", content: "done", isError: false },
+    ]);
+    try {
+      const text = container.textContent ?? "";
+      expect(text).toContain("12.4 s");
+      expect(text).not.toContain("2.0 s");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("shows no duration for a lone tool_result whose call is missing", () => {
+    const entries: TranscriptEntry[] = [
+      { kind: "tool_result", ts: "2026-03-12T00:00:05.000Z", toolUseId: "orphan-1", toolName: "read", content: "orphan output", isError: false },
+    ];
+    const toolBlocks = normalizeTranscript(entries, false);
+    expect(toolBlocks).toHaveLength(1);
+    const grouped = toolBlocks[0];
+    expect(grouped?.type).toBe("tool_group");
+    const orphan = grouped?.type === "tool_group" ? grouped.items[0] : undefined;
+    expect(orphan?.ts).toBe("2026-03-12T00:00:05.000Z");
+    expect(orphan?.endTs).toBeUndefined();
+    expect(grouped?.type === "tool_group" ? grouped.endTs : "unexpected").toBeUndefined();
+
+    const { container, cleanup } = renderTranscript(entries);
+    try {
+      expect(container.textContent).toContain("Used Read");
+      expect(container.textContent).not.toMatch(/\d+(?:\.\d+)? (?:ms|s|min|h)\b/);
+      clickControl(container, "Expand tool details");
+      expect(container.textContent).toContain("Completed");
+      expect(container.textContent).toContain("orphan output");
+      expect(container.textContent).not.toMatch(/\d+(?:\.\d+)? (?:ms|s|min|h)\b/);
+      expect(container.textContent).not.toContain("0 ms");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("still shows 0 ms for a matched call whose start and end times are equal", () => {
+    const html = renderToStaticMarkup(
+      <ThemeProvider>
+        <RunTranscriptView
+          entries={[
+            { kind: "tool_call", ts: "2026-03-12T00:00:00.000Z", name: "read", toolUseId: "tool-1", input: { file: "README.md" } },
+            { kind: "tool_result", ts: "2026-03-12T00:00:00.000Z", toolUseId: "tool-1", toolName: "read", content: "ok", isError: false },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(html).toContain("0 ms");
   });
 });

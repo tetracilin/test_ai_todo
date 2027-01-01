@@ -914,6 +914,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/members/{memberId}/archive",
   "PATCH /api/companies/{companyId}/members/{memberId}/permissions",
   "GET /api/companies/{companyId}/user-directory",
+  "GET /api/companies/{companyId}/ai-accounts",
   "POST /api/execution-workspaces/{id}/reconcile-branch",
   "POST /api/execution-workspaces/{id}/login-handoff",
   "GET /api/board-api-keys",
@@ -1269,6 +1270,11 @@ registry.registerPath({
       }).strict().optional(),
       bootstrapStatus: z.enum(["ready", "bootstrap_pending"]).optional(),
       bootstrapInviteActive: z.boolean().optional(),
+      signUpCodeRequired: z.literal(true).optional(),
+      features: z.object({
+        companyDeletionEnabled: z.boolean(),
+        memberCompanyCreationEnabled: z.literal(true).optional(),
+      }).optional(),
       databaseBackup: z.object({
         enabled: z.boolean(),
         status: z.enum(["ok", "warning"]),
@@ -7209,6 +7215,14 @@ registerCurrentRoute({
   tags: ["secrets"],
   summary: "Import remote secrets",
   body: remoteSecretImportSchema,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/ai-accounts",
+  tags: ["ai-accounts"],
+  summary: "List AI provider accounts of a company",
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 for (const route of [

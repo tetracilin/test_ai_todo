@@ -7,10 +7,12 @@ import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { artifactService, type ArtifactActor } from "../services/artifacts.js";
 import {
   WOPI_STAGING_CALLBACK_ORIGIN,
+  trustedPostMessageOrigin,
   type WopiSession,
   type WopiSessionStore,
   wopiEditorSessionPayload,
 } from "../services/wopi.js";
+import { activeLoginExpiry, editorAccessStillValid } from "../services/wopi-access.js";
 import { logActivity } from "../services/index.js";
 
 const WOPI_LOCK = "X-WOPI-Lock";
@@ -47,17 +49,28 @@ function isDocxOrXlsx(artifact: { kind: string; format: unknown }): artifact is 
   return artifact.kind === "document" && (artifact.format === "docx" || artifact.format === "xlsx");
 }
 
-function sessionForRequest(store: WopiSessionStore, req: Request, res: Response): WopiSession | null {
+async function sessionForRequest(db: Db, store: WopiSessionStore, req: Request, res: Response): Promise<WopiSession | null> {
   const session = store.get(requestToken(req), req.params.artifactId as string);
   if (!session) {
+    sendUnauthorized(res);
+    return null;
+  }
+  if (!(await editorAccessStillValid(db, session))) {
+    store.end(session);
     sendUnauthorized(res);
     return null;
   }
   return session;
 }
 
-export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessionStore) {
+export function wopiRoutes(
+  db: Db,
+  storage: StorageService,
+  sessions: WopiSessionStore,
+  options?: { trustedOrigins?: readonly string[] },
+) {
   const router = Router();
+  const trustedOrigins = options?.trustedOrigins ?? [];
   const artifacts = artifactService(db, storage, null);
 
   router.post("/companies/:companyId/artifacts/:artifactId/editor-sessions", async (req, res) => {
@@ -79,6 +92,13 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       res.status(422).json({ error: "Only DOCX and XLSX document artifacts can be edited" });
       return;
     }
+    // An API key or a proxy login has no login session that the file access could end with.
+    const localOperator = actorInfo.actorSource === "local_implicit";
+    const loginExpiresAt = actorInfo.sessionId ? await activeLoginExpiry(db, actorInfo.sessionId, actorInfo.actorId) : null;
+    if (!localOperator && !loginExpiresAt) {
+      res.status(403).json({ error: "Sign in with your account to edit this file" });
+      return;
+    }
     const session = sessions.create({
       companyId,
       artifactId,
@@ -86,6 +106,13 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       versionName: parsed.data.versionName,
       format: artifact.format,
       actor: actorFromRequest(req),
+      loginSessionId: actorInfo.sessionId,
+      localOperator,
+      postMessageOrigin: trustedPostMessageOrigin(
+        { origin: req.header("origin"), referer: req.header("referer") },
+        trustedOrigins,
+      ),
+      loginExpiresAt: loginExpiresAt?.getTime() ?? null,
     });
     const callback = `${WOPI_STAGING_CALLBACK_ORIGIN}/api/wopi/files/${encodeURIComponent(artifactId)}`;
     res.status(201).json(wopiEditorSessionPayload({
@@ -97,7 +124,7 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
   });
 
   router.get("/wopi/files/:artifactId", async (req, res) => {
-    const session = sessionForRequest(sessions, req, res);
+    const session = await sessionForRequest(db, sessions, req, res);
     if (!session) return;
     const artifact = await artifacts.get(session.companyId, session.artifactId);
     if (!isDocxOrXlsx(artifact) || artifact.currentVersionId !== session.versionId) {
@@ -117,11 +144,12 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       SupportsUpdate: true,
       SupportsRename: false,
       LastModifiedTime: artifact.updatedAt,
+      ...(session.postMessageOrigin ? { PostMessageOrigin: session.postMessageOrigin } : {}),
     });
   });
 
   router.get("/wopi/files/:artifactId/contents", async (req, res) => {
-    const session = sessionForRequest(sessions, req, res);
+    const session = await sessionForRequest(db, sessions, req, res);
     if (!session) return;
     const artifact = await artifacts.get(session.companyId, session.artifactId);
     if (artifact.currentVersionId !== session.versionId) {
@@ -136,7 +164,7 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
   });
 
   router.post("/wopi/files/:artifactId/contents", async (req, res) => {
-    const session = sessionForRequest(sessions, req, res);
+    const session = await sessionForRequest(db, sessions, req, res);
     if (!session) return;
     const override = lockHeader(req, WOPI_OVERRIDE)?.toUpperCase();
     if (override !== "PUT") {
@@ -168,6 +196,8 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       body,
       actor: session.actor,
     });
+    // The editor saves many times in one session; the next save builds on this version.
+    session.versionId = version.id;
     await logActivity(db, {
       companyId: session.companyId,
       actorType: "user",
@@ -177,11 +207,14 @@ export function wopiRoutes(db: Db, storage: StorageService, sessions: WopiSessio
       entityId: session.artifactId,
       details: { versionNumber: version.versionNumber, versionName: version.versionName, editor: "collabora" },
     });
-    res.set("X-WOPI-ItemVersion", String(version.versionNumber)).status(200).end();
+    res
+      .set("X-WOPI-ItemVersion", String(version.versionNumber))
+      .status(200)
+      .json({ LastModifiedTime: version.createdAt });
   });
 
   router.post("/wopi/files/:artifactId", async (req, res) => {
-    const session = sessionForRequest(sessions, req, res);
+    const session = await sessionForRequest(db, sessions, req, res);
     if (!session) return;
     const override = lockHeader(req, WOPI_OVERRIDE)?.toUpperCase();
     const lock = lockHeader(req, WOPI_LOCK);

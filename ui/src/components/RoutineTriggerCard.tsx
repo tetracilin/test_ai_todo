@@ -15,17 +15,10 @@ import {
 import { ScheduleEditor } from "./ScheduleEditor";
 import { buildRoutineTriggerPatch } from "../lib/routine-trigger-patch";
 import { describeCron } from "../lib/cron-readable";
+import { browserTimeZone } from "../lib/time-zones";
 
 const signingModes = ["bearer", "hmac_sha256", "github_hmac", "none"];
 const SIGNING_MODES_WITHOUT_REPLAY_WINDOW = new Set(["github_hmac", "none"]);
-
-function getLocalTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch {
-    return "UTC";
-  }
-}
 
 /**
  * Single trigger card with its own field-edit + save state (§3.2). Extracted
@@ -115,6 +108,7 @@ export function RoutineTriggerCard({
             <Label className="text-xs">Schedule</Label>
             <ScheduleEditor
               value={draft.cronExpression}
+              timeZone={trigger.timezone ?? browserTimeZone()}
               onChange={(cronExpression) =>
                 setDraft((current) => ({ ...current, cronExpression }))
               }
@@ -181,7 +175,7 @@ export function RoutineTriggerCard({
             variant="outline"
             size="sm"
             onClick={() =>
-              onSave(trigger.id, buildRoutineTriggerPatch(trigger, draft, getLocalTimezone()))
+              onSave(trigger.id, buildRoutineTriggerPatch(trigger, draft, browserTimeZone()))
             }
           >
             <Save className="mr-1.5 h-3.5 w-3.5" />

@@ -13,7 +13,7 @@ import {
   type WatchdogDecisionInput,
 } from "../api/heartbeats";
 import { useToastActions } from "../context/ToastContext";
-import { cn, relativeTime } from "../lib/utils";
+import { cn, formatTokens, relativeTime, usageNumber, visibleRunCostUsd } from "../lib/utils";
 import { queryKeys } from "../lib/queryKeys";
 import { keepPreviousDataForSameQueryTail } from "../lib/query-placeholder-data";
 import { describeRunRetryState } from "../lib/runRetryState";
@@ -34,6 +34,7 @@ type IssueRunLedgerProps = {
 };
 
 type IssueRunLedgerContentProps = {
+  issueId: string;
   runs: RunForIssue[];
   liveRuns?: LiveRunForIssue[];
   activeRun?: ActiveRunForIssue | null;
@@ -292,6 +293,21 @@ function isActiveRun(run: Pick<LedgerRun, "status" | "isLive">) {
   return run.isLive || ACTIVE_RUN_STATUSES.has(run.status);
 }
 
+function runUsageSummary(run: LedgerRun): { tokens: string; cost: string } | null {
+  if (isActiveRun(run) || run.status === "scheduled_retry") return null;
+  const usage = asRecord(run.usageJson);
+  const result = asRecord(run.resultJson);
+  const input = usageNumber(usage, "inputTokens", "input_tokens");
+  const cached = usageNumber(usage, "cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens");
+  const output = usageNumber(usage, "outputTokens", "output_tokens");
+  const totalTokens = input + cached + output;
+  const cost = visibleRunCostUsd(usage, result);
+  return {
+    tokens: totalTokens > 0 ? formatTokens(totalTokens) : "not reported",
+    cost: cost > 0 ? `$${cost.toFixed(4)}` : "not reported",
+  };
+}
+
 function runSummary(run: LedgerRun, agentMap: ReadonlyMap<string, Pick<Agent, "name">>) {
   const agentName = compactAgentName(run, agentMap);
   if (run.status === "running") return `Running now by ${agentName}`;
@@ -467,6 +483,7 @@ export function IssueRunLedger({
 
   return (
     <IssueRunLedgerContent
+      issueId={issueId}
       runs={runs ?? []}
       liveRuns={liveRuns}
       activeRun={activeRun}
@@ -485,6 +502,7 @@ export function IssueRunLedger({
 }
 
 export function IssueRunLedgerContent({
+  issueId,
   runs,
   liveRuns,
   activeRun,
@@ -555,14 +573,22 @@ export function IssueRunLedgerContent({
                 : "No runs linked yet."}
           </p>
         </div>
-        {latestRun ? (
+        <div className="flex shrink-0 items-center gap-2">
           <Link
-            to={`/agents/${latestRun.agentId}/runs/${latestRun.runId}`}
+            to={`/runs?issueId=${encodeURIComponent(issueId)}`}
             className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
           >
-            Latest run
+            All runs
           </Link>
-        ) : null}
+          {latestRun ? (
+            <Link
+              to={`/agents/${latestRun.agentId}/runs/${latestRun.runId}`}
+              className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              Latest run
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {children.total > 0 ? (
@@ -699,6 +725,7 @@ export function IssueRunLedgerContent({
             const liveness = livenessCopyForRun(run);
             const stopReason = stopReasonLabel(run);
             const duration = formatDuration(run.startedAt, run.finishedAt);
+            const usageSummary = runUsageSummary(run);
             const exhausted = hasExhaustedContinuation(run);
             const continuation = continuationLabel(run);
             const retryState = describeRunRetryState(run);
@@ -805,6 +832,14 @@ export function IssueRunLedgerContent({
                   <div className="min-w-0">
                     <span className="text-foreground">Elapsed</span>{" "}
                     {duration ?? "unknown"}
+                    {usageSummary ? (
+                      <span data-testid="run-usage">
+                        {" · "}
+                        <span className="text-foreground">Tokens</span> {usageSummary.tokens}
+                        {" · "}
+                        <span className="text-foreground">Cost</span> {usageSummary.cost}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="min-w-0">
                     <span className="text-foreground">Last useful action</span>{" "}

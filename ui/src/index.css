@@ -1265,10 +1265,11 @@
   font-size: inherit;
   line-height: 1.5;
   color: var(--muted-foreground);
-  /* Keep the visible prompt clickable: MarkdownEditor forwards the click to the
-     editor so clicking "Reply" focuses the reply box. */
-  pointer-events: auto;
-  cursor: text;
+  /* The prompt is an absolutely positioned overlay covering the editable, which
+     is its sibling: it must be pass-through so clicks on the reply box reach the
+     editor. MarkdownEditor's onClickCapture still forwards synthetic clicks
+     dispatched on the placeholder itself. */
+  pointer-events: none;
 }
 
 /* MDXEditor defaults placeholders to a single clipped line. The task-chat

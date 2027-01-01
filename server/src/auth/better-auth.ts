@@ -12,6 +12,7 @@ import {
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
+import { buildSignUpProtection } from "./sign-up-code.js";
 import {
   workspaceLoginHandoffPlugin,
   type WorkspaceHandoffExpectedIdentity,
@@ -55,6 +56,17 @@ export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()
     .replace(AUTH_COOKIE_PREFIX_INVALID_SEGMENTS_RE, "-")
     .replace(/^-+|-+$/g, "") || AUTH_COOKIE_PREFIX_FALLBACK;
   return `paperclip-${scopedInstanceId}`;
+}
+
+/** Longest time a person stays signed in (owner decision 2026-12-31). */
+export const LOGIN_SESSION_MAX_SECONDS = 8 * 60 * 60;
+
+export function buildBetterAuthSessionOptions() {
+  return {
+    expiresIn: LOGIN_SESSION_MAX_SECONDS,
+    // Safeguard: use of the app must never move the end forward, whatever `updateAge` is.
+    disableSessionRefresh: true,
+  };
 }
 
 export function buildBetterAuthAdvancedOptions(input: { disableSecureCookies: boolean }) {
@@ -218,11 +230,13 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       requireEmailVerification: false,
       disableSignUp: config.authDisableSignUp,
     },
+    ...buildSignUpProtection({ domains: config.authSignUpEmailDomains, code: config.authSignUpCode }),
     rateLimit: buildBetterAuthRateLimitOptions({
       deploymentMode: config.deploymentMode,
       deploymentExposure: config.deploymentExposure,
       override: process.env.PAPERCLIP_AUTH_RATE_LIMIT_ENABLED,
     }),
+    session: buildBetterAuthSessionOptions(),
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
     // Registered only for a managed workspace instance: the plugin is what makes
     // `Open workspace` password-independent, and a control-plane instance that

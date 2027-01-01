@@ -1468,6 +1468,7 @@ export type {
   QuotaWindow,
   ProviderQuotaResult,
 } from "./types/index.js";
+export type { AiAccountProvider, AiAccountAuthType, AiAccountScope, AiAccountState, AiAccountUnattendedUse, AiAccountOwner, AiAccountAgentRef, AiAccountRow, AiAccountsResponse } from "./types/index.js";
 export { WORKSPACE_READINESS_STATES } from "./types/index.js";
 export {
   COMPANY_SEARCH_EXTRACT_KINDS,
@@ -2495,6 +2496,13 @@ export {
   type UpdateSchedulingRoutine,
   type GenerateSchedulingRoutineIssues,
 } from "./validators/scheduling.js";
+
+export {
+  manualEstimateRangeSchema,
+  upsertEffortActualSchema,
+  type ManualEstimateRange,
+  type UpsertEffortActual,
+} from "./validators/task-estimates.js";
 
 export {
   environmentCustomImageTemplateKindSchema,

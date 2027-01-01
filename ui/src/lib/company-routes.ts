@@ -19,6 +19,7 @@ const BOARD_ROUTE_ROOTS = new Set([
   "tools",
   "approvals",
   "costs",
+  "runs",
   "usage",
   "activity",
   "audit",

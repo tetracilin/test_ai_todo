@@ -129,6 +129,21 @@ describe("managed runtime start terminality", () => {
     ).resolves.toBe(49881);
   });
 
+  it("skips managed exposure ports for ordinary auto allocation", async () => {
+    const candidates = [42001, 52001, 49883];
+    let index = 0;
+    const lookedUp: number[] = [];
+
+    await expect(allocateRuntimeServicePort({
+      probe: async () => candidates[Math.min(index++, candidates.length - 1)]!,
+      portOwnerLookup: async (port) => {
+        lookedUp.push(port);
+        return null;
+      },
+    })).resolves.toBe(49883);
+    expect(lookedUp).toEqual([49883]);
+  });
+
   it("refuses a configured port a sibling start is already claiming", () => {
     // The reported collision was on a *configured* app/HMR pair, not an auto-allocated one:
     // both lanes read the pair as free because neither had bound or persisted a row yet.

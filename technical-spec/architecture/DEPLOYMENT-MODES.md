@@ -173,7 +173,7 @@ future public-hosted setup design explicitly changes this policy.
 
 ## 11. Relationship to Other Docs
 
-- implementation plan: `doc/plans/deployment-auth-mode-consolidation.md`
+- implementation plan: the deployment auth mode consolidation plan (removed in the doc cleanup; see git history)
 - V1 contract: `technical-spec/product/SPEC-implementation.md`
 - operator workflows: `technical-spec/engineering/DEVELOPING.md` and `technical-spec/engineering/CLI.md`
 - invite/join state map: `technical-spec/architecture/invite-flow.md`

@@ -21,6 +21,12 @@ Also read, in order, before non-trivial changes: `technical-spec/product/GOAL.md
 `technical-spec/product/SPEC-implementation.md` (the concrete V1 build contract), `technical-spec/engineering/DEVELOPING.md`,
 `technical-spec/engineering/DATABASE.md`.
 
+## Hermes factory workers
+
+If `$HERMES_KANBAN_TASK` is set, you are an unattended factory worker. Follow
+`technical-spec/agents/autonomy/WORKER.md` and `technical-spec/agents/autonomy/GIT-WORKTREE.md`.
+Your base branch is `beta`, not `develop`. Every other rule in this file still applies.
+
 ## Where documents live
 
 All design and technical documentation lives under `technical-spec/` (index:
@@ -319,7 +325,7 @@ Issues live in GitHub Issues (`tetracilin/test_ai_todo`) via the `gh` CLI. See `
 
 ### Triage labels
 
-Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `technical-spec/agents/triage-labels.md`.
+Tracker labels for the five triage roles: `needs-triage`, `needs-info`, `agent-ready`, `needs-human`, `wontfix`. See `technical-spec/agents/triage-labels.md`.
 
 ### Domain docs
 

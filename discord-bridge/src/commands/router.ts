@@ -1,6 +1,7 @@
 import type { ChatInputCommandInteraction } from "discord.js";
 import type { DiscordIntegrationClient } from "../lib/discordIntegrationClient.js";
 import { createTaskFromDiscord } from "../lib/taskCreate.js";
+import { linkAccountFromDiscord } from "../lib/linkAccount.js";
 
 export interface CommandContext {
   paperclip: DiscordIntegrationClient;
@@ -20,11 +21,22 @@ export async function routeCommand(ctx: CommandContext, interaction: ChatInputCo
 }
 
 async function dispatch(ctx: CommandContext, interaction: ChatInputCommandInteraction): Promise<string> {
-  if (
-    interaction.commandName !== "paperclip" ||
-    interaction.options.getSubcommandGroup() !== "task" ||
-    interaction.options.getSubcommand() !== "create"
-  ) {
+  if (interaction.commandName !== "paperclip") {
+    return "Unknown Paperclip command.";
+  }
+
+  const group = interaction.options.getSubcommandGroup();
+  const subcommand = interaction.options.getSubcommand();
+
+  if (group === null && subcommand === "link") {
+    return linkAccountFromDiscord(ctx, {
+      code: interaction.options.getString("code", true),
+      discordUserId: interaction.user.id,
+      guildId: interaction.guildId,
+    });
+  }
+
+  if (group !== "task" || subcommand !== "create") {
     return "Unknown Paperclip command.";
   }
 

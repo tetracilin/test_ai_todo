@@ -12,7 +12,7 @@ import {
   heartbeatRuns,
   instanceUserRoles,
 } from "@paperclipai/db";
-import { verifyLocalAgentJwt } from "../agent-auth-jwt.js";
+import { verifyLocalAgentJwt, type LocalAgentJwtClaims } from "../agent-auth-jwt.js";
 import { isUuidLike, normalizeAgentApiKeyScope, type DeploymentMode } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
@@ -107,6 +107,20 @@ async function resolveLegacyRunResponsibleUserId(
     )
     .then((rows) => rows[0] ?? null);
   return normalizeOptionalString(run?.responsibleUserId);
+}
+
+async function isAgentRunRunning(db: Db, claims: LocalAgentJwtClaims) {
+  if (!isUuidLike(claims.run_id)) return false;
+  const run = await db
+    .select({
+      status: heartbeatRuns.status,
+      companyId: heartbeatRuns.companyId,
+      agentId: heartbeatRuns.agentId,
+    })
+    .from(heartbeatRuns)
+    .where(eq(heartbeatRuns.id, claims.run_id))
+    .then((rows) => rows[0] ?? null);
+  return run?.status === "running" && run.companyId === claims.company_id && run.agentId === claims.sub;
 }
 
 async function loadResponsibleUserMemberships(
@@ -221,6 +235,8 @@ interface ActorMiddlewareOptions {
   resolveSession?: (req: Request) => Promise<BetterAuthSessionResult | null>;
 }
 
+const WOPI_CALLBACK_PATH = /^\/api\/wopi\/files\//;
+
 export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHandler {
   const boardAuth = boardAuthService(db);
   return async (req, _res, next) => {
@@ -235,6 +251,17 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
             source: "local_implicit",
           }
         : { type: "none", source: "none" };
+
+    // Collabora's WOPI HTTP agent sends its own `Authorization: Bearer` header
+    // alongside the `access_token` query parameter WOPI actually authenticates
+    // with. That bearer value is an opaque WOPI session token, not an agent
+    // JWT/API key, so letting the checks below evaluate it as one always fails
+    // closed with 401 before the WOPI router's own session lookup ever runs.
+    // WOPI callback routes gate access themselves via `sessionForRequest`.
+    if (WOPI_CALLBACK_PATH.test(req.path)) {
+      next();
+      return;
+    }
 
     const runIdHeader = req.header("x-paperclip-run-id");
 
@@ -359,6 +386,11 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
       }
       if (agentRecord.status === "pending_approval") {
         next(unauthorized("Agent is pending approval and cannot authenticate"));
+        return;
+      }
+
+      if (claims.run_bound && !(await isAgentRunRunning(db, claims))) {
+        next(unauthorized("The run of this key has ended; the key does not work any more"));
         return;
       }
 

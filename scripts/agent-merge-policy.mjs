@@ -155,6 +155,14 @@ export function gate(input) {
   if (input.drill === "fail" || input.drill === "needs-human") {
     return { mode: "drill", reason: input.drill };
   }
+  // A sweep can queue a dispatch before the first review finishes. Don't let it
+  // replace a blocking verdict on the same head. CI-only failures are retryable.
+  const reviews = (input.markers ?? []).map(parseMarker).filter((marker) => marker?.mode === "claude");
+  const blockedHeads = new Set(
+    reviews.filter((m) => m.verdict === "FAIL" || m.verdict === "NEEDS_HUMAN").map((m) => m.sha),
+  );
+  if (blockedHeads.has(pr.headRefOid)) return { mode: "skip", reason: "review already blocked this head" };
+
   if (input.automation !== "on") return { mode: "human", reason: "automation off" };
   if (pr.isCrossRepository) return { mode: "human", reason: "fork pull request" };
   if (pr.author?.is_bot) return { mode: "human", reason: "bot author" };
@@ -167,10 +175,9 @@ export function gate(input) {
 
   const patchId = input.policy?.patchId ?? "";
   if (patchId) {
-    const same = (input.markers ?? [])
-      .map(parseMarker)
-      .filter((marker) => marker && marker.mode === "claude" && marker.patch === patchId);
-    if (same.length > 0 && same.at(-1).verdict === "PASS") {
+    const latest = reviews.findLast((marker) => marker.patch === patchId);
+    // Older histories may contain both FAIL and PASS for the same SHA.
+    if (latest?.verdict === "PASS" && !blockedHeads.has(latest.sha)) {
       return { mode: "carry", reason: "same change as reviewed" };
     }
   }
@@ -343,6 +350,19 @@ function mayBeReviewed(pr) {
   return !pr.isCrossRepository && !pr.author?.is_bot && !hasLabel(pr, HOLD_LABEL);
 }
 
+// The pull request at the front of the merge line: auto-merge is on, the branch is up to date,
+// and it still waits for CI or for the review status that follows a green CI. Red CI, a
+// posted verdict or a head on which no check is running (an old run without today's required
+// checks, a run that never started) does not count, so the line cannot hang on a pull request
+// that will not merge by itself.
+function isMerging(pr) {
+  if (pr.autoMergeRequest == null || pr.isDraft) return false;
+  if (["BEHIND", "DIRTY", "UNKNOWN"].includes(pr.mergeStateStatus)) return false;
+  const checks = checksState(pr.checks);
+  if (checks === "pending") return (pr.checks ?? []).some((check) => check.conclusion === "pending");
+  return checks === "green" && !pr.agentReview;
+}
+
 export function sweep({ automation, maxDispatch = 3, prs = [] } = {}) {
   const out = { disableAutoMerge: [], conflicts: [], updateBranch: null, dispatchReview: [] };
   const ordered = [...prs].sort(byCreated);
@@ -351,12 +371,14 @@ export function sweep({ automation, maxDispatch = 3, prs = [] } = {}) {
   if (!on) {
     out.disableAutoMerge = ordered.filter((pr) => pr.autoMergeRequest != null).map((pr) => pr.number);
   } else {
-    const withAuto = ordered.find((pr) => pr.autoMergeRequest != null && pr.mergeStateStatus === "BEHIND");
+    const waiting = ordered.filter((pr) => pr.autoMergeRequest != null && pr.mergeStateStatus === "BEHIND");
+    const busyBases = new Set(ordered.filter(isMerging).map((pr) => pr.baseRefName));
+    const next = waiting.find((pr) => !busyBases.has(pr.baseRefName));
     const drain = () =>
       ordered.find(
         (pr) => pr.mergeStateStatus === "BEHIND" && !pr.isDraft && mayBeReviewed(pr) && neverReviewed(pr),
       );
-    out.updateBranch = (withAuto ?? drain())?.number ?? null;
+    out.updateBranch = (waiting.length > 0 ? next : drain())?.number ?? null;
 
     for (const pr of ordered) {
       if (pr.isDraft || pr.isCrossRepository || pr.mergeStateStatus !== "DIRTY") continue;

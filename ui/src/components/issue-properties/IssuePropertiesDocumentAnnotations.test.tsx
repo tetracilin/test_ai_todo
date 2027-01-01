@@ -17,9 +17,9 @@ const issueDocument: IssueDocument = {
   body: "Shared annotation target",
   latestRevisionId: "revision-1",
   latestRevisionNumber: 1,
-  createdByAgentId: null,
+  createdByAgentId: "agent-1",
   createdByUserId: null,
-  updatedByAgentId: null,
+  updatedByAgentId: "agent-1",
   updatedByUserId: null,
   lockedAt: null,
   lockedByAgentId: null,
@@ -67,9 +67,11 @@ describe("issue properties document annotation mounting", () => {
     container.remove();
   });
 
-  it("uses the issue document key on the Plan tab", async () => {
+  it("shows an agent-created document title and body in the Plan task document area", async () => {
     const root = createRoot(container);
     await act(async () => root.render(<IssuePropertiesPlansTab issue={issue} />));
+    expect(container.textContent).toContain("QA evidence");
+    expect(container.textContent).toContain("Shared annotation target");
     expect(container.querySelector('[data-testid="annotation-surface-qa-evidence"]')?.getAttribute("data-document-id"))
       .toBe("document-1");
     await act(async () => root.unmount());

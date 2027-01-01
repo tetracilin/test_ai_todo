@@ -16,6 +16,7 @@ const apiPrefixes: Record<string, string> = {
   "activity.ts": "/api",
   "adapters.ts": "/api",
   "agents.ts": "/api",
+  "ai-accounts.ts": "/api",
   "attention.ts": "/api",
   "approvals.ts": "/api",
   "assets.ts": "/api",
@@ -73,6 +74,8 @@ const explicitOpenApiCoverageExclusions = new Set([
   "cases.ts",
   // Smoke lab routes are experimental and not yet represented in the public OpenAPI document.
   "smoke-lab.ts",
+  // Task estimate routes are experimental (enableTaskEstimates flag) and not yet in the public OpenAPI document.
+  "task-estimates.ts",
 ]);
 
 // Issue #186: this contract test was deleted whole in 68fb60e9 because of the

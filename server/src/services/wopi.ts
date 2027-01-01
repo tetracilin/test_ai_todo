@@ -10,7 +10,10 @@ const DEFAULT_WOPI_STAGING_CALLBACK_ORIGIN = "https://hostinger-kvm8-host.tail98
 export const WOPI_EDITOR_ORIGIN = process.env.PAPERCLIP_WOPI_EDITOR_ORIGIN?.trim() || DEFAULT_WOPI_EDITOR_ORIGIN;
 export const WOPI_STAGING_CALLBACK_ORIGIN =
   process.env.PAPERCLIP_WOPI_CALLBACK_ORIGIN?.trim() || DEFAULT_WOPI_STAGING_CALLBACK_ORIGIN;
-const DEFAULT_SESSION_TTL_MS = 10 * 60 * 1000;
+// Upper limit only. The routes also end an editing session together with the login session
+// that opened it (services/wopi-access.ts). The editor cannot renew its token, so a shorter
+// limit would refuse the saves of a person who is still signed in.
+export const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 export type WopiDocumentFormat = "docx" | "xlsx";
 export type WopiLock = { value: string; expiresAt: number };
@@ -23,8 +26,47 @@ export interface WopiSession {
   versionName: string;
   format: WopiDocumentFormat;
   actor: ArtifactActor;
+  /** The login session that opened the file; null only for the local operator. */
+  loginSessionId: string | null;
+  /** True only for the implicit local operator, who has no login and no membership rows. */
+  localOperator: boolean;
+  /** Origin (scheme, host, port) of the page that opened the file; null when no trusted origin is known. */
+  postMessageOrigin?: string | null;
   expiresAt: number;
   lock: WopiLock | null;
+}
+
+function normalizeOrigin(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The page origin that the editor may send messages to. It is taken from the request that opened
+ * the editor session, but only when it is one of the trusted origins. Never "*" and never an
+ * origin that the server does not already trust; null when none of the candidates matches.
+ */
+export function trustedPostMessageOrigin(
+  input: { origin?: string | null; referer?: string | null },
+  trustedOrigins: readonly string[],
+): string | null {
+  const allowed = new Set<string>();
+  for (const value of trustedOrigins) {
+    const origin = normalizeOrigin(value);
+    if (origin) allowed.add(origin);
+  }
+  if (allowed.size === 0) return null;
+  for (const candidate of [input.origin, input.referer]) {
+    const origin = normalizeOrigin(candidate);
+    if (origin && allowed.has(origin)) return origin;
+  }
+  return null;
 }
 
 export function normalizeWopiToken(value: unknown): string | null {
@@ -74,13 +116,12 @@ export function createWopiSessionStore(input: { now?: () => number; ttlMs?: numb
   }
 
   return {
-    create(input: Omit<WopiSession, "token" | "expiresAt" | "lock">): WopiSession {
+    create({ loginExpiresAt, ...input }: Omit<WopiSession, "token" | "expiresAt" | "lock"> & { loginExpiresAt?: number | null }): WopiSession {
       prune();
       for (const [token, session] of sessions) {
         if (
           session.companyId === input.companyId
           && session.artifactId === input.artifactId
-          && session.versionId === input.versionId
           && session.actor.createdByUserId === input.actor.createdByUserId
           && session.actor.createdByAgentId === input.actor.createdByAgentId
         ) sessions.delete(token);
@@ -88,7 +129,7 @@ export function createWopiSessionStore(input: { now?: () => number; ttlMs?: numb
       const session: WopiSession = {
         ...input,
         token: randomBytes(32).toString("base64url"),
-        expiresAt: now() + ttlMs,
+        expiresAt: Math.min(now() + ttlMs, loginExpiresAt ?? Number.POSITIVE_INFINITY),
         lock: null,
       };
       sessions.set(session.token, session);
@@ -100,6 +141,9 @@ export function createWopiSessionStore(input: { now?: () => number; ttlMs?: numb
       const session = sessions.get(token);
       if (!session || session.artifactId !== artifactId || !wopiTokenMatches(session.token, token)) return null;
       return session;
+    },
+    end(session: WopiSession) {
+      sessions.delete(session.token);
     },
     lock(session: WopiSession, value: string, durationSeconds: number): { ok: true } | { ok: false; current: string } {
       const timestamp = now();

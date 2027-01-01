@@ -95,7 +95,7 @@ import type {
   AdapterSessionCodec,
   UsageSummary,
 } from "../adapters/index.js";
-import { createLocalAgentJwt } from "../agent-auth-jwt.js";
+import { createAgentJwtForRun } from "../agent-auth-jwt.js";
 import { parseObject, asBoolean, asNumber, appendWithByteCap, MAX_EXCERPT_BYTES } from "../adapters/utils.js";
 import { costService } from "./costs.js";
 import { trackAgentFirstHeartbeat } from "@paperclipai/shared/telemetry";
@@ -15832,17 +15832,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         issueRef?.workMode === "skill_test"
           ? { kind: "skill_test" as const, issueId: issueRef.id }
           : { kind: "standard" as const };
-      const authToken = adapter.supportsLocalAgentJwt
-        ? createLocalAgentJwt(
-          agent.id,
-          agent.companyId,
-          agent.adapterType,
-          run.id,
-          run.responsibleUserId,
-          localAgentJwtScope,
-        )
-        : null;
-      if (adapter.supportsLocalAgentJwt && !authToken) {
+      const { expected: authTokenExpected, token: authToken } = createAgentJwtForRun({
+        adapter,
+        config: runtimeConfig,
+        agent,
+        run,
+        keyScope: localAgentJwtScope,
+      });
+      if (authTokenExpected && !authToken) {
         logger.warn(
           {
             companyId: agent.companyId,

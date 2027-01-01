@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  agents,
   companies,
   createDb,
   documentRevisions,
@@ -24,7 +25,7 @@ if (!embeddedPostgresSupport.supported) {
   );
 }
 
-describeEmbeddedPostgres("documentService system issue documents", () => {
+describeEmbeddedPostgres("documentService issue documents", () => {
   let db!: ReturnType<typeof createDb>;
   let svc!: ReturnType<typeof documentService>;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
@@ -40,6 +41,7 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
     await db.delete(issueDocuments);
     await db.delete(documents);
     await db.delete(issues);
+    await db.delete(agents);
     await db.delete(companies);
   });
 
@@ -49,6 +51,7 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
 
   async function createIssueWithDocuments() {
     const companyId = randomUUID();
+    const agentId = randomUUID();
     const issueId = randomUUID();
 
     await db.insert(companies).values({
@@ -56,6 +59,11 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       name: "Paperclip",
       issuePrefix: `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
       requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "Document author",
     });
 
     await db.insert(issues).values({
@@ -83,8 +91,61 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       body: "# Handoff",
     });
 
-    return { issueId };
+    return { agentId, issueId };
   }
+
+  it("attaches agent-created documents to their task and preserves older revisions", async () => {
+    const { agentId, issueId } = await createIssueWithDocuments();
+
+    const created = await svc.upsertIssueDocument({
+      issueId,
+      key: "agent-report",
+      title: "Agent report",
+      format: "markdown",
+      body: "# First draft",
+      createdByAgentId: agentId,
+    });
+    expect(created.created).toBe(true);
+    expect(created.document.createdByAgentId).toBe(agentId);
+
+    const listedAfterCreate = await svc.listIssueDocuments(issueId);
+    expect(listedAfterCreate).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: created.document.id,
+        key: "agent-report",
+        body: "# First draft",
+        createdByAgentId: agentId,
+      }),
+    ]));
+
+    const updated = await svc.upsertIssueDocument({
+      issueId,
+      key: "agent-report",
+      title: "Agent report",
+      format: "markdown",
+      body: "# Revised draft",
+      baseRevisionId: created.document.latestRevisionId,
+      createdByAgentId: agentId,
+    });
+    expect(updated.created).toBe(false);
+
+    const listedAfterUpdate = await svc.listIssueDocuments(issueId);
+    expect(listedAfterUpdate).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: created.document.id,
+        key: "agent-report",
+        body: "# Revised draft",
+        latestRevisionId: updated.document.latestRevisionId,
+        createdByAgentId: agentId,
+      }),
+    ]));
+
+    const revisions = await svc.listIssueDocumentRevisions(issueId, "agent-report");
+    expect(revisions).toEqual([
+      expect.objectContaining({ revisionNumber: 2, body: "# Revised draft", createdByAgentId: agentId }),
+      expect.objectContaining({ revisionNumber: 1, body: "# First draft", createdByAgentId: agentId }),
+    ]);
+  });
 
   it("filters continuation summaries from default document lists and issue payload summaries", async () => {
     const { issueId } = await createIssueWithDocuments();

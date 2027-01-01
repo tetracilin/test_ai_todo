@@ -1,9 +1,12 @@
 import pino from "pino";
 import { pinoHttp } from "pino-http";
-import { HTTP_LOG_REDACT_PATHS } from "./http-log-redaction.js";
+import {
+  HTTP_LOG_REDACT_PATHS,
+  buildFailedRequestLogProps,
+  redactUrlCredentials,
+} from "./http-log-redaction.js";
 import { shouldSilenceHttpSuccessLog } from "./http-log-policy.js";
 import { redactSensitive } from "./redact-sensitive.js";
-import { redactWorkspaceHandoffTicket } from "../auth/workspace-login-handoff.js";
 
 const sharedOpts = {
   translateTime: "SYS:HH:MM:ss",
@@ -19,8 +22,16 @@ export const logger = isProduction
       options: { ...sharedOpts, ignore: "pid,hostname,req,res,responseTime", colorize: true, destination: 1 },
     }));
 
+/** The request object is logged too; its `url` and parsed `query` repeat the query string. */
+export function redactLoggedRequest<T extends { url?: string; query?: unknown }>(req: T): T {
+  if (typeof req.url === "string") req.url = redactUrlCredentials(req.url);
+  if (req.query && typeof req.query === "object") req.query = redactSensitive(req.query);
+  return req;
+}
+
 export const httpLogger = pinoHttp({
   logger,
+  serializers: { req: redactLoggedRequest },
   customLogLevel(_req, res, err) {
     if (shouldSilenceHttpSuccessLog(_req.method, _req.url, res.statusCode)) {
       return "silent";
@@ -30,42 +41,16 @@ export const httpLogger = pinoHttp({
     return "info";
   },
   customSuccessMessage(req, res) {
-    // A workspace login handoff ticket is a bearer credential that rides in the
-    // query string, so the request line has to be redacted before it is logged.
-    return `${req.method} ${redactWorkspaceHandoffTicket(req.url ?? "")} ${res.statusCode}`;
+    // Some bearer credentials ride in the query string, so the request line has to
+    // be redacted before it is logged.
+    return `${req.method} ${redactUrlCredentials(req.url ?? "")} ${res.statusCode}`;
   },
   customErrorMessage(req, res, err) {
     const ctx = (res as any).__errorContext;
     const errMsg = ctx?.error?.message || err?.message || (res as any).err?.message || "unknown error";
-    return `${req.method} ${redactWorkspaceHandoffTicket(req.url ?? "")} ${res.statusCode} — ${errMsg}`;
+    return `${req.method} ${redactUrlCredentials(req.url ?? "")} ${res.statusCode} — ${errMsg}`;
   },
   customProps(req, res) {
-    if (res.statusCode >= 400) {
-      const ctx = (res as any).__errorContext;
-      if (ctx) {
-        return {
-          errorContext: ctx.error,
-          reqBody: redactSensitive(ctx.reqBody),
-          reqParams: redactSensitive(ctx.reqParams),
-          reqQuery: redactSensitive(ctx.reqQuery),
-        };
-      }
-      const props: Record<string, unknown> = {};
-      const { body, params, query } = req as any;
-      if (body && typeof body === "object" && Object.keys(body).length > 0) {
-        props.reqBody = redactSensitive(body);
-      }
-      if (params && typeof params === "object" && Object.keys(params).length > 0) {
-        props.reqParams = redactSensitive(params);
-      }
-      if (query && typeof query === "object" && Object.keys(query).length > 0) {
-        props.reqQuery = redactSensitive(query);
-      }
-      if ((req as any).route?.path) {
-        props.routePath = (req as any).route.path;
-      }
-      return props;
-    }
-    return {};
+    return buildFailedRequestLogProps(req as any, res as any);
   },
 });

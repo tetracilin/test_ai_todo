@@ -4,7 +4,7 @@ role: roadmap
 status: ACTIVE
 owner: tetracilin
 siblings: [backlog.md, design.md]
-updated: 2026-12-15
+updated: 2026-12-31
 ---
 
 # T3 Company OS — Roadmap
@@ -81,6 +81,15 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
 - **Company skill repo** — company-wide skills that version, review, and roll out
   (hermes-agent pattern as the template). Ideas for agent-proposed skill creation and
   updates, reviewed before rollout: `technical-spec/plans/2026-12-15-self-improving-skills-ideas.md`.
+- **AI provider accounts** — one control plane for every AI login: CLI sign-ins (OAuth), API
+  keys and custom endpoints, with their state, their end date and the agents that use them.
+  T3 AI Todo works with any model and provider (PC-014, issue #356; owner decision
+  2026-12-31). Ranks first in NEXT for agent operations, ahead of watchdog suggestions,
+  because an ended login stops agents completely.
+- **Watchdog suggestions** — for a stuck task, the watchdog records what it would do, how
+  sure it is, and which source it used; the owner marks each suggestion right or wrong.
+  Suggestions only: it changes nothing by itself (PC-013, issue #358; owner decision
+  2026-12-31). Ranks after the NOW items.
 
 ### FUTURE
 

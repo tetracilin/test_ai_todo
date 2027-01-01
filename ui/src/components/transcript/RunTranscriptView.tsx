@@ -167,6 +167,50 @@ function truncate(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, Math.max(0, max - 1))}…` : value;
 }
 
+/** Character cap for a tool input or result shown in the transcript. */
+export const TRANSCRIPT_PAYLOAD_LIMIT = 4000;
+
+/**
+ * Readable duration for a finished tool call derived from its start/end
+ * timestamps. Returns null while running or when either timestamp is missing
+ * or invalid, so callers show no duration in those cases.
+ */
+export function formatToolDuration(startTs: string | undefined, endTs: string | undefined): string | null {
+  if (!startTs || !endTs) return null;
+  const start = Date.parse(startTs);
+  const end = Date.parse(endTs);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  const ms = end - start;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) {
+    const seconds = Math.round(ms / 100) / 10;
+    if (seconds >= 60) return "1 min";
+    return `${seconds.toFixed(1)} s`;
+  }
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds > 0 ? `${minutes} min ${seconds} s` : `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes > 0 ? `${hours} h ${remainingMinutes} min` : `${hours} h`;
+}
+
+function formatCharacterCount(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** Duration label for a finished tool call; renders nothing while running or without valid times. */
+function ToolDuration({ startTs, endTs, running }: { startTs: string; endTs?: string; running?: boolean }) {
+  const duration = running ? null : formatToolDuration(startTs, endTs);
+  if (!duration) return null;
+  return (
+    <span className="text-(length:--text-nano) tabular-nums text-muted-foreground">
+      {duration}
+    </span>
+  );
+}
+
 function humanizeLabel(value: string): string {
   return value
     .replace(/[_-]+/g, " ")
@@ -454,6 +498,16 @@ function shouldHideNiceModeStderr(text: string): boolean {
   );
 }
 
+/** Pick the earliest or latest valid timestamp, compared with Date.parse. */
+function pickValidTs(current: string | undefined, candidate: string | undefined, wantLatest: boolean): string | undefined {
+  if (!candidate) return current;
+  const candidateMs = Date.parse(candidate);
+  if (!Number.isFinite(candidateMs)) return current;
+  const currentMs = current ? Date.parse(current) : Number.NaN;
+  if (!Number.isFinite(currentMs)) return candidate;
+  return (wantLatest ? candidateMs > currentMs : candidateMs < currentMs) ? candidate : current;
+}
+
 function groupCommandBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
   const grouped: TranscriptBlock[] = [];
   let pending: Array<Extract<TranscriptBlock, { type: "command_group" }>["items"][number]> = [];
@@ -475,10 +529,8 @@ function groupCommandBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
 
   for (const block of blocks) {
     if (block.type === "tool" && isCommandTool(block.name, block.input)) {
-      if (!groupTs) {
-        groupTs = block.ts;
-      }
-      groupEndTs = block.endTs ?? block.ts;
+      groupTs = groupTs ? pickValidTs(groupTs, block.ts, false) ?? groupTs : block.ts;
+      groupEndTs = pickValidTs(groupEndTs, block.endTs, true);
       pending.push({
         ts: block.ts,
         endTs: block.endTs,
@@ -523,8 +575,8 @@ function groupToolBlocks(blocks: TranscriptBlock[]): TranscriptBlock[] {
 
   for (const block of blocks) {
     if (block.type === "tool" && !isCommandTool(block.name, block.input)) {
-      if (!groupTs) groupTs = block.ts;
-      groupEndTs = block.endTs ?? block.ts;
+      groupTs = groupTs ? pickValidTs(groupTs, block.ts, false) ?? groupTs : block.ts;
+      groupEndTs = pickValidTs(groupEndTs, block.endTs, true);
       pending.push({
         ts: block.ts,
         endTs: block.endTs,
@@ -633,7 +685,8 @@ export function normalizeTranscript(entries: TranscriptEntry[], streaming: boole
         blocks.push({
           type: "tool",
           ts: entry.ts,
-          endTs: entry.ts,
+          // No matching tool_call was seen (e.g. the live log was capped), so the
+          // start time is unknown: leave endTs unset and show no duration.
           name: entry.toolName ?? "tool",
           toolUseId: entry.toolUseId,
           input: null,
@@ -959,6 +1012,46 @@ function ToolDecisionDetails({ decision, compact }: { decision: ToolRunDecision 
   );
 }
 
+/**
+ * One shared payload view for tool inputs and results: a large payload starts
+ * shortened with the full size and a control to show all of it.
+ */
+export function TranscriptPayload({
+  text,
+  error = false,
+}: {
+  text: string;
+  error?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const isLong = text.length > TRANSCRIPT_PAYLOAD_LIMIT;
+  const shown = !isLong || expanded ? text : `${text.slice(0, TRANSCRIPT_PAYLOAD_LIMIT)}…`;
+
+  return (
+    <div>
+      <pre className={cn(
+        "overflow-x-auto whitespace-pre-wrap break-words font-mono text-(length:--text-micro)",
+        error ? "text-red-700 dark:text-red-300" : "text-foreground/80",
+      )}>
+        {shown}
+      </pre>
+      {isLong && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-(length:--text-micro) text-muted-foreground">
+          <span>Full size: {formatCharacterCount(text.length)} characters</span>
+          <button
+            type="button"
+            className="font-semibold text-foreground/80 underline-offset-2 hover:text-foreground hover:underline"
+            onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+          >
+            {expanded ? "Show less" : "Show all"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TranscriptToolCard({
   block,
   density,
@@ -1019,6 +1112,7 @@ function TranscriptToolCard({
             <span className={cn("text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-eyebrow)", statusTone)}>
               {statusLabel}
             </span>
+            <ToolDuration startTs={block.ts} endTs={block.endTs} running={block.status === "running"} />
             <ToolDecisionBadge decision={decision} />
           </div>
           <div className={cn("mt-1 break-words text-foreground/80", compact ? "text-xs" : "text-sm")}>
@@ -1043,20 +1137,16 @@ function TranscriptToolCard({
                 <div className="mb-1 text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">
                   Input
                 </div>
-                <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-(length:--text-micro) text-foreground/80">
-                  {formatToolPayload(block.input) || "<empty>"}
-                </pre>
+                <TranscriptPayload text={formatToolPayload(block.input) || "<empty>"} />
               </div>
               <div>
                 <div className="mb-1 text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">
                   Result
                 </div>
-                <pre className={cn(
-                  "overflow-x-auto whitespace-pre-wrap break-words font-mono text-(length:--text-micro)",
-                  block.status === "error" ? "text-red-700 dark:text-red-300" : "text-foreground/80",
-                )}>
-                  {block.result ? formatToolPayload(block.result) : "Waiting for result..."}
-                </pre>
+                <TranscriptPayload
+                  text={block.result ? formatToolPayload(block.result) : "Waiting for result..."}
+                  error={Boolean(block.result) && block.status === "error"}
+                />
               </div>
             </div>
             <ToolDecisionDetails decision={decision} compact={compact} />
@@ -1141,8 +1231,11 @@ function TranscriptCommandGroup({
           ))}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-(length:--text-micro) font-semibold uppercase leading-none tracking-(--tracking-label) text-muted-foreground/70">
-            {title}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-(length:--text-micro) font-semibold uppercase leading-none tracking-(--tracking-label) text-muted-foreground/70">
+              {title}
+            </span>
+            <ToolDuration startTs={block.ts} endTs={block.endTs} running={isRunning} />
           </div>
           {highlightedDecision && (
             <div className="mt-1">
@@ -1194,14 +1287,13 @@ function TranscriptCommandGroup({
                 <span className={cn("font-mono break-all", compact ? "text-(length:--text-micro)" : "text-xs")}>
                   {summarizeToolInput("command_execution", item.input, density)}
                 </span>
+                <ToolDuration startTs={item.ts} endTs={item.endTs} running={item.status === "running"} />
               </div>
               {item.result && (
-                <pre className={cn(
-                  "overflow-x-auto whitespace-pre-wrap break-words font-mono text-(length:--text-micro)",
-                  item.status === "error" ? "text-red-700 dark:text-red-300" : "text-foreground/80",
-                )}>
-                  {formatToolPayload(item.result)}
-                </pre>
+                <TranscriptPayload
+                  text={formatToolPayload(item.result)}
+                  error={item.status === "error"}
+                />
               )}
               <ToolDecisionDetails decision={findToolDecision(toolDecisionMaps, item)} compact={compact} />
             </div>
@@ -1282,8 +1374,11 @@ function TranscriptToolGroup({
           })}
         </div>
         <div className="min-w-0 flex-1">
-          <div className={cn("font-semibold uppercase leading-none tracking-(--tracking-label)", compact ? "text-(length:--text-nano)" : "text-(length:--text-micro)", "text-muted-foreground/70")}>
-            {title}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className={cn("font-semibold uppercase leading-none tracking-(--tracking-label)", compact ? "text-(length:--text-nano)" : "text-(length:--text-micro)", "text-muted-foreground/70")}>
+              {title}
+            </span>
+            <ToolDuration startTs={block.ts} endTs={block.endTs} running={isRunning} />
           </div>
           {highlightedDecision && (
             <div className="mt-1">
@@ -1332,24 +1427,21 @@ function TranscriptToolGroup({
                 )}>
                   {item.status === "running" ? "Running" : item.status === "error" ? "Errored" : "Completed"}
                 </span>
+                <ToolDuration startTs={item.ts} endTs={item.endTs} running={item.status === "running"} />
                 <ToolDecisionBadge decision={findToolDecision(toolDecisionMaps, item)} />
               </div>
               <div className={cn("grid gap-2 pl-7", compact ? "grid-cols-1" : "lg:grid-cols-2")}>
                 <div>
                   <div className="mb-0.5 text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">Input</div>
-                  <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-(length:--text-micro) text-foreground/80">
-                    {formatToolPayload(item.input) || "<empty>"}
-                  </pre>
+                  <TranscriptPayload text={formatToolPayload(item.input) || "<empty>"} />
                 </div>
                 {item.result && (
                   <div>
                     <div className="mb-0.5 text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">Result</div>
-                    <pre className={cn(
-                      "overflow-x-auto whitespace-pre-wrap break-words font-mono text-(length:--text-micro)",
-                      item.status === "error" ? "text-red-700 dark:text-red-300" : "text-foreground/80",
-                    )}>
-                      {formatToolPayload(item.result)}
-                    </pre>
+                    <TranscriptPayload
+                      text={formatToolPayload(item.result)}
+                      error={item.status === "error"}
+                    />
                   </div>
                 )}
               </div>

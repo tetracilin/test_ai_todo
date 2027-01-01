@@ -51,6 +51,7 @@ export {
 } from "./story_map.js";
 export { issues } from "./issues.js";
 export { issueWatchdogs } from "./issue_watchdogs.js";
+export { watchdogSuggestions } from "./watchdog_suggestions.js";
 export { issuePlanDecompositions } from "./issue_plan_decompositions.js";
 export { issueRecoveryActions } from "./issue_recovery_actions.js";
 export { issueReferenceMentions } from "./issue_reference_mentions.js";
@@ -59,6 +60,12 @@ export { externalObjectMentions } from "./external_object_mentions.js";
 export { issueRelations } from "./issue_relations.js";
 export { routines, routineRevisions, routineTriggers, routineRuns } from "./routines.js";
 export { issueScheduling } from "./issue_scheduling.js";
+export {
+  issueEstimates,
+  issueEffortActuals,
+  estimatorSettings,
+  estimatorExperience,
+} from "./task_estimates.js";
 export { schedulingRoutines } from "./scheduling_routines.js";
 export { pipelines, pipelineStages, pipelineTransitions } from "./pipelines.js";
 export {

@@ -47,6 +47,7 @@ import { artifactRoutes } from "./routes/artifacts.js";
 import { wopiRoutes } from "./routes/wopi.js";
 import { issueTreeControlRoutes } from "./routes/issue-tree-control.js";
 import { schedulingRoutes } from "./routes/scheduling.js";
+import { taskEstimateRoutes } from "./routes/task-estimates.js";
 import { caseRoutes } from "./routes/cases.js";
 import { fileResourceRoutes } from "./routes/file-resources.js";
 import { routineRoutes } from "./routes/routines.js";
@@ -58,6 +59,7 @@ import { onboardingSeedRoutes } from "./routes/onboarding-seed.js";
 import { boardChatRoutes } from "./routes/board-chat.js";
 import { approvalRoutes } from "./routes/approvals.js";
 import { secretRoutes } from "./routes/secrets.js";
+import { aiAccountsRoutes } from "./routes/ai-accounts.js";
 import { toolAccessRoutes } from "./routes/tool-access.js";
 import { smokeLabRoutes } from "./routes/smoke-lab.js";
 import { costRoutes } from "./routes/costs.js";
@@ -306,6 +308,7 @@ export async function createApp(
     authPublicBaseUrl?: string;
     authReady: boolean;
     companyDeletionEnabled: boolean;
+    signUpCodeRequired?: boolean;
     instanceId?: string;
     hostVersion?: string;
     localPluginDir?: string;
@@ -323,6 +326,8 @@ export async function createApp(
     managedPluginAutoInstall?: readonly string[] | null;
     /** Test override for the bundled plugin catalog root. */
     bundledPluginCatalogRoot?: string;
+    /** Origins the Word/Excel editor may send messages to (from trusted config only). */
+    wopiTrustedOrigins?: readonly string[];
   },
 ) {
   const app = express();
@@ -423,6 +428,7 @@ export async function createApp(
       deploymentExposure: opts.deploymentExposure,
       authReady: opts.authReady,
       companyDeletionEnabled: opts.companyDeletionEnabled,
+      signUpCodeRequired: opts.signUpCodeRequired,
       databaseBackupHealth: opts.databaseBackupHealth,
     }),
   );
@@ -539,6 +545,7 @@ export async function createApp(
   api.use(boardChatRoutes(db, { deploymentMode: opts.deploymentMode }));
   api.use(approvalRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(secretRoutes(db));
+  api.use(aiAccountsRoutes(db));
   const trustedLocalStdioRuntimeHost =
     process.env.PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST
     ?? process.env.PAPERCLIP_TOOL_RUNTIME_TRUSTED_HOST
@@ -592,9 +599,10 @@ export async function createApp(
   }));
   api.use(artifactRoutes(db, opts.storageService, opts.externalStorage ?? null));
   if (process.env.PAPERCLIP_WOPI_STAGING_ENABLED === "true") {
-    api.use(wopiRoutes(db, opts.storageService, wopiSessions));
+    api.use(wopiRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
   }
   api.use(schedulingRoutes(db));
+  api.use(taskEstimateRoutes(db));
   app.use(mcpGatewayProtocolRoutes(toolGateway));
   api.use(toolAccessRoutes(db, {
     deploymentMode: opts.deploymentMode,
