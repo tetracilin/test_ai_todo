@@ -14,7 +14,9 @@ const safeConfig = {
   timeoutSec: 5,
 };
 
-async function run(input: { config?: Record<string, unknown>; events?: object[]; createStatus?: number } = {}) {
+async function run(input: {
+  config?: Record<string, unknown>; events?: object[]; createStatus?: number; polledStatus?: string;
+} = {}) {
   const logs: string[] = [];
   const metas: unknown[] = [];
   const bodies: Array<{ input: string; instructions: string }> = [];
@@ -29,7 +31,7 @@ async function run(input: { config?: Record<string, unknown>; events?: object[];
       const events = input.events ?? [{ event: "run.completed", output: "ok" }];
       return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
     }
-    return Response.json({ status: "running" });
+    return Response.json({ status: input.polledStatus ?? "running" });
   }));
   const ctx = {
     runId: "run-new",
@@ -58,6 +60,7 @@ describe("run key: when it is allowed", () => {
     ["no paperclipApiUrl", { paperclipApiUrl: undefined }],
     ["an unusable paperclipApiUrl", { paperclipApiUrl: "https://x.example/'$(id)" }],
     ["remote plain HTTP to Hermes", { apiBaseUrl: "http://192.168.1.25:8642" }],
+    ["remote plain HTTP to Paperclip", { paperclipApiUrl: "http://192.168.1.10:3100" }],
   ])("gives no key with %s", (_name, patch) => {
     expect(resolveRunBoundAgentJwt({ ...safeConfig, ...patch })).toBeNull();
   });
@@ -125,9 +128,17 @@ describe("run key: where it must not appear", () => {
 
   it("keeps the last streamed text when it only looks like the start of a key", async () => {
     const { result } = await run({ events: [
-      { event: "message.delta", delta: "I see" }, { event: "message.delta", delta: " e" }, { event: "run.completed" },
+      { event: "message.delta", delta: "the variable e" }, { event: "message.delta", delta: "." }, { event: "run.completed" },
     ] });
-    expect(result.summary).toBe("I seee");
+    expect(result.summary).toBe("the variable e.");
+  });
+
+  it("logs the held text, redacted, when polling reports the end of the run", async () => {
+    const { result, log } = await run({
+      events: [{ event: "message.delta", delta: `key ${RUN_KEY}` }], polledStatus: "completed",
+    });
+    expect(result.summary).toBe("key [redacted-run-key]");
+    expect(log).toContain('data={"delta":"[redacted-run-key]"}');
   });
 
   it("is redacted from an error that repeats the request", async () => {

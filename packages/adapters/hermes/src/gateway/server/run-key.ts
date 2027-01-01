@@ -42,15 +42,17 @@ export function resolvePaperclipBaseUrl(config: Record<string, unknown>): string
 
 /**
  * Decides whether a run may get a Paperclip run key, and for how long.
- * No key without a Paperclip URL, or when the adapter would refuse to send its
- * own Hermes API key over the same transport.
+ * No key without a Paperclip URL, or when one of the two URLs uses a transport
+ * that the adapter refuses for its own Hermes API key.
  */
 export function resolveRunBoundAgentJwt(
   config: Record<string, unknown>,
 ): { ttlSeconds: number | null } | null {
   const hermesUrl = parseHttpUrl(config.apiBaseUrl ?? config.url);
-  if (!hermesUrl || !resolvePaperclipBaseUrl(config)) return null;
-  if (isRemotePlainHttp(hermesUrl) && !allowsInsecureRemoteHttp(config)) return null;
+  const paperclipUrl = parseHttpUrl(resolvePaperclipBaseUrl(config));
+  if (!hermesUrl || !paperclipUrl) return null;
+  // The key travels to Hermes, and then from Hermes to Paperclip.
+  if ([hermesUrl, paperclipUrl].some(isRemotePlainHttp) && !allowsInsecureRemoteHttp(config)) return null;
   const parsed = Number.parseFloat(String(config.timeoutSec ?? DEFAULT_TIMEOUT_SEC));
   const timeoutSec = Number.isFinite(parsed) ? Math.max(0, parsed) : DEFAULT_TIMEOUT_SEC;
   // timeoutSec 0 means "no timeout": the server default applies, and the key still ends with the run.

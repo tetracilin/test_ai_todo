@@ -148,7 +148,8 @@ When `paperclipApiUrl` is set, each run gets a temporary Paperclip key. The key
 works only for this agent in its company and only while the run is running. The
 adapter sends it in the `instructions` field, which Hermes does not save in the
 session, together with short `curl` examples. Without `paperclipApiUrl` the run
-gets no key. People who share one Hermes terminal can read the key during a run.
+gets no key. Remote `http://` URLs, for Hermes or for Paperclip, also give no key
+unless `dangerouslyAllowInsecureRemoteHttp` is on. The run log says if the key was sent. People who share one Hermes terminal can read the key during a run.
 
 ### Compatibility with the old gateway package
 

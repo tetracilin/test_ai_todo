@@ -554,11 +554,17 @@ async function emitDelta(
     "stdout",
     `[hermes-gateway:event] run=${state.runId} event=message.delta data=${stringifyForLog(redactForLog(record, [], 0, redactText), 8_000)}\n`,
   );
-  const delta = nonEmpty(record.delta) ?? nonEmpty(record.text_delta);
-  if (!delta) return;
+  const delta = asString(record.delta, "") || asString(record.text_delta, "");
+  // Keep the spaces: the answer is joined from these pieces when Hermes sends no final output.
   const sanitizedDelta = redactText(delta);
   state.outputChunks.push(sanitizedDelta);
-  await ctx.onLog("stdout", sanitizedDelta);
+  if (sanitizedDelta.trim()) await ctx.onLog("stdout", sanitizedDelta.trim());
+}
+
+async function flushHeldDelta(ctx: AdapterExecutionContext, state: ExecutionState, redactText: TextRedactor): Promise<void> {
+  const held = state.heldDelta;
+  state.heldDelta = "";
+  if (held) await emitDelta(ctx, state, { delta: held }, redactText);
 }
 
 async function handleEvent(
@@ -582,11 +588,7 @@ async function handleEvent(
     if (safe || !held) await emitDelta(ctx, state, { ...record, [deltaField]: safe }, redactText);
     return;
   }
-  if (isTerminal && state.heldDelta) {
-    const held = state.heldDelta;
-    state.heldDelta = "";
-    await emitDelta(ctx, state, { delta: held }, redactText);
-  }
+  if (isTerminal) await flushHeldDelta(ctx, state, redactText);
   await ctx.onLog(
     "stdout",
     `[hermes-gateway:event] run=${state.runId} event=${eventName ?? "message"} data=${stringifyForLog(redactForLog(parsed, [], 0, redactText), 8_000)}\n`,
@@ -954,6 +956,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     runHeaders["X-Hermes-Session-Key"],
   ]);
   const body = buildRunBody(ctx, sessionKey);
+  const runKeySent = Boolean(ctx.authToken && body.instructions.includes(ctx.authToken));
   const { prompt, promptMetrics } = buildRecordedPrompt({
     instructions: body.instructions,
     input: body.input,
@@ -976,6 +979,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     },
   });
   await ctx.onLog("stdout", `[hermes-gateway] creating run at ${createRunUrl} (timeout=${timeoutSec}s, session=${strategy})\n`);
+  await ctx.onLog(
+    "stdout",
+    runKeySent
+      ? "[hermes-gateway] Paperclip run key: sent\n"
+      : "[hermes-gateway] Paperclip run key: not sent (needs paperclipApiUrl, and HTTPS or loopback for both URLs)\n",
+  );
   await ctx.onLog("stdout", `[hermes-gateway] request headers (redacted): ${stringifyForLog(redactForLog(runHeaders, [], 0, redactText), 3_000)}\n`);
 
   let runId: string | null = null;
@@ -1032,6 +1041,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const outcome = await Promise.race([state.terminalPromise, timeoutPromise]);
   if (timeoutTimer) clearTimeout(timeoutTimer);
   controller.abort();
+  // The end can also come from status polling or the timeout, without a last event.
+  await flushHeldDelta(ctx, state, redactText);
 
   if (outcome === "timeout") {
     await stopRun({ ctx, baseUrl, headers: eventHeaders, runId, redactText });
@@ -1059,7 +1070,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   return mapFinalResultForTest({
     terminal: outcome,
-    outputChunks: [...state.outputChunks, state.heldDelta],
+    outputChunks: state.outputChunks,
     sessionKey,
     strategy,
     redactText,
