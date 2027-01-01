@@ -307,6 +307,7 @@ export async function createApp(
     authPublicBaseUrl?: string;
     authReady: boolean;
     companyDeletionEnabled: boolean;
+    signUpCodeRequired?: boolean;
     instanceId?: string;
     hostVersion?: string;
     localPluginDir?: string;
@@ -426,6 +427,7 @@ export async function createApp(
       deploymentExposure: opts.deploymentExposure,
       authReady: opts.authReady,
       companyDeletionEnabled: opts.companyDeletionEnabled,
+      signUpCodeRequired: opts.signUpCodeRequired,
       databaseBackupHealth: opts.databaseBackupHealth,
     }),
   );

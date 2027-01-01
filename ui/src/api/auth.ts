@@ -166,7 +166,7 @@ export const authApi = {
     await authPost("/sign-in/email", input);
   },
 
-  signUpEmail: async (input: { name: string; email: string; password: string }) => {
+  signUpEmail: async (input: { name: string; email: string; password: string; signUpCode?: string }) => {
     await authPost("/sign-up/email", input);
   },
 
