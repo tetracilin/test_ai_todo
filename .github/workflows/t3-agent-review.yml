@@ -362,6 +362,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app.outputs.token }}
           PR: ${{ needs.gate.outputs.pr }}
+          MODE: ${{ needs.gate.outputs.mode }}
           SHA: ${{ needs.gate.outputs.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -378,19 +379,10 @@ jobs:
             gh pr edit "${PR}" --repo "${REPO}" --remove-label "${label}" || true
           done
 
-          # Order matters. Auto-merge can only be enabled while the pull request is
-          # still blocked, so enable it BEFORE the success status is posted.
+          # A PASS only puts the pull request in the merge line. t3-agent-sweep, the one writer
+          # per base, switches auto-merge on when its turn comes.
           if [ "$(jq -r .disableAutoMerge decision.json)" = "true" ]; then
             GH_TOKEN="${APP_TOKEN}" gh pr merge "${PR}" --repo "${REPO}" --disable-auto || true
-          fi
-          if [ "$(jq -r .enableAutoMerge decision.json)" = "true" ]; then
-            already="$(gh pr view "${PR}" --repo "${REPO}" --json autoMergeRequest --jq '.autoMergeRequest != null')"
-            if [ "${already}" != "true" ]; then
-              # A pull request that is already mergeable refuses auto-merge
-              # ("clean status"); merging it directly is the same outcome.
-              GH_TOKEN="${APP_TOKEN}" gh pr merge "${PR}" --repo "${REPO}" --auto --squash \
-                || GH_TOKEN="${APP_TOKEN}" gh pr merge "${PR}" --repo "${REPO}" --squash
-            fi
           fi
 
           state="$(jq -r .state decision.json)"
@@ -402,9 +394,9 @@ jobs:
               -f target_url="${RUN_URL}" > /dev/null
           fi
 
-          # A pull request that passed while behind its base branch waits for a branch
-          # update. Ask the sweep now instead of waiting for its timer.
-          if [ "$(jq -r .enableAutoMerge decision.json)" = "true" ]; then
+          # The line can move: this one joined it, left the front after a FAIL, or got the
+          # owner's override for this head.
+          if [ "${MODE}" = "override" ] || [ "$(jq -r '.enableAutoMerge or .disableAutoMerge' decision.json)" = "true" ]; then
             gh workflow run t3-agent-sweep.yml --repo "${REPO}" --ref develop || true
           fi
 
