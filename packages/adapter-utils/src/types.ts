@@ -427,6 +427,13 @@ export interface ServerAdapterModule {
   sessionCodec?: AdapterSessionCodec;
   sessionManagement?: import("./session-compaction.js").AdapterSessionManagement;
   supportsLocalAgentJwt?: boolean;
+  /**
+   * For adapters that hand the Paperclip key to a remote runtime. Return the
+   * key life for this config, or null when the run must not get a key. The
+   * server refuses such a key as soon as its run is not running any more.
+   * `ttlSeconds: null` uses the server default. Ignored with `supportsLocalAgentJwt`.
+   */
+  resolveRunBoundAgentJwt?: (config: Record<string, unknown>) => { ttlSeconds: number | null } | null;
   models?: AdapterModel[];
   listModels?: () => Promise<AdapterModel[]>;
   modelProfiles?: AdapterModelProfileDefinition[];
