@@ -59,6 +59,9 @@ export function resolveRunBoundAgentJwt(
   return { ttlSeconds: timeoutSec > 0 ? Math.ceil(timeoutSec) + RUN_KEY_TTL_MARGIN_SEC : null };
 }
 
+export const MENTION_ONLY_RULE =
+  "You were mentioned in a comment on this task; the task is not handed to you. Do what the comment asks and answer with a comment. Do not change the status or the assignee of the task unless the comment asks for it. This replaces any other instruction to give the task a final status.";
+
 /** The only place where the key is part of the text that Hermes receives. */
 export function buildRunKeyInstructions(input: {
   baseUrl: string;
@@ -66,6 +69,8 @@ export function buildRunKeyInstructions(input: {
   runId: string;
   agentId: string;
   issueId: string | null;
+  /** The agent was only mentioned in a comment: the task and its status belong to someone else. */
+  mentionOnly: boolean;
 }): string {
   const task = input.issueId ? ` export T="$PAPERCLIP_API_URL/api/issues/${input.issueId}"` : "";
   return [
@@ -85,9 +90,14 @@ export function buildRunKeyInstructions(input: {
           `pc -X PUT "$T/documents/result" -d '{"format":"markdown","title":"Result","body":"..."}'   # create a document`,
           '# update it: GET the same URL, then PUT again with "baseRevisionId":"<latestRevisionId>"',
           `pc -X POST "$T/comments" -d '{"body":"..."}'`,
-          `pc -X PATCH "$T" -d '{"status":"done"}'   # last call, before your final answer`,
-          `# cannot finish: -d '{"status":"blocked","comment":"why","unblockDescriptor":{"owner":{"agentId":"${input.agentId}"},"action":"what is needed"}}'`,
+          ...(input.mentionOnly
+            ? []
+            : [
+                `pc -X PATCH "$T" -d '{"status":"done"}'   # last call, before your final answer`,
+                `# cannot finish: -d '{"status":"blocked","comment":"why","unblockDescriptor":{"owner":{"agentId":"${input.agentId}"},"action":"what is needed"}}'`,
+              ]),
           "```",
+          ...(input.mentionOnly ? [MENTION_ONLY_RULE] : []),
         ]
       : ['Your assigned tasks: `pc "$PAPERCLIP_API_URL/api/agents/me/inbox-lite"`']),
     "HTTP 401 means that the run has ended: stop, do not look for another key.",
