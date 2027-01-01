@@ -2505,6 +2505,7 @@ export {
   DEFAULT_ESTIMATOR_ALLOWED_INPUTS,
   estimatorSettingsSchema,
   estimatorExperienceSchema,
+  modelEstimateResultSchema,
   type EstimatorInputKey,
   type ManualEstimateRange,
   type UpsertEffortActual,
