@@ -315,9 +315,18 @@ test("every test file in the repository is run by CI or is listed with a reason"
     .filter((file) => /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$/.test(file));
   assert.ok(files.length > 1000, `expected the whole suite, got ${files.length}`);
 
-  const configText = readFileSync(path.join(repoRoot, "vitest.config.ts"), "utf8");
-  const projects = [...configText.matchAll(/^\s+"([^"]+)",$/gm)].map((match) => `${match[1]}/`);
-  assert.ok(projects.includes("server/") && projects.includes("ui/"));
+  // Ask vitest itself. A file in a project folder can still miss the pattern of the project.
+  const vitest = path.join(repoRoot, "node_modules", "vitest", "vitest.mjs");
+  const list = spawnSync(process.execPath, [vitest, "list", "--filesOnly", "--json", "--exclude", "**/dist/**"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  assert.equal(list.status, 0, list.stderr);
+  const collected = new Set(
+    JSON.parse(list.stdout).map(({ file }) => path.relative(repoRoot, file).split(path.sep).join("/")),
+  );
+  assert.ok(collected.size > 1000, `expected the whole suite, got ${collected.size}`);
 
   // A workflow names a script test directly or through a package.json script.
   const workflows = ["t3-ci.yml", "t3-nightly.yml"]
@@ -333,7 +342,7 @@ test("every test file in the repository is run by CI or is listed with a reason"
   const orphans = files.filter(
     (file) =>
       !exceptions.some((prefix) => file.startsWith(prefix)) &&
-      !projects.some((project) => file.startsWith(project)) &&
+      !collected.has(file) &&
       !(file.startsWith("discord-bridge/") && workflows.includes("working-directory: discord-bridge")) &&
       !/^tests\/e2e\/[^/]+\.spec\.ts$/.test(file) &&
       !commands.includes(file),
