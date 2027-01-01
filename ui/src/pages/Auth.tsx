@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "@/lib/router";
 import { authApi } from "../api/auth";
+import { healthApi } from "../api/health";
 import { queryKeys } from "../lib/queryKeys";
 import { getRememberedInvitePath } from "../lib/invite-memory";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ export function AuthPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [signUpCode, setSignUpCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const errorId = "auth-error";
 
@@ -32,6 +34,13 @@ export function AuthPage() {
     queryFn: () => authApi.getSession(),
     retry: false,
   });
+
+  const { data: health } = useQuery({
+    queryKey: queryKeys.health,
+    queryFn: () => healthApi.get(),
+    retry: false,
+  });
+  const needsSignUpCode = mode === "sign_up" && health?.signUpCodeRequired === true;
 
   useEffect(() => {
     if (session) {
@@ -49,6 +58,7 @@ export function AuthPage() {
         name: name.trim(),
         email: email.trim(),
         password,
+        ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
       });
     },
     onSuccess: async () => {
@@ -70,7 +80,8 @@ export function AuthPage() {
   const canSubmit =
     email.trim().length > 0 &&
     password.trim().length > 0 &&
-    (mode === "sign_in" || (name.trim().length > 0 && password.trim().length >= 8));
+    (mode === "sign_in" || (name.trim().length > 0 && password.trim().length >= 8)) &&
+    (!needsSignUpCode || signUpCode.trim().length > 0);
 
   if (isSessionLoading) {
     return (
@@ -167,6 +178,23 @@ export function AuthPage() {
                 aria-describedby={error ? errorId : undefined}
               />
             </div>
+            {needsSignUpCode && (
+              <div>
+                <label htmlFor="sign-up-code" className="text-xs text-muted-foreground mb-1 block">Sign-up code</label>
+                <input
+                  id="sign-up-code"
+                  name="signUpCode"
+                  className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/50"
+                  value={signUpCode}
+                  onChange={(event) => setSignUpCode(event.target.value)}
+                  autoComplete="off"
+                  required
+                  aria-required="true"
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? errorId : undefined}
+                />
+              </div>
+            )}
             {error && (
               <p id={errorId} role="alert" className="text-xs text-destructive">
                 {error}

@@ -49,6 +49,8 @@ const SENSITIVE_KEYS = new Set<string>([
   // credential carried as a query parameter, so it must never reach a log line
   // even though the exchange itself answers 302.
   "ticket",
+  // The shared sign-up code that a person types to create an account.
+  "signupcode",
 ]);
 
 const MAX_DEPTH = 6;

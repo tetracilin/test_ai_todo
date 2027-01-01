@@ -140,6 +140,35 @@ describe("GET /health", () => {
     expect(res.body.hiddenSettings).toEqual(["instance.plugins", "instance.adapters"]);
   });
 
+  it("says only that a sign-up code is required, also to an anonymous caller", async () => {
+    const anonymous = async (signUpCodeRequired: boolean) => {
+      const app = express().use(
+        "/health",
+        healthRoutes({ ...createHealthyDb(), select: () => ({ from: () => ({ where: async () => [{ count: 1 }] }) }) } as unknown as Db, {
+          deploymentMode: "authenticated",
+          deploymentExposure: "public",
+          authReady: true,
+          companyDeletionEnabled: true,
+          serverInfo: testServerInfo,
+          signUpCodeRequired,
+          runtimeEnv: {},
+        }),
+      );
+      return (await request(app).get("/health")).body;
+    };
+    expect((await anonymous(true)).signUpCodeRequired).toBe(true);
+    expect(await anonymous(false)).not.toHaveProperty("signUpCodeRequired");
+  });
+
+  it("tells the board when members may create a company", async () => {
+    const features = async (value?: string) =>
+      (await request(createApp(createHealthyDb(), testServerInfo, undefined, {
+        PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION: value,
+      })).get("/health")).body.features;
+    expect(await features("true")).toEqual({ companyDeletionEnabled: true, memberCompanyCreationEnabled: true });
+    expect(await features()).toEqual({ companyDeletionEnabled: true });
+  });
+
   it("omits hiddenSettings entirely when nothing is hidden", async () => {
     const app = createApp(undefined, testServerInfo, undefined, {});
 

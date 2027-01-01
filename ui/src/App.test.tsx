@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudAccessGate } from "./components/CloudAccessGate";
+import { queryKeys } from "./lib/queryKeys";
 import appSource from "./App.tsx?raw";
 
 const mockHealthApi = vi.hoisted(() => ({
@@ -20,6 +21,12 @@ const mockAccessApi = vi.hoisted(() => ({
   getCurrentBoardAccess: vi.fn(),
   claimBootstrapAdmin: vi.fn(),
 }));
+
+const mockOpenOnboarding = vi.hoisted(() => vi.fn());
+const mockCompanies = vi.hoisted(() => ({ companies: [] as { id: string }[] }));
+
+vi.mock("./context/CompanyContext", () => ({ useCompany: () => mockCompanies }));
+vi.mock("./context/DialogContext", () => ({ useDialogActions: () => ({ openOnboarding: mockOpenOnboarding }) }));
 
 vi.mock("./api/health", () => ({
   healthApi: mockHealthApi,
@@ -57,11 +64,11 @@ async function waitForText(container: HTMLElement, text: string) {
   await vi.waitFor(() => expect(container.textContent).toContain(text));
 }
 
-function renderGate(container: HTMLElement) {
+function renderGate(
+  container: HTMLElement,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const root = createRoot(container);
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
 
   flushSync(() => {
     root.render(
@@ -119,8 +126,42 @@ describe("CloudAccessGate", () => {
 
     expect(container.textContent).toContain("No company access");
     expect(container.textContent).not.toContain("Outlet content");
+    expect(container.textContent).not.toContain("Create a company");
 
     unmountRoot(root);
+  });
+
+  it("lets a member without a company create one and then opens the board", async () => {
+    mockHealthApi.get.mockResolvedValue({
+      status: "ok",
+      deploymentMode: "authenticated",
+      bootstrapStatus: "ready",
+      features: { memberCompanyCreationEnabled: true },
+    });
+    mockAuthApi.getSession.mockResolvedValue({ session: { id: "session-1", userId: "user-1" }, user: { id: "user-1" } });
+    const access = { userId: "user-1", isInstanceAdmin: false, source: "session", keyId: null };
+    mockAccessApi.getCurrentBoardAccess.mockResolvedValue({ ...access, companyIds: [] });
+
+    const first = renderGate(container);
+    await waitForText(container, "Create a company");
+    Array.from(container.querySelectorAll("button"))
+      .find((button) => button.textContent === "Create a company")!
+      .click();
+    expect(mockOpenOnboarding).toHaveBeenCalledWith({ initialStep: 1 });
+    unmountRoot(first);
+
+    // The access answer is still the old one when the company list already has the new company.
+    mockCompanies.companies = [{ id: "company-1" }];
+    mockAccessApi.getCurrentBoardAccess
+      .mockResolvedValueOnce({ ...access, companyIds: [] })
+      .mockResolvedValue({ ...access, companyIds: ["company-1"] });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.adapters.all, []);
+    const second = renderGate(container, queryClient);
+    await waitForText(container, "Outlet content");
+    expect(queryClient.getQueryData(queryKeys.adapters.all)).toBeUndefined();
+    unmountRoot(second);
+    mockCompanies.companies = [];
   });
 
   it("allows authenticated users with company access through to the board", async () => {

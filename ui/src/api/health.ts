@@ -32,8 +32,12 @@ export type HealthStatus = {
   authReady?: boolean;
   bootstrapStatus?: "ready" | "bootstrap_pending";
   bootstrapInviteActive?: boolean;
+  /** Present only when a new account needs the shared sign-up code. */
+  signUpCodeRequired?: true;
   features?: {
     companyDeletionEnabled?: boolean;
+    /** Present only when a signed-in person may create a company. */
+    memberCompanyCreationEnabled?: true;
   };
   serverInfo?: ServerInfoSnapshot;
   devServer?: DevServerHealthStatus;

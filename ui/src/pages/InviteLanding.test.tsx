@@ -275,6 +275,45 @@ describe("InviteLandingPage", () => {
     });
   });
 
+  it("asks for the sign-up code when the server needs one and sends it", async () => {
+    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", signUpCodeRequired: true });
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/invite/pcp_invite_test"]}>
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <Routes>
+              <Route path="/invite/:token" element={<InviteLandingPage />} />
+            </Routes>
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+    });
+    await flushReact();
+    await flushReact();
+
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const values = { name: "Jane", email: "jane@example.com", password: "supersecret", signUpCode: "a-shared-code" };
+    await act(async () => {
+      for (const [name, value] of Object.entries(values)) {
+        const input = container.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => {
+      container
+        .querySelector('[data-testid="invite-inline-auth"]')!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushReact();
+    expect(signUpEmailMock).toHaveBeenCalledWith(values);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it("offers Hermes Gateway as the only runtime for agent invites", async () => {
     getInviteMock.mockResolvedValue({
       id: "invite-1",

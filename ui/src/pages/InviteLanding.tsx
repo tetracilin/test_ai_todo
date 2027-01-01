@@ -207,6 +207,7 @@ export function InviteLandingPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [signUpCode, setSignUpCode] = useState("");
   const [agentName, setAgentName] = useState("");
   const [adapterType, setAdapterType] = useState<AgentAdapterType>("claude_local");
   const [capabilities, setCapabilities] = useState("");
@@ -315,10 +316,12 @@ export function InviteLandingPage() {
     sessionQuery.data?.user.email?.trim() ||
     "this account";
 
+  const needsSignUpCode = authMode === "sign_up" && healthQuery.data?.signUpCodeRequired === true;
   const authCanSubmit =
     email.trim().length > 0 &&
     password.trim().length > 0 &&
-    (authMode === "sign_in" || (name.trim().length > 0 && password.trim().length >= 8));
+    (authMode === "sign_in" || (name.trim().length > 0 && password.trim().length >= 8)) &&
+    (!needsSignUpCode || signUpCode.trim().length > 0);
 
   const acceptMutation = useMutation({
     mutationFn: async () => {
@@ -374,6 +377,7 @@ export function InviteLandingPage() {
         name: name.trim(),
         email: email.trim(),
         password,
+        ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
       });
     },
     onSuccess: async () => {
@@ -776,6 +780,26 @@ export function InviteLandingPage() {
                       aria-describedby={authFeedback ? authErrorId : undefined}
                     />
                   </label>
+                  {needsSignUpCode ? (
+                    <label className="block text-sm" htmlFor="invite-sign-up-code">
+                      <span className="mb-1 block text-zinc-400">Sign-up code</span>
+                      <input
+                        id="invite-sign-up-code"
+                        name="signUpCode"
+                        className={fieldClassName}
+                        value={signUpCode}
+                        onChange={(event) => {
+                          setSignUpCode(event.target.value);
+                          setAuthFeedback(null);
+                        }}
+                        autoComplete="off"
+                        required
+                        aria-required="true"
+                        aria-invalid={authFeedback?.tone === "error" ? true : undefined}
+                        aria-describedby={authFeedback ? authErrorId : undefined}
+                      />
+                    </label>
+                  ) : null}
                   {authFeedback ? (
                     <p
                       id={authErrorId}
