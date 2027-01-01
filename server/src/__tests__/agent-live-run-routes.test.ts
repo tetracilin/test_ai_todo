@@ -643,6 +643,22 @@ describe("agent live run routes", () => {
     });
   });
 
+  it("passes the adapterType and model filters to the heartbeat run list", async () => {
+    const res = await requestApp(
+      await createApp(),
+      (baseUrl) => request(baseUrl).get(
+        "/api/companies/company-1/heartbeat-runs?adapterType=codex_local&model=gpt-5",
+      ),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockHeartbeatService.list).toHaveBeenCalledWith("company-1", undefined, undefined, {
+      summary: false,
+      adapterType: "codex_local",
+      model: "gpt-5",
+    });
+  });
+
   it("reads from and to without a time zone as UTC on a non-UTC server", async () => {
     const previousTimeZone = process.env.TZ;
     process.env.TZ = "America/New_York";

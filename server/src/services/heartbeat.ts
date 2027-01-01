@@ -19193,6 +19193,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         summary?: boolean;
         status?: string[];
         issueId?: string;
+        adapterType?: string;
+        model?: string;
         from?: Date;
         to?: Date;
       } = {},
@@ -19207,6 +19209,20 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       if (options.issueId) {
         // Same expression as the heartbeat_runs_company_ctx_issue_created_idx index.
         conditions.push(sql`(${heartbeatRuns.contextSnapshot} ->> 'issueId') = ${options.issueId}`);
+      }
+      if (options.adapterType) {
+        conditions.push(
+          inArray(
+            heartbeatRuns.agentId,
+            db
+              .select({ id: agents.id })
+              .from(agents)
+              .where(and(eq(agents.companyId, companyId), eq(agents.adapterType, options.adapterType))),
+          ),
+        );
+      }
+      if (options.model) {
+        conditions.push(sql`(${heartbeatRuns.usageJson} ->> 'model') = ${options.model}`);
       }
       if (options.from) conditions.push(gte(heartbeatRuns.createdAt, options.from));
       if (options.to) conditions.push(lte(heartbeatRuns.createdAt, options.to));
