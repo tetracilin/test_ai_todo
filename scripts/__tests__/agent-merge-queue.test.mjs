@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { LIMITS, admission, fromGraphql, githubStore, liveRequest, memoryStore, planBase, recheck, runBase } from "../agent-merge-queue.mjs";
+import { LIMITS, admission, allPages, fromGraphql, githubStore, liveRequest, memoryStore, planBase, recheck, runBase } from "../agent-merge-queue.mjs";
 
 const T0 = Date.parse("2027-01-01T12:00:00Z");
 const MIN = 60_000;
@@ -172,6 +172,17 @@ test("the kill switch only switches the factory's auto-merge off; a person's aut
   assert.ok(!writes(on).includes("disarm 2"));
 });
 
+test("the line waits for a pull request that a person armed and that is in CI", () => {
+  const byHand = (extra) => pr(9, { autoMergeRequest: { enabledBy: OWNER }, labels: [{ name: "needs-human" }], mergeStateStatus: "BLOCKED", checks: checks("pending"), agentReview: null, comments: [], ...extra });
+  const waiting = plan([pr(1), byHand()], { state: { leader: 1, since: T0 - 80 * MIN, entries: {} } });
+  assert.deepEqual([writes(waiting), waiting.state.leader, waiting.state.since], [["arm 1"], 1, T0], "the wait does not use up the turn");
+  assert.deepEqual(writes(plan([pr(1), byHand({ checks: checks("success") })])), ["arm 1"], "green, the review is still to come");
+  // It holds nobody when it will not merge by itself.
+  for (const extra of [{ mergeStateStatus: "BEHIND" }, { checks: checks("failure") }, { checks: [] }, { isDraft: true }, { checks: checks("success"), agentReview: { state: "failure", description: "FAIL" } }, { baseRefName: "develop" }]) {
+    assert.deepEqual(writes(plan([pr(1), byHand(extra)])), ["arm 1", "update 1"], JSON.stringify(extra));
+  }
+});
+
 test("the fallback review refresh runs only when nobody waits to merge, one at a time", () => {
   const unseen = (n, extra) => pr(n, { comments: [], labels: [], agentReview: null, ...extra });
   assert.deepEqual(writes(plan([unseen(5), unseen(6)])), ["update 5"]);
@@ -292,6 +303,42 @@ test("a refused update leaves nothing armed, and the next run tries again", asyn
   assert.deepEqual(github.trace, ["arm 1", "disarm 1"]);
   await go(github.api, store);
   assert.deepEqual(github.trace.slice(2), ["arm 1", "update 1"]);
+});
+
+test("a refused disarm stops the next leader: two armed pull requests would race", async () => {
+  const github = world([pr(1), pr(2, { autoMergeRequest: { enabledBy: APP }, comments: [review(2, { at: T0 - 5 * MIN })] })]);
+  const store = memoryStore();
+  const result = await go({ ...github.api, disarm: async () => { throw new Error("502"); } }, store);
+  assert.deepEqual(result.log.map((entry) => [entry.do, entry.pr, entry.result.split(":")[0]]), [["disarm", 2, "failed"], ["arm", 1, "skipped"], ["update", 1, "skipped"]]);
+  assert.deepEqual(github.trace, []);
+  await go(github.api, store);
+  assert.deepEqual(github.trace, ["disarm 2", "arm 1", "update 1"]);
+});
+
+test("auto-merge that a person took over after the plan stays on", async () => {
+  const mine = pr(2, { autoMergeRequest: { enabledBy: APP }, comments: [review(2, { at: T0 - 5 * MIN })] });
+  for (const now of [{ enabledBy: OWNER }, null]) {
+    const github = world([pr(1), mine]);
+    const read = async (number) => (number === 2 ? { ...mine, autoMergeRequest: now } : github.api.read(number));
+    await go({ ...github.api, read }, memoryStore());
+    assert.deepEqual(github.trace, ["arm 1", "update 1"], JSON.stringify(now));
+  }
+  // The same after a refused update of a leader that a person armed.
+  const github = world([pr(1, { autoMergeRequest: { enabledBy: OWNER } })]);
+  await go({ ...github.api, update: async () => { throw new Error("502"); } }, memoryStore());
+  assert.deepEqual(github.trace, []);
+});
+
+test("long lists are read to the end, in order, forward and backward", () => {
+  const page = (size, backward) => (cursor) => {
+    const all = [1, 2, 3, 4, 5];
+    const at = cursor === null ? (backward ? all.length : 0) : Number(cursor);
+    const from = backward ? Math.max(0, at - size) : at;
+    const nodes = all.slice(from, backward ? at : at + size);
+    return { nodes, pageInfo: backward ? { hasPreviousPage: from > 0, startCursor: `${from}` } : { hasNextPage: at + size < all.length, endCursor: `${at + size}` } };
+  };
+  for (const size of [1, 2, 5, 9]) for (const backward of [false, true]) assert.deepEqual(allPages(page(size, backward), { backward }), [1, 2, 3, 4, 5], `${size} ${backward}`);
+  assert.throws(() => allPages(() => ({ nodes: [1], pageInfo: { hasNextPage: true, endCursor: "same" } })), /same page/);
 });
 
 test("an error while reading GitHub releases the lease and keeps the state", async () => {

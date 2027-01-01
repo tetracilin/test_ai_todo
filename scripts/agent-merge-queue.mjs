@@ -179,13 +179,20 @@ export function planBase({ base, now, automation, owner, app, prs = [], state: p
   }
 
   for (const pr of mine) if (pr.number !== leader?.pr.number) disarm(pr, parked[pr.number] ?? "not at the front of the line");
+  // A person may use the auto-merge button. Such a pull request in CI is about to move the base,
+  // so an update now would be worthless. Waiting for it does not use up the leader's turn.
+  const byHand = mine.some((pr) => {
+    if (pr.number === leader?.pr.number || pr.autoMergeRequest == null || armedHere(pr) || pr.isDraft || ["BEHIND", "DIRTY", "UNKNOWN"].includes(pr.mergeStateStatus)) return false;
+    return checksState(pr.checks) === "pending" ? checksRun(pr) : checksState(pr.checks) === "green" && !pr.agentReview;
+  });
+  if (leader && byHand && leader.pr.mergeStateStatus === "BEHIND") state.since = now;
   if (leader) {
     const { pr, how, patch, kind, approved } = leader;
     const order = { pr: pr.number, head: pr.headRefOid, patch, how, kind };
     if (pr.mergeStateStatus !== "UNKNOWN") {
       if (!approved) disarm(pr, "waits for the owner's override on this head");
       else if (pr.autoMergeRequest == null) actions.push({ do: "arm", ...order });
-      if (pr.mergeStateStatus === "BEHIND") actions.push({ do: "update", ...order });
+      if (pr.mergeStateStatus === "BEHIND" && !byHand) actions.push({ do: "update", ...order });
     }
   } else if (line.length === 0) {
     // Nothing waits to merge: bring one never-reviewed pull request up to date, so that it gets its review.
@@ -231,8 +238,13 @@ export async function runBase({ base, store, github, runKey, settings, clock = D
     id = next;
 
     const failed = new Set();
+    let halted = false; // a pull request is still armed that should not be: a second one would race with it
     for (const action of plan.actions) {
       if (failed.has(action.pr)) continue;
+      if (halted && (action.do === "arm" || action.do === "update")) {
+        log.push({ ...action, result: "skipped: another pull request could not be disarmed" });
+        continue;
+      }
       const fresh = await github.read(action.pr);
       const problem = recheck(action, fresh, base, context(), settings());
       await assertLease(); // last, right before the write
@@ -247,8 +259,13 @@ export async function runBase({ base, store, github, runKey, settings, clock = D
       } catch (error) {
         log.push({ ...action, result: `failed: ${error.message}` });
         failed.add(action.pr);
+        if (action.do === "disarm") halted = true;
         // An armed pull request that could not be updated must not stay armed behind our back.
-        if (action.do === "update" && action.kind !== "review") await github.disarm({ pr: action.pr });
+        const undo = { do: "disarm", pr: action.pr };
+        if (action.do === "update" && action.kind !== "review" && !recheck(undo, await github.read(action.pr), base, context(), settings())) {
+          await assertLease();
+          await github.disarm(undo);
+        }
       }
     }
   } catch (error) {
@@ -263,9 +280,12 @@ export async function runBase({ base, store, github, runKey, settings, clock = D
 }
 
 /** Everything a write depends on, read again. Returns the reason not to write, or null. */
-export function recheck(action, fresh, base, context, { automation }) {
+export function recheck(action, fresh, base, context, { automation, app }) {
   if (!fresh || fresh.state !== "OPEN") return "not open any more";
-  if (action.do === "disarm") return null;
+  if (action.do === "disarm") {
+    if (fresh.autoMergeRequest == null) return "auto-merge is off already";
+    return app && fresh.autoMergeRequest.enabledBy !== app ? "a person switched auto-merge on" : null;
+  }
   if (automation !== "on") return "automation was switched off";
   if (fresh.baseRefName !== base) return "the base changed";
   if (fresh.headRefOid !== action.head) return "the head changed";
@@ -282,9 +302,23 @@ export function recheck(action, fresh, base, context, { automation }) {
 function gh(args, { token = process.env.GH_TOKEN, input } = {}) {
   return execFileSync("gh", args, { encoding: "utf8", input, maxBuffer: 1 << 28, env: { ...process.env, GH_TOKEN: token }, stdio: ["pipe", "pipe", "pipe"] });
 }
-const NODE = `number state createdAt isDraft isCrossRepository mergeStateStatus headRefOid baseRefName
+/** Every node of a GraphQL list. fetchPage(cursor or null) returns {nodes, pageInfo}. */
+export function allPages(fetchPage, { backward = false } = {}) {
+  let nodes = [];
+  for (let cursor = null; ; ) {
+    const { nodes: found, pageInfo } = fetchPage(cursor);
+    nodes = backward ? [...found, ...nodes] : [...nodes, ...found];
+    if (!(backward ? pageInfo.hasPreviousPage : pageInfo.hasNextPage)) return nodes;
+    const next = backward ? pageInfo.startCursor : pageInfo.endCursor;
+    if (!next || next === cursor) throw new Error("GitHub returned the same page twice");
+    cursor = next;
+  }
+}
+
+const COMMENTS = "pageInfo { hasPreviousPage startCursor } nodes { createdAt body author { __typename login } }";
+const nodeFields = (comments) => `number state createdAt isDraft isCrossRepository mergeStateStatus headRefOid baseRefName
   author { __typename login } autoMergeRequest { enabledBy { __typename login } } labels(first: 50) { nodes { name } }
-  comments(last: 100) { pageInfo { hasPreviousPage } nodes { createdAt body author { __typename login } } }
+  comments(last: ${comments}) { ${COMMENTS} }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
     __typename ... on CheckRun { name conclusion startedAt } ... on StatusContext { context state description }
   } } } } } }`;
@@ -312,7 +346,8 @@ export function fromGraphql(pr) {
   };
 }
 
-export function githubPort({ repo, dial, sink = null }) {
+export function githubPort({ repo, dial, sink = null, page = { prs: 50, comments: 100 } }) {
+  const NODE = nodeFields(page.comments);
   const write = process.env.APP_TOKEN;
   const act = (what, args) => (sink ? void sink.push({ what, args }) : void gh(args, { token: write }));
   const [owner, name] = repo.split("/");
@@ -320,6 +355,12 @@ export function githubPort({ repo, dial, sink = null }) {
     const answer = JSON.parse(gh(["api", "graphql", "-f", `query=${body}`, "-f", `owner=${owner}`, "-f", `name=${name}`, ...fields]));
     if (answer.errors) throw new Error(answer.errors[0].message);
     return answer.data.repository;
+  };
+  // The reviewer posts nothing new when it carries a PASS forward, so an old PASS must be found.
+  const complete = (pr) => {
+    const older = (cursor) => query(`query($owner: String!, $name: String!, $number: Int!, $cursor: String!) { repository(owner: $owner, name: $name) {
+      pullRequest(number: $number) { comments(last: ${page.comments}, before: $cursor) { ${COMMENTS} } } } }`, ["-F", `number=${pr.number}`, "-f", `cursor=${cursor}`]).pullRequest.comments;
+    return fromGraphql({ ...pr, comments: { nodes: allPages((cursor) => (cursor === null ? pr.comments : older(cursor)), { backward: true }) } });
   };
   const fetchRefs = (base, prs) => execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`, ...prs.map((pr) => `+refs/pull/${pr.number}/head:refs/remotes/pull/${pr.number}/head`)], { stdio: "pipe" });
   const withPolicy = (pr) => {
@@ -333,15 +374,14 @@ export function githubPort({ repo, dial, sink = null }) {
   };
   return {
     list: async (base) => {
-      const found = query(`query($owner: String!, $name: String!, $base: String!) { repository(owner: $owner, name: $name) {
-        pullRequests(states: OPEN, baseRefName: $base, first: 50, orderBy: { field: CREATED_AT, direction: ASC }) { pageInfo { hasNextPage } nodes { ${NODE} } } } }`, ["-f", `base=${base}`]).pullRequests;
-      if (found.pageInfo.hasNextPage) console.error(`${base}: more than 50 open pull requests; the newest ones wait`);
-      const prs = found.nodes.map(fromGraphql);
+      const prs = allPages((cursor) => query(`query($owner: String!, $name: String!, $base: String!, $cursor: String) { repository(owner: $owner, name: $name) {
+        pullRequests(states: OPEN, baseRefName: $base, first: ${page.prs}, after: $cursor, orderBy: { field: CREATED_AT, direction: ASC }) { pageInfo { hasNextPage endCursor } nodes { ${NODE} } } } }`,
+        ["-f", `base=${base}`, ...(cursor === null ? [] : ["-f", `cursor=${cursor}`])]).pullRequests).map(complete);
       fetchRefs(base, prs);
       return prs.map(withPolicy);
     },
     read: async (number) => {
-      const pr = fromGraphql(query(`query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${NODE} } } }`, ["-F", `number=${number}`]).pullRequest);
+      const pr = complete(query(`query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${NODE} } } }`, ["-F", `number=${number}`]).pullRequest);
       fetchRefs(pr.baseRefName, [pr]);
       return withPolicy(pr);
     },
