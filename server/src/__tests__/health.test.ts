@@ -161,12 +161,16 @@ describe("GET /health", () => {
   });
 
   it("tells the board when members may create a company", async () => {
-    const features = async (value?: string) =>
+    const features = async (value?: string, env = {}) =>
       (await request(createApp(createHealthyDb(), testServerInfo, undefined, {
         PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION: value,
+        ...env,
       })).get("/health")).body.features;
     expect(await features("true")).toEqual({ companyDeletionEnabled: true, memberCompanyCreationEnabled: true });
     expect(await features()).toEqual({ companyDeletionEnabled: true });
+    // The server refuses every new company on a Cloud-managed instance.
+    const cloud = { PAPERCLIP_CLOUD_TENANT_SERVER_TOKEN: "tenant-token", PAPERCLIP_CLOUD_STACK_ID: "stack-1" };
+    expect(await features("true", cloud)).toEqual({ companyDeletionEnabled: true });
   });
 
   it("omits hiddenSettings entirely when nothing is hidden", async () => {

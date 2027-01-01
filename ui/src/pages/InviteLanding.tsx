@@ -208,6 +208,8 @@ export function InviteLandingPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
+  // The server can ask for the code when the health request failed and the field was not shown.
+  const [serverAskedForCode, setServerAskedForCode] = useState(false);
   const [agentName, setAgentName] = useState("");
   const [adapterType, setAdapterType] = useState<AgentAdapterType>("claude_local");
   const [capabilities, setCapabilities] = useState("");
@@ -316,7 +318,8 @@ export function InviteLandingPage() {
     sessionQuery.data?.user.email?.trim() ||
     "this account";
 
-  const needsSignUpCode = authMode === "sign_up" && healthQuery.data?.signUpCodeRequired === true;
+  const needsSignUpCode =
+    authMode === "sign_up" && (healthQuery.data?.signUpCodeRequired === true || serverAskedForCode);
   const authCanSubmit =
     email.trim().length > 0 &&
     password.trim().length > 0 &&
@@ -414,6 +417,7 @@ export function InviteLandingPage() {
       }
     },
     onError: (err) => {
+      if (getAuthErrorCode(err) === "SIGN_UP_CODE_REQUIRED") setServerAskedForCode(true);
       const nextFeedback = mapInviteAuthFeedback(err, authMode, email);
       if (getAuthErrorCode(err) === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") {
         setAuthMode("sign_in");
