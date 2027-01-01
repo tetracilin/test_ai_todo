@@ -36,8 +36,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Check, Copy, Diff, Download, FilePenLine, FileText, Lock, MoreHorizontal, PanelRightOpen, Plus, Trash2, Unlock, X } from "lucide-react";
-import { DocumentPopoverPanel } from "./DocumentPopoverPanel";
+import { Check, Copy, Diff, Download, FilePenLine, FileText, Lock, MoreHorizontal, PanelRightOpen, Plus, Trash2, Unlock } from "lucide-react";
+import { DocumentPopoverPanel, type DocumentPanelRequest } from "./DocumentPopoverPanel";
 import { DocumentDiffModal } from "./DocumentDiffModal";
 import { DocumentFrameHeader, type DocumentFrameHeaderRevisionActor } from "./DocumentFrameHeader";
 import { SourceTrustBadge } from "./SourceTrustBadge";
@@ -287,7 +287,8 @@ export function IssueDocumentsSection({
     return configured;
   }, [documentSubject]);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
-  const [panelDocumentKey, setPanelDocumentKey] = useState<string | null>(null);
+  const [panelRequest, setPanelRequest] = useState<DocumentPanelRequest | null>(null);
+  const panelRequestNonceRef = useRef(0);
   const panelOpenerRef = useRef<HTMLElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftState | null>(null);
@@ -445,10 +446,6 @@ export function IssueDocumentsSection({
 
   const hasRealPlan = sortedDocuments.some((doc) => doc.key === "plan");
   const isEmpty = sortedDocuments.length === 0 && !documentSubject.legacyPlanDocument;
-  const newDocumentKeyError =
-    draft?.isNew && draft.key.trim().length > 0 && !DOCUMENT_KEY_PATTERN.test(draft.key.trim())
-      ? "Use lowercase letters, numbers, -, or _, and start with a letter or number."
-      : null;
 
   const resetAutosaveState = useCallback(() => {
     setAutosaveDocumentKey(null);
@@ -463,15 +460,16 @@ export function IssueDocumentsSection({
   const beginNewDocument = () => {
     resetAutosaveState();
     setDocumentConflict(null);
-    setDraft({
-      key: "",
-      title: "",
-      body: "",
-      baseRevisionId: null,
-      isNew: true,
-    });
     setError(null);
+    panelRequestNonceRef.current += 1;
+    setPanelRequest({ kind: "new-document", nonce: panelRequestNonceRef.current });
   };
+
+  const openDocumentInPanel = useCallback((document: IssueDocument, opener: HTMLElement) => {
+    panelOpenerRef.current = opener;
+    panelRequestNonceRef.current += 1;
+    setPanelRequest({ kind: "document", document, nonce: panelRequestNonceRef.current });
+  }, []);
 
   const beginEdit = (key: string) => {
     const doc = sortedDocuments.find((entry) => entry.key === key);
@@ -906,61 +904,6 @@ export function IssueDocumentsSection({
 
       {error && <p className="text-xs text-destructive">{error}</p>}
 
-      {draft?.isNew && (
-        <div
-          className="space-y-3 rounded-lg border border-border bg-accent/10 p-3"
-          onBlurCapture={handleDraftBlur}
-          onKeyDown={handleDraftKeyDown}
-        >
-          <Input
-            autoFocus
-            value={draft.key}
-            onChange={(event) =>
-              setDraft((current) => current ? { ...current, key: event.target.value.toLowerCase() } : current)
-            }
-            placeholder="Document key"
-          />
-          {newDocumentKeyError && (
-            <p className="text-xs text-destructive">{newDocumentKeyError}</p>
-          )}
-          {!isPlanKey(draft.key) && (
-            <Input
-              value={draft.title}
-              onChange={(event) =>
-                setDraft((current) => current ? { ...current, title: event.target.value } : current)
-              }
-              placeholder="Optional title"
-            />
-          )}
-          <MarkdownEditor
-            value={draft.body}
-            onChange={(body) =>
-              setDraft((current) => current ? { ...current, body } : current)
-            }
-            placeholder="Markdown body"
-            bordered={false}
-            className="bg-transparent"
-            contentClassName="min-h-(--sz-220px) text-sm leading-7"
-            mentions={mentions}
-            imageUploadHandler={imageUploadHandler}
-            onSubmit={() => void commitDraft(draft, { clearAfterSave: false, trackAutosave: false })}
-          />
-          <div className="flex items-center justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={cancelDraft}>
-              <X className="mr-1.5 h-3.5 w-3.5" />
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => void commitDraft(draft, { clearAfterSave: false, trackAutosave: false })}
-              disabled={upsertDocument.isPending}
-            >
-              {upsertDocument.isPending ? "Saving..." : "Create document"}
-            </Button>
-          </div>
-        </div>
-      )}
-
       {!hasRealPlan && documentSubject.legacyPlanDocument ? (
         <div
           id="document-plan"
@@ -1077,8 +1020,7 @@ export function IssueDocumentsSection({
                       title="Open document in panel"
                       aria-label={`Open ${doc.key} document in panel`}
                       onClick={(event) => {
-                        panelOpenerRef.current = event.currentTarget;
-                        setPanelDocumentKey(doc.key);
+                        openDocumentInPanel(doc, event.currentTarget);
                       }}
                     >
                       <PanelRightOpen className="h-3.5 w-3.5" />
@@ -1400,13 +1342,7 @@ export function IssueDocumentsSection({
         })}
       </div>
 
-      <DocumentPopoverPanel
-        documentKey={panelDocumentKey}
-        onClose={() => setPanelDocumentKey(null)}
-        returnFocusRef={panelOpenerRef}
-        companyId={issue?.companyId}
-        projectId={issue?.projectId}
-      />
+      <DocumentPopoverPanel documentKey={panelRequest ? (panelRequest.kind === "document" ? panelRequest.document.key : "new") : null} request={panelRequest} issue={{ id: issue?.id ?? documentSubject.id, identifier: issue?.identifier ?? null, title: issue?.title ?? null }} subject={documentSubject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDocumentSaved={(saved) => { syncDocumentCaches(saved as IssueDocument); invalidateIssueDocuments(); }} onClose={() => setPanelRequest(null)} returnFocusRef={panelOpenerRef} companyId={issue?.companyId} projectId={issue?.projectId} />
 
       {diffViewKey && (() => {
         const diffDoc = sortedDocuments.find((d) => d.key === diffViewKey);
