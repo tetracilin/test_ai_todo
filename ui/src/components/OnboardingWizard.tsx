@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useParams } from "@/lib/router";
 import { useDialog } from "../context/DialogContext";
 import { useCompany } from "../context/CompanyContext";
 import { companiesApi } from "../api/companies";
+import { accessApi } from "../api/access";
 import { useCompanyListQuery } from "../api/companies-query";
 import { goalsApi } from "../api/goals";
 import { agentsApi } from "../api/agents";
@@ -32,6 +33,12 @@ import { useAdapterCapabilities } from "../adapters/use-adapter-capabilities";
 import { getAdapterDisplay } from "../adapters/adapter-display-registry";
 import { defaultCreateValues } from "./agent-config-defaults";
 import { parseOnboardingGoalInput } from "../lib/onboarding-goal";
+import {
+  boardCanCreateAgents,
+  CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE,
+  CHIEF_OF_STAFF_REQUIRED_MESSAGE,
+  countLeadAgents,
+} from "../lib/onboarding-company-setup";
 import { restoreOnboardingState } from "../lib/onboarding-state";
 import { composeCeoInstructions } from "../lib/ceo-instructions";
 import {
@@ -378,6 +385,7 @@ function OnboardingWizardInner({
   const [growAutomate, setGrowAutomate] = useState((saved?.growAutomate as string) ?? "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [chiefOfStaffNotice, setChiefOfStaffNotice] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
 
@@ -484,6 +492,33 @@ function OnboardingWizardInner({
     goalsLoaded: existingMissionSettled,
     goalsFetching: existingMissionFetching,
   });
+
+  // The company's roster decides whether it still needs its chief of staff.
+  const {
+    data: companyAgents,
+    isSuccess: companyAgentsLoaded,
+    isError: companyAgentsError,
+  } = useQuery({
+    queryKey: queryKeys.agents.list(createdCompanyId ?? ""),
+    queryFn: () => agentsApi.list(createdCompanyId!),
+    enabled: Boolean(createdCompanyId) && effectiveOnboardingOpen,
+    retry: false,
+  });
+  const { data: boardAccess } = useQuery({
+    queryKey: queryKeys.access.currentBoardAccess,
+    queryFn: () => accessApi.getCurrentBoardAccess(),
+    enabled: Boolean(createdCompanyId) && effectiveOnboardingOpen,
+    retry: false,
+  });
+
+  const rosterHasLeadAgent = companyAgentsLoaded && countLeadAgents(companyAgents) > 0;
+  const companyHasLeadAgent = Boolean(createdAgentId) || rosterHasLeadAgent;
+  const missingChiefOfStaff = Boolean(createdCompanyId) && !companyHasLeadAgent;
+  const mayCreateAgents = boardCanCreateAgents(createdCompanyId, boardAccess);
+  const showNoPermission =
+    Boolean(createdCompanyId) && companyAgentsLoaded && !rosterHasLeadAgent && !mayCreateAgents;
+  // A failed roster lookup fails open: nobody is trapped in the wizard.
+  const closeWouldStrand = missingChiefOfStaff && !companyAgentsError && mayCreateAgents;
   // The step the request wants, mirrored for the same reason. `initialStep` is
   // *derived* - from the company list, and now from the goal list behind
   // `useCompanyMission` - so its value changes whenever one of those queries
@@ -542,8 +577,16 @@ function OnboardingWizardInner({
   // step; the same request re-deriving a fresher value does not.
   useEffect(() => {
     if (!effectiveOnboardingOpen) return;
-    // If explicit options are provided, they take precedence over saved state
-    if (initialStepRef.current) {
+    // If explicit options are provided, they take precedence over saved state —
+    // but a request that names no company must not drag a restored draft
+    // holding one back to company creation after a reload. A route that
+    // withdraws its own company is a new request and does apply its step.
+    const requestNamesCompany = Boolean(effectiveOnboardingOptions.companyId);
+    const restoringDraftCompany =
+      !requestNamesCompany &&
+      routeCompanyIdRef.current === null &&
+      Boolean(createdCompanyIdRef.current);
+    if (initialStepRef.current && !restoringDraftCompany) {
       setStep(initialStepRef.current);
       setEntryStep(initialStepRef.current);
     }
@@ -788,6 +831,7 @@ function OnboardingWizardInner({
     onboardingDraftStorage.clear();
     // Cleared with `companyGoal` below - see `clearCompanyScopedState`.
     hydratedMissionForRef.current = null;
+    setChiefOfStaffNotice(false);
     setStep(0);
     setOnboardingPath(null);
     setGrowWorkflows("");
@@ -823,7 +867,12 @@ function OnboardingWizardInner({
   }
 
   function handleClose() {
+    if (closeWouldStrand) {
+      setChiefOfStaffNotice(true);
+      return;
+    }
     reset();
+    setChiefOfStaffNotice(false);
     closeOnboarding();
     // On the /onboarding route the wizard is also kept open by the route
     // itself, so closing the dialog must mark the route dismissed — otherwise
@@ -1294,6 +1343,30 @@ function OnboardingWizardInner({
   }
 
   if (!effectiveOnboardingOpen) return null;
+
+  if (showNoPermission) {
+    return (
+      <Dialog
+        open={effectiveOnboardingOpen}
+        onOpenChange={(open) => {
+          if (!open) handleClose();
+        }}
+      >
+        <DialogPortal>
+          <div className="fixed inset-0 z-50 bg-background" />
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+            <div className="w-full max-w-md space-y-4 rounded-md border border-border bg-card p-6 text-center">
+              <h2 className="text-base font-semibold">Setup needs a company owner or admin</h2>
+              <p className="text-sm text-muted-foreground">{CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE}</p>
+              <Button size="sm" variant="outline" onClick={handleClose}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </DialogPortal>
+      </Dialog>
+    );
+  }
 
   const launchStateIncomplete = step === 5 && (!createdCompanyId || !createdAgentId);
   const visibleError = error ?? (launchStateIncomplete ? INCOMPLETE_ONBOARDING_STATE_MESSAGE : null);
@@ -2279,6 +2352,19 @@ function OnboardingWizardInner({
           >
             <AsciiArtAnimation />
           </div>
+
+          {/* Close was refused because the company still has no chief of staff */}
+          {chiefOfStaffNotice && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/80 p-6">
+              <div className="w-full max-w-md space-y-4 rounded-md border border-border bg-card p-6 text-center">
+                <h2 className="text-base font-semibold">Still needs its chief of staff</h2>
+                <p className="text-sm text-muted-foreground">{CHIEF_OF_STAFF_REQUIRED_MESSAGE}</p>
+                <Button size="sm" onClick={() => setChiefOfStaffNotice(false)}>
+                  Continue setup
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </DialogPortal>
     </Dialog>

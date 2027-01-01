@@ -34,13 +34,24 @@ const mockGoalsApi = vi.hoisted(() => ({
 const mockAdaptersApi = vi.hoisted(() => ({ list: vi.fn() }));
 const mockAgentsApi = vi.hoisted(() => ({
   create: vi.fn(),
+  list: vi.fn(),
   adapterModels: vi.fn(),
   hire: vi.fn(),
   instructionsBundle: vi.fn(),
   saveInstructionsFile: vi.fn(),
   testEnvironment: vi.fn(),
 }));
-const mockCompaniesApi = vi.hoisted(() => ({ create: vi.fn() }));
+const mockCompaniesApi = vi.hoisted(() => ({
+  create: vi.fn(),
+  list: vi.fn(),
+  detachInflightList: vi.fn(),
+}));
+const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
+const mockAuthApi = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock("../api/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/auth")>();
+  return { ...actual, authApi: { ...actual.authApi, getSession: mockAuthApi.getSession } };
+});
 
 const routerState = vi.hoisted(() => ({ pathname: "/" }));
 const dialogState = vi.hoisted(() => ({
@@ -62,6 +73,7 @@ const companyState = vi.hoisted(() => ({
 vi.mock("../api/goals", () => ({ goalsApi: mockGoalsApi }));
 vi.mock("@/api/adapters", () => ({ adaptersApi: mockAdaptersApi }));
 vi.mock("../api/companies", () => ({ companiesApi: mockCompaniesApi }));
+vi.mock("../api/access", () => ({ accessApi: mockAccessApi }));
 vi.mock("../api/agents", () => ({ agentsApi: mockAgentsApi }));
 vi.mock("../api/approvals", () => ({ approvalsApi: { create: vi.fn() } }));
 vi.mock("../api/issues", () => ({ issuesApi: { create: vi.fn() } }));
@@ -86,7 +98,7 @@ vi.mock("./AsciiArtAnimation", () => ({ AsciiArtAnimation: () => null }));
 vi.mock("./AgentCapsule", () => ({ AgentCapsule: () => null }));
 vi.mock("./FrontDoor", () => ({ FrontDoor: () => null }));
 
-const { OnboardingWizard } = await import("./OnboardingWizard");
+const { OnboardingWizard, ONBOARDING_STORAGE_KEY } = await import("./OnboardingWizard");
 
 /** The mission step renders this heading; the agent step renders this input. */
 function currentStep(): "mission" | "agent" | "closed" | "other" {
@@ -137,6 +149,10 @@ describe("OnboardingWizard — which step it lands on", () => {
   let root: Root | null = null;
 
   async function render() {
+    queryClient.setQueryData(queryKeys.auth.session, {
+      session: { id: "session-1", userId: "user-1" },
+      user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
+    });
     root = createRoot(container);
     await act(async () => {
       root!.render(
@@ -182,6 +198,27 @@ describe("OnboardingWizard — which step it lands on", () => {
     dialogState.onboardingRouteDismissed = false;
     mockAdaptersApi.list.mockResolvedValue([]);
     mockGoalsApi.list.mockResolvedValue([]);
+    mockAgentsApi.list.mockResolvedValue([]);
+    mockCompaniesApi.list.mockResolvedValue([
+      { id: "company-1", name: "Acme", issuePrefix: "PC1" },
+      { id: "company-2", name: "Globex", issuePrefix: "PC2" },
+    ]);
+    mockAuthApi.getSession.mockResolvedValue({
+      session: { id: "session-1", userId: "user-1" },
+      user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
+    });
+    mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
+      user: null,
+      userId: "user-1",
+      isInstanceAdmin: false,
+      companyIds: ["company-1", "company-2"],
+      memberships: [
+        { companyId: "company-1", membershipRole: "owner", status: "active" },
+        { companyId: "company-2", membershipRole: "owner", status: "active" },
+      ],
+      source: "session",
+      keyId: null,
+    });
     mockAgentsApi.adapterModels.mockResolvedValue([]);
     mockAgentsApi.hire.mockResolvedValue({ agent: { id: "agent-1" }, approval: null });
     mockAgentsApi.instructionsBundle.mockResolvedValue({ entryFile: "AGENTS.md" });
@@ -808,6 +845,8 @@ describe("OnboardingWizard — which step it lands on", () => {
       // `reset()` clears the mission field; leaving the marker set would make
       // the second run believe a mission it no longer holds was already
       // fetched — and hire the agent without it, exactly as before this fix.
+      // A complete company (it has a lead agent) closes as before.
+      mockAgentsApi.list.mockResolvedValue([{ id: "lead-1", name: "Lead", metadata: null }]);
       await openOnAgentStep();
 
       const close = [...document.body.querySelectorAll("button")].find((b) =>
@@ -866,6 +905,118 @@ describe("OnboardingWizard — which step it lands on", () => {
         '[aria-label="Step 1"]',
       ) as HTMLButtonElement | null;
       expect(nameSegment?.disabled).toBe(true);
+    });
+  });
+
+  describe("a company without its chief of staff", () => {
+    async function click(el: Element) {
+      await act(async () => {
+        el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+    }
+    function buttonByText(text: string) {
+      return (
+        [...document.body.querySelectorAll("button")].find((b) =>
+          b.textContent?.includes(text),
+        ) ?? null
+      );
+    }
+    function closeButton() {
+      return (
+        [...document.body.querySelectorAll("button")].find((b) =>
+          b.querySelector(".sr-only")?.textContent?.includes("Close"),
+        ) ?? null
+      );
+    }
+    async function openForAgentlessCompany(companyId = "company-1", expectAgentStep = true) {
+      dialogState.onboardingOpen = true;
+      dialogState.onboardingOptions = { companyId, initialStep: ONBOARDING_AGENT_STEP };
+      await render();
+      await settle();
+      if (expectAgentStep) expect(currentStep()).toBe("agent");
+    }
+
+    it("refuses to close while the saved company still needs its chief of staff, and built-ins do not count", async () => {
+      mockAgentsApi.list.mockResolvedValue([
+        {
+          id: "builtin-1",
+          name: "Briefs",
+          metadata: { paperclipBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] } },
+        },
+      ]);
+      await openForAgentlessCompany();
+
+      await click(closeButton()!);
+      await settle();
+
+      expect(dialogState.closeOnboarding).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("still needs its chief of staff");
+      const cont = buttonByText("Continue setup");
+      expect(cont).not.toBeNull();
+      await click(cont!);
+      await settle();
+      expect(currentStep()).toBe("agent");
+    });
+
+    it("closes as before for a company that already has its lead agent", async () => {
+      mockAgentsApi.list.mockResolvedValue([{ id: "lead-1", name: "Lead", metadata: null }]);
+      await openForAgentlessCompany();
+
+      await click(closeButton()!);
+      await settle();
+
+      expect(dialogState.closeOnboarding).toHaveBeenCalled();
+      expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
+    });
+
+    it("resumes the lead agent step for the same company after a reload, without a second company", async () => {
+      window.localStorage.setItem(
+        ONBOARDING_STORAGE_KEY,
+        JSON.stringify({
+          step: 3,
+          companyName: "Acme",
+          companyGoal: "Ship the thing",
+          createdCompanyId: "company-1",
+          agentName: "Chief of staff",
+        }),
+      );
+      routerState.pathname = "/onboarding";
+      mockGoalsApi.list.mockResolvedValue([COMPANY_GOAL]);
+      await render();
+      await settle();
+
+      expect(currentStep()).toBe("agent");
+      await click(buttonByText("Next")!);
+      await settle();
+      await click(buttonByText("Connect")!);
+      await settle();
+
+      expect(mockCompaniesApi.create).not.toHaveBeenCalled();
+      expect(mockAgentsApi.hire).toHaveBeenCalledWith(
+        "company-1",
+        expect.objectContaining({ role: "ceo" }),
+      );
+    });
+
+    it("tells someone who cannot create agents who can finish, and lets them close", async () => {
+      mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
+        user: null,
+        userId: "viewer-1",
+        isInstanceAdmin: false,
+        companyIds: ["company-1"],
+        memberships: [{ companyId: "company-1", membershipRole: "viewer", status: "active" }],
+        source: "session",
+        keyId: null,
+      });
+      await openForAgentlessCompany("company-1", false);
+
+      expect(document.body.textContent).toContain("still needs its chief of staff");
+      expect(document.body.textContent).toContain("owner or admin");
+      expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
+
+      await click(buttonByText("Close")!);
+      await settle();
+      expect(dialogState.closeOnboarding).toHaveBeenCalled();
     });
   });
 });
