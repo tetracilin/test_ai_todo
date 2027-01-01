@@ -8,6 +8,7 @@ import { validate } from "../middleware/validate.js";
 import { accessService, instanceSettingsService, logActivity, publishActivity } from "../services/index.js";
 import type { ActivityPublication } from "../services/activity-log.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
+import { estimateQuality, historyEstimateProvider } from "../services/task-estimator.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 
 type EstimateRow = typeof issueEstimates.$inferSelect;
@@ -233,6 +234,62 @@ export function taskEstimateRoutes(db: Db) {
       res.json({ actual });
     },
   );
+
+  router.post("/companies/:companyId/issues/:issueId/estimates/generate", requireEstimatesEnabled, async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const issueId = req.params.issueId as string;
+    assertCompanyAccess(req, companyId);
+    if (req.actor.type !== "board") throw forbidden("Only board users can generate estimates");
+    await assertCanWrite(req, companyId, issueId);
+    const issue = await loadIssueInCompany(companyId, issueId);
+    const result = await historyEstimateProvider(db).estimate({
+      companyId,
+      issue,
+      canRead: async (candidate) =>
+        (
+          await access.decide({ actor: req.actor, action: "issue:read", resource: resourceForIssue(candidate), scope: scopeForIssue(candidate) })
+        ).allowed,
+    });
+    const publications: ActivityPublication[] = [];
+    const estimate = await db.transaction(async (tx) => {
+      const txDb = tx as unknown as Db;
+      const [created] = await txDb.insert(issueEstimates).values({
+        companyId,
+        issueId,
+        source: "history",
+        provider: result.provider,
+        status: result.humanLowMinutes != null ? "active" : "failed",
+        humanLowMinutes: result.humanLowMinutes,
+        humanLikelyMinutes: result.humanLikelyMinutes,
+        humanHighMinutes: result.humanHighMinutes,
+        agentLowMinutes: result.agentLowMinutes,
+        agentHighMinutes: result.agentHighMinutes,
+        confidence: result.confidence,
+        reasons: result.reasons,
+        inputsUsed: { group: result.group, sampleSize: result.sampleSize },
+        ...authorColumns(req),
+      }).returning();
+      await logWrite(txDb, req, companyId, "issue.estimate_generated", {
+        estimateId: created!.id,
+        source: "history",
+        sampleSize: result.sampleSize,
+      }, publications);
+      return created!;
+    });
+    for (const publication of publications) publishActivity(publication);
+    const rows = await db.select().from(issueEstimates)
+      .where(and(eq(issueEstimates.companyId, companyId), eq(issueEstimates.issueId, issueId)))
+      .orderBy(desc(issueEstimates.createdAt), desc(issueEstimates.id));
+    res.status(201).json({ estimate, effective: selectEffectiveEstimate(rows) });
+  });
+
+  router.get("/companies/:companyId/estimates/quality", requireEstimatesEnabled, async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const decision = await access.decide({ actor: req.actor, action: "company_scope:read", resource: { type: "company", companyId } });
+    if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
+    res.json(await estimateQuality(db, companyId));
+  });
 
   return router;
 }
