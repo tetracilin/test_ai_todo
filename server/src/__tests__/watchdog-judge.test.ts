@@ -26,9 +26,7 @@ function validOutput(overrides: Record<string, unknown> = {}) {
 
 describe("watchdog judge output parser", () => {
   it("accepts every action from the fixed list and the confidence bounds", () => {
-    expect([...WATCHDOG_JUDGE_ACTIONS]).toEqual([
-      "decide", "commit_wip", "correct_worker", "close", "force_close_partial",
-    ]);
+    expect([...WATCHDOG_JUDGE_ACTIONS]).toEqual(["decide", "commit_wip", "correct_worker", "close", "force_close_partial"]);
     for (const action of WATCHDOG_JUDGE_ACTIONS) {
       expect(parseJudgeOutput(validOutput({ action }))).toEqual({ action, confidence: 0.6, source: SOURCE, reason: REASON });
     }
@@ -113,6 +111,17 @@ describe("watchdog judge input", () => {
     expect(input.environment).toEqual({ NODE_ENV: REDACTED_EVENT_VALUE, SOME_API_KEY: REDACTED_EVENT_VALUE });
     // The caller's draft is left as it was.
     expect(raw.watchedIssue.title).toContain(OPENAI_SHAPED_SENTINEL);
+  });
+
+  it("removes short secret-named env values and short bearer tokens without mangling words", () => {
+    const input = buildJudgeInput(draft({
+      environment: { NODE_ENV: "test", PIN: "739", SHORT_TOKEN: "ab1" },
+      notes: [{ text: "PIN 739 and Bearer ab1 leaked" }, { text: "a 7390 build, the latest test run" }],
+    }));
+    expect(input.notes[0]).not.toContain("739");
+    expect(input.notes[0]).not.toContain("ab1");
+    expect(input.notes[1]).toBe("a 7390 build, the latest test run");
+    expect(input.environment).toEqual({ NODE_ENV: REDACTED_EVENT_VALUE, PIN: REDACTED_EVENT_VALUE, SHORT_TOKEN: REDACTED_EVENT_VALUE });
   });
 
   it("drops content marked confidential and keeps the rest", () => {

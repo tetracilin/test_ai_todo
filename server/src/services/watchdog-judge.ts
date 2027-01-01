@@ -61,10 +61,13 @@ export interface JudgeInput {
 }
 
 const CONFIDENTIAL_TITLE = "[confidential]";
-// Bare `Bearer <token>` and env values pasted into text are not caught by
-// redactSensitiveText, so buildJudgeInput handles those itself.
-const BARE_BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi;
-const MIN_SECRET_VALUE_LENGTH = 4;
+// Bare `Bearer <token>` and env values pasted into text are not caught by redactSensitiveText.
+// Secret-named env keys are scrubbed at any length; other env entries only when long, so
+// NODE_ENV=test does not mangle ordinary words; short values match on word boundaries.
+const BARE_BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
+const SECRET_ENV_KEY_RE = /(key|token|secret|pass|pin|credential|auth|signature|private)/i;
+const MIN_OPAQUE_ENV_VALUE_LENGTH = 8;
+const SHORT_SECRET_VALUE_LENGTH = 4;
 
 const judgeOutputSchema = z.object({
   action: z.enum(WATCHDOG_JUDGE_ACTIONS),
@@ -93,15 +96,24 @@ export function parseJudgeOutput(raw: unknown): JudgeResult {
   return { action, confidence, source, reason };
 }
 
-function collectSecretValues(environment: JudgeInputDraft["environment"]): string[] {
+function scrubSecrets(text: string, environment: JudgeInputDraft["environment"]): string {
+  let out = text.replace(BARE_BEARER_TOKEN_RE, `Bearer ${REDACTED_EVENT_VALUE}`);
   const values: string[] = [];
-  for (const value of Object.values(environment ?? {})) {
+  for (const [key, value] of Object.entries(environment ?? {})) {
     if (typeof value !== "string") continue;
     const trimmed = value.trim();
-    if (trimmed.length >= MIN_SECRET_VALUE_LENGTH) values.push(trimmed);
+    const wanted = SECRET_ENV_KEY_RE.test(key) ? trimmed.length > 0 : trimmed.length >= MIN_OPAQUE_ENV_VALUE_LENGTH;
+    if (wanted) values.push(trimmed);
   }
   // Longest first, so a value that contains another is replaced whole.
-  return Array.from(new Set(values)).sort((a, b) => b.length - a.length);
+  for (const value of Array.from(new Set(values)).sort((a, b) => b.length - a.length)) {
+    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = value.length < SHORT_SECRET_VALUE_LENGTH
+      ? new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "g")
+      : new RegExp(escaped, "g");
+    out = out.replace(pattern, REDACTED_EVENT_VALUE);
+  }
+  return redactSensitiveText(out);
 }
 
 function encodeIssue(issue: JudgeIssueSnapshot, encode: (text: string) => string): JudgeIssue {
@@ -123,13 +135,7 @@ function encodeIssue(issue: JudgeIssueSnapshot, encode: (text: string) => string
  * nothing. The draft is not mutated.
  */
 export function buildJudgeInput(draft: JudgeInputDraft): JudgeInput {
-  const secretValues = collectSecretValues(draft.environment);
-  const encode = (text: string) => {
-    let out = text;
-    for (const secret of secretValues) out = out.split(secret).join(REDACTED_EVENT_VALUE);
-    out = out.replace(BARE_BEARER_TOKEN_RE, `Bearer ${REDACTED_EVENT_VALUE}`);
-    return redactSensitiveText(out);
-  };
+  const encode = (text: string) => scrubSecrets(text, draft.environment);
   const watchedIssue: JudgeIssue = draft.watchedIssue.confidential
     ? {
         id: draft.watchedIssue.id,
