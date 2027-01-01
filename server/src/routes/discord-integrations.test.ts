@@ -590,6 +590,22 @@ describe("Discord integration browser contracts", () => {
       channels: [],
     });
     expect(response.body.preferences).toHaveLength(9);
+    expect(response.body.bridgeConfigured).toBe(true);
+    expect(JSON.stringify(response.body)).not.toContain(bridgeToken);
+  });
+
+  it("reports the bridge as not configured when the bridge token is missing", async () => {
+    for (const value of [undefined, "", "   "]) {
+      if (value === undefined) delete process.env.PAPERCLIP_DISCORD_BRIDGE_TOKEN;
+      else process.env.PAPERCLIP_DISCORD_BRIDGE_TOKEN = value;
+      const app = await buildApp(fakeDb({ selectRows: [[], [], [], []] }));
+
+      const response = await request(app)
+        .get(`/api/integrations/discord/settings?companyId=${COMPANY_ID}`)
+        .expect(200);
+
+      expect(response.body.bridgeConfigured).toBe(false);
+    }
   });
 
   it("accepts the exact preferences envelope", async () => {
