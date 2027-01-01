@@ -13,15 +13,40 @@ import { Button } from "@/components/ui/button";
 export interface DocumentPanelIssue { id: string; identifier?: string | null; title?: string | null }
 export interface DocumentPanelDocumentRef { id: string; key: string; title: string | null; updatedAt?: Date | string }
 
-/** A delivery from the task page: open a document row or a blank document in its own tab. */
+/** Task attachment a row asks the panel to open in the editor. */
+export interface DocumentPanelAttachmentRef {
+  id: string;
+  originalFilename?: string | null;
+  contentType?: string | null;
+  contentPath: string;
+  openPath?: string | null;
+  downloadPath?: string | null;
+}
+
+/** A delivery from the task page: open a document row, an attachment or a blank document in its own tab. */
 export type DocumentPanelRequest =
   | { nonce: number; kind: "document"; document: DocumentPanelDocumentRef }
+  | { nonce: number; kind: "attachment"; attachment: DocumentPanelAttachmentRef }
   | { nonce: number; kind: "new-document" };
+
+/** Header key of the panel for a request: document key, attachment file name, or "new". */
+export function panelRequestKey(request: DocumentPanelRequest | null): string | null {
+  if (!request) return null;
+  if (request.kind === "document") return request.document.key;
+  if (request.kind === "attachment") return request.attachment.originalFilename ?? "attachment";
+  return "new";
+}
 
 /** Company artifact of a task document, with the file tree's id so both places share one tab. */
 export function documentPanelArtifact(document: DocumentPanelDocumentRef, issue: DocumentPanelIssue): CompanyArtifact {
   const updatedAt = document.updatedAt instanceof Date ? document.updatedAt.toISOString() : document.updatedAt ?? "";
   return { id: `document:${document.id}`, source: "document", mediaKind: "document", title: document.title ?? document.key, previewText: null, contentType: "text/markdown", contentPath: null, openPath: null, downloadPath: null, issue: { id: issue.id, identifier: issue.identifier ?? issue.id, title: issue.title ?? "" }, project: null, createdByAgent: null, updatedAt, href: "" };
+}
+
+/** Company artifact of a task attachment, with the file tree's id so both places share one tab. */
+export function attachmentPanelArtifact(attachment: DocumentPanelAttachmentRef, issue: DocumentPanelIssue): CompanyArtifact {
+  const contentPath = attachment.contentPath;
+  return { id: `attachment:${attachment.id}`, source: "attachment", mediaKind: "file", title: attachment.originalFilename ?? "Attachment", previewText: null, contentType: attachment.contentType ?? null, contentPath, openPath: attachment.openPath ?? contentPath, downloadPath: attachment.downloadPath ?? `${contentPath}?download=1`, issue: { id: issue.id, identifier: issue.identifier ?? issue.id, title: issue.title ?? "" }, project: null, createdByAgent: null, updatedAt: "", href: "" };
 }
 
 type DocumentPanelTab =
@@ -89,7 +114,9 @@ export function DocumentPopoverPanel({ documentKey, request, issue, subject, men
       setActiveId(id);
       return;
     }
-    const artifact = documentPanelArtifact(request.document, issue ?? { id: "" });
+    const artifact = request.kind === "document"
+      ? documentPanelArtifact(request.document, issue ?? { id: "" })
+      : attachmentPanelArtifact(request.attachment, issue ?? { id: "" });
     setOpenTabs((tabs) => (tabs.some((tab) => tab.id === artifact.id) ? tabs : [...tabs, { kind: "artifact", id: artifact.id, title: artifact.title, artifact }]));
     setActiveId(artifact.id);
   }, [issue, request]);
