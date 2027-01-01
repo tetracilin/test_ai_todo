@@ -869,6 +869,7 @@ const BOARD_ONLY_PREFIXES = [
 ];
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  "GET /api/companies/{companyId}/evidence/wedge-metric",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/promote",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/archive",
   "POST /api/companies/{companyId}/story-map/activities/{itemId}/move",
@@ -6296,6 +6297,15 @@ registry.registerPath({
 // with any number of logged downtime windows left out (`exclude=<start>/<end>`,
 // repeated; both ends inclusive). Board-only: the counts say how much of a
 // person's filing a bot did.
+const evidenceWedgeMetricRowSchema = z.object({
+  groupBy: z.enum(["company", "engineer", "work_package"]),
+  groupKey: z.string().nullable(),
+  botCount: z.number(), manualCount: z.number(), systemCount: z.number(), otherCount: z.number(),
+  sampleSize: z.number(),
+  ratio: z.number().nullable(),
+  band: z.enum(["pass", "iterate", "abort", "extend_window"]),
+});
+
 registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/evidence/wedge-metric",
@@ -6310,7 +6320,7 @@ registry.registerPath({
       exclude: z.union([z.string(), z.array(z.string())]).optional(),
     }),
   },
-  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+  responses: { 200: r.ok(z.array(evidenceWedgeMetricRowSchema)), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 // F-010-2 (PC-010 AC1/AC4/AC6, Slice-1 append-only subset): creates one row in the company's

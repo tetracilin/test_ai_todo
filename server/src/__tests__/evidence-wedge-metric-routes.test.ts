@@ -20,14 +20,10 @@ const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
 type Db = ReturnType<typeof createDb>;
 type Actor = Express.Request["actor"];
-const boardActor = (companyId: string): Actor =>
-  ({ type: "board", userId: "board-user", source: "session", isInstanceAdmin: false, companyIds: [companyId], memberships: [{ companyId, status: "active", membershipRole: "operator" }] }) as Actor;
-const agentActor = (companyId: string, agentId: string): Actor =>
-  ({ type: "agent", companyId, agentId, runId: null, source: "agent_jwt" }) as Actor;
+const boardActor = (companyId: string): Actor => ({ type: "board", userId: "board-user", source: "session", isInstanceAdmin: false, companyIds: [companyId], memberships: [{ companyId, status: "active", membershipRole: "operator" }] }) as Actor;
+const agentActor = (companyId: string, agentId: string): Actor => ({ type: "agent", companyId, agentId, runId: null, source: "agent_jwt" }) as Actor;
 
-if (!support.supported) {
-  console.warn(`Skipping evidence wedge-metric route DB tests on this host: ${support.reason ?? "unsupported environment"}`);
-}
+if (!support.supported) console.warn(`Skipping evidence wedge-metric route DB tests on this host: ${support.reason ?? "unsupported environment"}`);
 
 const from = new Date("2026-09-01T00:00:00.000Z");
 const to = new Date("2026-09-30T23:59:59.999Z");
@@ -53,13 +49,9 @@ describe("evidence wedge metric route input guards (no database)", () => {
   it("answers 400 with a message for a wrong date, a backwards window or an unknown groupBy", async () => {
     const app = appFor(fakeDb, boardActor(companyId));
     const cases: Array<Record<string, string>> = [
-      { from: "not-a-date" },
-      { to: "2026-13-45" },
+      { from: "not-a-date" }, { to: "2026-13-45" }, { groupBy: "team" }, { exclude: "abc" },
       { from: "2026-09-30T00:00:00.000Z", to: "2026-09-01T00:00:00.000Z" },
-      { groupBy: "team" },
-      { exclude: "abc" },
-      { exclude: "2026-09-10T00:00:00.000Z/" },
-      { exclude: "2026-09-10T00:00:00.000Z/not-a-date" },
+      { exclude: "2026-09-10T00:00:00.000Z/" }, { exclude: "2026-09-10T00:00:00.000Z/not-a-date" },
       { exclude: "2026-09-12T00:00:00.000Z/2026-09-10T00:00:00.000Z" },
     ];
     for (const query of cases) {
@@ -86,12 +78,8 @@ describeDb("evidence wedge metric route (PC-011 AC3)", () => {
     db = createDb(tempDb.connectionString);
   }, 30_000);
   afterEach(async () => {
-    await db.delete(issueEvidenceLinks);
-    await db.delete(issueAttachments);
-    await db.delete(issues);
-    await db.delete(assets);
-    await db.delete(externalObjects);
-    await db.delete(companies);
+    await db.delete(issueEvidenceLinks); await db.delete(issueAttachments);
+    await db.delete(issues); await db.delete(assets); await db.delete(externalObjects); await db.delete(companies);
   });
   afterAll(async () => { await tempDb?.cleanup(); });
 
@@ -103,8 +91,7 @@ describeDb("evidence wedge metric route (PC-011 AC3)", () => {
   }
 
   async function seedIssue(companyId: string, prefix: string, overrides: Partial<typeof issues.$inferInsert> = {}) {
-    issueCounter += 1;
-    const id = randomUUID();
+    issueCounter += 1; const id = randomUUID();
     await db.insert(issues).values({ id, companyId, title: `Wedge issue ${issueCounter}`, status: "todo", priority: "medium", issueNumber: issueCounter, identifier: `${prefix}-${issueCounter}`, ...overrides });
     return id;
   }
@@ -118,10 +105,7 @@ describeDb("evidence wedge metric route (PC-011 AC3)", () => {
 
   /** File `count` attachments on an issue, stamped at `at` (default: inside the window). */
   async function attach(companyId: string, issueId: string, count: number, source: "bot" | "manual" | "system", at?: Date) {
-    const files = Array.from({ length: count }, () => {
-      const id = randomUUID();
-      return { id, companyId, provider: "test", objectKey: `key-${id}`, contentType: "text/plain", byteSize: 10, sha256: "a".repeat(64) };
-    });
+    const files = Array.from({ length: count }, () => ({ id: randomUUID(), companyId, provider: "test", objectKey: `key-${randomUUID()}`, contentType: "text/plain", byteSize: 10, sha256: "a".repeat(64) }));
     await db.insert(assets).values(files);
     await db.insert(issueAttachments).values(files.map((asset) => ({ id: randomUUID(), companyId, issueId, assetId: asset.id, source, ...(at ? { createdAt: at } : {}) })));
   }
@@ -131,7 +115,6 @@ describeDb("evidence wedge metric route (PC-011 AC3)", () => {
     const issueId = await seedIssue(companyId, prefix);
     await link(companyId, issueId, 12, "bot", new Date("2026-09-05T10:00:00.000Z"));
     await attach(companyId, issueId, 8, "manual", new Date("2026-09-06T10:00:00.000Z"));
-
     const res = await request(appFor(db, boardActor(companyId))).get(path(companyId)).query({ from: from.toISOString(), to: to.toISOString() });
     expect(res.status).toBe(200);
     const expected = [{ groupBy: "company", groupKey: companyId, botCount: 12, manualCount: 8, systemCount: 0, otherCount: 0, sampleSize: 20, ratio: 0.6, band: "iterate" }];

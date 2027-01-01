@@ -338,6 +338,13 @@ describe("openapi routes", () => {
     expect(spec.paths["/api/invites/{token}/accept"].post.responses["202"]).toBeDefined();
     expect(spec.paths["/api/board-api-keys"].post.responses["201"]).toBeDefined();
     expect(spec.paths["/api/companies/import"].post.responses["202"]).toBeDefined();
+    // The wedge-metric route calls assertBoard and answers an array of metric rows.
+    const wedge = spec.paths["/api/companies/{companyId}/evidence/wedge-metric"].get;
+    expect(wedge.security).toEqual([{ BoardSessionAuth: [] }, { BoardApiKeyAuth: [] }]);
+    expect(wedge["x-paperclip-authorization"]).toEqual({ actor: "board" });
+    const wedgeSchema = wedge.responses["200"].content["application/json"].schema;
+    expect(wedgeSchema).toMatchObject({ type: "array", items: { type: "object", required: ["groupBy", "groupKey", "botCount", "manualCount", "systemCount", "otherCount", "sampleSize", "ratio", "band"] } });
+    expect(wedgeSchema.items.properties).toMatchObject({ groupBy: { type: "string" }, botCount: { type: "number" }, ratio: { type: "number", nullable: true }, band: { type: "string" } });
   });
 
   it("publishes the Claude browser-code grammar and strict setup-token response shapes", () => {

@@ -93,7 +93,7 @@ outage is **what to exclude from the measurement window**.
   - `exclude=<start>/<end>` is one logged downtime window, both ends **inclusive**; repeat
     the parameter once per window. A filing act inside any `exclude` window is in no count
     and in no sample size, and the band is still called on the three remaining counts, so
-    an excluded window can only shrink n — it never raises the ratio.
+    an excluded window cannot increase n — the ratio itself can move either way.
   - The answer is the metric rows: `botCount`, `manualCount`, `systemCount`, `otherCount`,
     `sampleSize`, `ratio`, and the `band` from `callEvidenceWedgeBand`. **Never re-derive
     the band or the n≥15 floor by hand**; that function is the band call, and it is what
