@@ -81,6 +81,9 @@ remote code execution as the gateway user. Treat it like an SSH key.
 6. **Containers on the same host.** A container cannot reach a loopback-only listener through
    `host.docker.internal`. Point `HERMES_API_BASE_URL` at the tailnet HTTPS URL. Do not use the
    `hermes_gateway` insecure-HTTP escape hatch with real credentials.
+7. **Know the run key.** With `paperclipApiUrl` set, each run sends a temporary Paperclip key to Hermes. The key
+   has the rights of that agent and stops when the run ends. A person with access to the same Hermes terminal
+   can read and use it during the run.
 
 ### Verify
 
