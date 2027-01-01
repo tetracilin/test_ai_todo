@@ -214,6 +214,16 @@ jobs:
           # GitHub Environment; unset means no domain limit and only admins create companies.
           PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS: ${{ vars.SIGN_UP_EMAIL_DOMAINS || '' }}
           PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION: ${{ vars.ALLOW_MEMBER_COMPANY_CREATION || 'false' }}
+          # Shared sign-up code and proof of the email address. The secret files are named only
+          # when switched on; a missing or empty one then stops the deploy or the start.
+          PAPERCLIP_SIGN_UP_CODE_ENABLED: ${{ vars.SIGN_UP_CODE_ENABLED || 'false' }}
+          SIGN_UP_CODE_FILE: ${{ vars.SIGN_UP_CODE_ENABLED == 'true' && format('{0}/sign_up_code', env.SECRETS_DIR) || '/dev/null' }}
+          PAPERCLIP_AUTH_EMAIL_PROOF_SINCE: ${{ vars.EMAIL_PROOF_SINCE || '' }}
+          SMTP_PASSWORD_FILE: ${{ vars.EMAIL_PROOF_SINCE != '' && format('{0}/smtp_password', env.SECRETS_DIR) || '/dev/null' }}
+          PAPERCLIP_SMTP_HOST: ${{ vars.SMTP_HOST || '' }}
+          PAPERCLIP_SMTP_PORT: ${{ vars.SMTP_PORT || '465' }}
+          PAPERCLIP_SMTP_USER: ${{ vars.SMTP_USER || '' }}
+          PAPERCLIP_SMTP_FROM: ${{ vars.SMTP_FROM || '' }}
           # Word and Excel editor. Turn it on with the variable OFFICE_EDITOR_ENABLED=true on the
           # `staging` GitHub Environment, after deploy/office/compose.yaml runs on the host.
           PAPERCLIP_WOPI_STAGING_ENABLED: ${{ vars.OFFICE_EDITOR_ENABLED || 'false' }}
