@@ -3,8 +3,9 @@
 // them in the merged pull request. Used by the `changes` job of .github/workflows/t3-ci.yml.
 //
 // A green required check is not enough: `server-tests` is green without running a single
-// test when the pull request changed no server path, and `build` is skipped for docs. So a
-// group counts only when its own jobs ran and succeeded. Any doubt means "not tested".
+// test when the pull request changed no server path, `unit` is green without the unit jobs
+// when it changed only documentation, and `build` is skipped for docs. So a group
+// counts only when its own jobs ran and succeeded. Any doubt means "not tested".
 //
 // stdin: {"tree": "<sha>", "headTree": "<sha>", "checkRuns": [{"name", "conclusion", "appId"}]}
 // stdout: unit_tested=, build_tested= and server_tested= lines for $GITHUB_OUTPUT.
@@ -24,7 +25,7 @@ export function alreadyTested({ tree, headTree, checkRuns } = {}) {
     return found.length > 0 && found.every((run) => run.conclusion === "success");
   };
   return {
-    unit: passed((name) => name === "unit"),
+    unit: ["unit", "unit-core", "unit-ui"].every((job) => passed((name) => name === job)),
     build: passed((name) => name === "build"),
     server: passed((name) => name === "server-tests") && passed((name) => name.startsWith(SHARD_PREFIX)),
   };
