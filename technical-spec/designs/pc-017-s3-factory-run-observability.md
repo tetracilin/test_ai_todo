@@ -1,6 +1,6 @@
 # Design: PC-017 S3 — factory runs in the run view
 
-Repo: tetracilin/test_ai_todo · Story: `backlog.md` PC-017 AC 6 · Status: PROPOSED (owner review)
+Repo: tetracilin/test_ai_todo · Story: `backlog.md` PC-017 AC 6 · Status: ACCEPTED 2027-01-01 (owner accepted defaults D1–D3)
 Written 2027-01-01 on `beta` 2abc35595. Facts below were read on KVM8 the same day.
 
 ## Problem
@@ -63,10 +63,11 @@ volume outgrows Paperclip (PC-017 open question b).
    Issue's run ledger; otherwise `prRef` and `branch` are shown as text.
 5. **Limits.** Reject bodies over 8 MB; truncate a single tool output over 256 kB and keep
    its full size in the entry (the existing "Show all" note reads it).
-6. **Redaction stays.** The run API still applies `redactForRun`; the importer scrubs first
-   (below), so there are two layers.
+6. **Redaction stays.** The endpoint scrubs with `redactDiagnosticText` and
+   `redactHomePathUserSegments` on import, and the run API still applies `redactForRun` on
+   read; the importer scrubs first (below), so there are three layers.
 
-### KVM8 side (`/root/factory/kit/scripts/factory/import-runs.mjs`)
+### KVM8 side (`scripts/factory/import-runs.py`, run from the kit on KVM8)
 
 1. **Hermes workers.** Every 10 minutes (systemd timer): read kanban runs ended since the
    last cursor that have `owner_admitted`; open the profile `state.db` read-only; map
@@ -78,14 +79,15 @@ volume outgrows Paperclip (PC-017 open question b).
    artifact is readable only by repo members). The importer downloads it with `gh`, converts
    it, and deletes nothing. This is a workflow change, so it is its own PR on `develop`
    (the reviewer file is read from `develop`).
-3. **claude-coder / claude-designer.** Switch `--output-format json` to `stream-json`
-   (same flags otherwise) so tool calls are recorded; the importer reads `stream.jsonl`.
+3. **claude-coder / claude-designer.** These scripts live in `/root/factory`, outside the
+   repo; the operator switches `--output-format json` to `stream-json --verbose`
+   (same flags otherwise, `result.json` still written) so tool calls are recorded; the importer reads `stream.jsonl`.
 4. **Desktop loop (later).** The desktop pushes its run JSONL to KVM8 over the existing
    `kvm8-ops` mailbox; the importer reads them from there. Not in the first slice.
-5. **Scrub before send.** Reuse `redactCommandText` / `redactDiagnosticText` and
-   `redactHomePathUserSegments` (`packages/adapter-utils`) plus the secret-shaped patterns
-   above and the values of KVM8 secrets the factory knows (`/root/factory/*.env` names only
-   read at run time, never logged). A test feeds the 18 known hits (as fixtures with fake
+5. **Scrub before send.** The importer is Python (like `card-sync.py`, sqlite3 in the
+   standard library), so it carries its own patterns: GitHub tokens, `sk-` style keys, AWS
+   keys, private-key blocks, `Bearer` values, `KEY=`/`TOKEN=`/`SECRET=` assignments, and
+   home-path user segments. Nothing is logged unscrubbed. A test feeds the 18 known hits (as fixtures with fake
    values of the same shape) and asserts none survive.
 6. **Cursor and failures.** Cursor file `/root/factory/import-runs.cursor`; a failed post is
    retried next tick and listed in the factory daily report; the importer never blocks
@@ -93,24 +95,23 @@ volume outgrows Paperclip (PC-017 open question b).
 
 ## Slices
 
-| Slice | Content | Size |
+| Slice | Content | Issue |
 |---|---|---|
-| S3a | Paperclip: `factory_import` adapter, import endpoint, UI parser, tests (idempotency, limits, redaction, Issue link) | one PR |
-| S3b | KVM8 importer for Hermes workers + scrubber + timer | one PR (kit) |
-| S3c | Reviewer/triage `execution_file` artifact + importer support | one PR on `develop` |
-| S3d | claude-coder / claude-designer `stream-json` + importer support | one small change |
-| S3e | Desktop loop via mailbox | later |
+| S3a | Paperclip: `factory_import` adapter, import endpoint, server-side scrub, UI parser, tests | #429 (`agent-ready`) |
+| S3b | KVM8 importer for Hermes workers + scrubber + tests; operator adds the timer | #430 (after #429) |
+| S3c | Reviewer/triage transcript artifact (separate `ci` PR on `develop`, human review) + importer | #431 (`ci`, `needs-human`) |
+| S3d | claude-coder / claude-designer `stream-json` (operator) + importer | #432 (after #430) |
+| S3e | Desktop loop via `kvm8-ops` mailbox | #433 (later) |
 
 S3a lands first; S3b gives most of the value (builders are where "why did it do that"
 questions come from).
 
-## Decisions for the owner
+## Owner decisions (2027-01-01: defaults accepted)
 
-- **D1 — which Paperclip instance and company holds factory runs.** Default: a company
-  "T3 Factory" on the instance the owner uses daily, visible to the owner only.
-- **D2 — retention.** Default: 30 days of imported transcripts, then keep the run row and
-  usage only.
-- **D3 — reviewer artifact.** Default: yes, 7-day artifact of the review transcript.
+- **D1 — instance and company.** A company "T3 Factory" on the instance the owner uses
+  daily, visible to the owner only.
+- **D2 — retention.** 30 days of imported transcripts, then keep the run row and usage only.
+- **D3 — reviewer artifact.** Yes, a 7-day artifact of the review and triage transcripts.
 
 ## Not in scope
 
