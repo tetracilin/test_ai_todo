@@ -94,6 +94,9 @@ export function IssueScheduleRow({ companyId, issueId, canWrite }: IssueSchedule
 
   if (!companyId) return null;
 
+  // Save and Remove must never be in flight together: a late PUT would bring back a removed slot.
+  const busy = save.isPending || clear.isPending;
+
   const openEditor = () => {
     setError(null);
     if (validStart && slotEnd) {
@@ -108,6 +111,7 @@ export function IssueScheduleRow({ companyId, issueId, canWrite }: IssueSchedule
   };
 
   const handleSave = () => {
+    if (busy) return;
     const start = startInput ? new Date(startInput) : null;
     const end = endInput ? new Date(endInput) : null;
     if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
@@ -152,10 +156,10 @@ export function IssueScheduleRow({ companyId, issueId, canWrite }: IssueSchedule
             <span className="text-sm text-muted-foreground">No schedule</span>
           )}
           {canWrite ? (
-            <Button type="button" variant="outline" size="xs" onClick={openEditor}>Schedule</Button>
+            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={openEditor}>Schedule</Button>
           ) : null}
           {canWrite && slotText ? (
-            <Button type="button" variant="ghost" size="xs" disabled={clear.isPending} onClick={() => clear.mutate()}>
+            <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => { if (!busy) clear.mutate(); }}>
               Remove
             </Button>
           ) : null}
@@ -183,7 +187,7 @@ export function IssueScheduleRow({ companyId, issueId, canWrite }: IssueSchedule
                 onChange={(event) => setEndInput(event.target.value)}
               />
             </label>
-            <Button type="button" size="xs" disabled={save.isPending} onClick={handleSave}>Save</Button>
+            <Button type="button" size="xs" disabled={busy} onClick={handleSave}>Save</Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => { setEditing(false); setError(null); }}>
               Cancel
             </Button>

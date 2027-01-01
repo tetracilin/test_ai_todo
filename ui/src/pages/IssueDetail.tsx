@@ -3604,6 +3604,7 @@ export function IssueDetail() {
     );
     return () => closePanel();
   }, [
+    boardAccess,
     closePanel,
     handleIssuePropertiesUpdate,
     issuePanelKey,
