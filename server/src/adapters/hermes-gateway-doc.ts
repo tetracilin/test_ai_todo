@@ -9,7 +9,7 @@ Use when:
 
 Don't use when:
 - Paperclip should start the Hermes CLI directly on the same host. Use the built-in hermes_local adapter for that flow.
-- Hermes is the process calling Paperclip APIs after claiming its key. That is Hermes-originated Paperclip API usage, not the gateway adapter transport.
+- Hermes is the process that starts Paperclip API calls outside a Paperclip run, with its claimed key. That is Hermes-originated Paperclip API usage, not the gateway adapter transport.
 
 Runtime distinction:
 - hermes_local: Paperclip starts Hermes on the Paperclip host through the built-in local adapter.
@@ -40,7 +40,7 @@ Join request minimum:
 Core fields:
 - agentDefaultsPayload.apiBaseUrl (string, required): Base URL for the Hermes API server as reachable from the Paperclip server. A default dashboard root or chat URL such as http://127.0.0.1:9119 or http://127.0.0.1:9119/chat is accepted and maps to http://127.0.0.1:9119/api.
 - agentDefaultsPayload.apiKey (string, required unless the adapter package documents another auth field): Hermes API server key matching API_SERVER_KEY. This is the Hermes gateway key, not the claimed Paperclip API key.
-- agentDefaultsPayload.paperclipApiUrl (string, strongly recommended): Paperclip base URL as reachable from Hermes for invite, claim, skill bootstrap, and later Paperclip API calls.
+- agentDefaultsPayload.paperclipApiUrl (string, strongly recommended): Paperclip base URL as reachable from Hermes for invite, claim, skill bootstrap, and later Paperclip API calls. When it is set, every run gets a temporary Paperclip key in its instructions; the key works only for this agent and stops when the run ends. Without it, the run gets no key.
 - agentDefaultsPayload.timeoutSec or timeoutMs (number, optional): Runtime request timeout when supported by the installed Hermes gateway adapter.
 
 Network examples:

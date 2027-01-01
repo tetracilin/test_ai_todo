@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agents } from "./agents.js";
 import { companies } from "./companies.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
@@ -13,6 +13,7 @@ export const issueWatchdogs = pgTable(
     issueId: uuid("issue_id").notNull().references(() => issues.id, { onDelete: "cascade" }),
     watchdogAgentId: uuid("watchdog_agent_id").notNull().references(() => agents.id),
     instructions: text("instructions"),
+    mode: text("mode").notNull().default("act"),
     status: text("status").notNull().default("active"),
     watchdogIssueId: uuid("watchdog_issue_id").references(() => issues.id, { onDelete: "set null" }),
     lastObservedFingerprint: text("last_observed_fingerprint"),
@@ -38,5 +39,6 @@ export const issueWatchdogs = pgTable(
     companyWatchdogIssueIdx: uniqueIndex("issue_watchdogs_company_watchdog_issue_uq")
       .on(table.companyId, table.watchdogIssueId)
       .where(sql`${table.watchdogIssueId} is not null`),
+    modeCheck: check("issue_watchdogs_mode_check", sql`${table.mode} in ('act', 'suggest')`),
   }),
 );

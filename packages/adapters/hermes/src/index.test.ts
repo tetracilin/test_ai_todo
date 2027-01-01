@@ -36,6 +36,8 @@ test("root package export keeps explicit local and gateway adapter factories", (
   expect(gatewayAdapter.type).toBe("hermes_gateway");
   expect(hermesGatewayType).toBe("hermes_gateway");
   expect(gatewayAdapter.supportsLocalAgentJwt).toBe(false);
+  expect(typeof gatewayAdapter.resolveRunBoundAgentJwt).toBe("function");
+  expect(localAdapter.resolveRunBoundAgentJwt).toBeUndefined();
   expect(gatewayAdapter.supportsInstructionsBundle).toBe(false);
 });
 
