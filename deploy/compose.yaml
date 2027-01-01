@@ -40,6 +40,15 @@ services:
       PAPERCLIP_ALLOWED_HOSTNAMES: ${PAPERCLIP_ALLOWED_HOSTNAMES:-localhost,127.0.0.1}
       # Comma-separated email domains that may create an account; empty = no limit.
       PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS: ${PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS:-}
+      # "true" asks for the shared code in the secret sign_up_code before an account is made.
+      PAPERCLIP_SIGN_UP_CODE_ENABLED: ${PAPERCLIP_SIGN_UP_CODE_ENABLED:-false}
+      # Accounts made at or after this UTC time must prove their email address; empty = off.
+      # Set it once and never move it forward. Needs the mail settings and smtp_password.
+      PAPERCLIP_AUTH_EMAIL_PROOF_SINCE: ${PAPERCLIP_AUTH_EMAIL_PROOF_SINCE:-}
+      PAPERCLIP_SMTP_HOST: ${PAPERCLIP_SMTP_HOST:-}
+      PAPERCLIP_SMTP_PORT: ${PAPERCLIP_SMTP_PORT:-465}
+      PAPERCLIP_SMTP_USER: ${PAPERCLIP_SMTP_USER:-}
+      PAPERCLIP_SMTP_FROM: ${PAPERCLIP_SMTP_FROM:-}
       # "true" lets every signed-in person create a company and own it.
       PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION: ${PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION:-false}
       PAPERCLIP_MIGRATION_AUTO_APPLY: "true"
@@ -74,6 +83,8 @@ services:
       - better_auth_secret
       - paperclip_artifacts_access_key
       - paperclip_artifacts_secret_key
+      - sign_up_code
+      - smtp_password
     volumes:
       - paperclip-data:/paperclip
       - ./paperclip-config.json:/etc/paperclip/config.json:ro
@@ -110,6 +121,11 @@ secrets:
     file: ${PAPERCLIP_ARTIFACTS_ACCESS_KEY_FILE:-./secrets/paperclip_artifacts_access_key}
   paperclip_artifacts_secret_key:
     file: ${PAPERCLIP_ARTIFACTS_SECRET_KEY_FILE:-./secrets/paperclip_artifacts_secret_key}
+  # Optional: /dev/null mounts an empty file, so an environment without them still starts.
+  sign_up_code:
+    file: ${SIGN_UP_CODE_FILE:-/dev/null}
+  smtp_password:
+    file: ${SMTP_PASSWORD_FILE:-/dev/null}
 
 volumes:
   postgres-data:

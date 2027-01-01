@@ -44,6 +44,23 @@ materialize_storage_secret() {
 materialize_storage_secret paperclip_artifacts_access_key
 materialize_storage_secret paperclip_artifacts_secret_key
 
+# Optional sign-up secrets. Each one is used only when its switch is on; then an unreadable or
+# empty file stops the start, because going on would open sign-up without the check.
+materialize_sign_up_secret() {
+  [ -s "/run/secrets/$1" ] || {
+    printf '%s\n' "sign-up secret $1 is switched on but missing or empty" >&2
+    exit 1
+  }
+  materialize_storage_secret "$1"
+  export "$2=${PAPERCLIP_SECRETS_DIR:-/run/paperclip-storage-secrets}/$1"
+}
+if [ "${PAPERCLIP_SIGN_UP_CODE_ENABLED:-false}" = "true" ]; then
+  materialize_sign_up_secret sign_up_code PAPERCLIP_AUTH_SIGN_UP_CODE_FILE
+fi
+if [ -n "${PAPERCLIP_AUTH_EMAIL_PROOF_SINCE:-}" ]; then
+  materialize_sign_up_secret smtp_password PAPERCLIP_SMTP_PASSWORD_FILE
+fi
+
 : "${POSTGRES_HOST:=db}"
 : "${POSTGRES_PORT:=5432}"
 : "${POSTGRES_USER:=paperclip}"
