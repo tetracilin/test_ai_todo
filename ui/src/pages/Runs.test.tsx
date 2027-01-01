@@ -63,12 +63,21 @@ async function flushReact() {
   flushSync(() => {});
 }
 
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 describe("Runs page", () => {
   let container: HTMLDivElement;
+  let lastQueryClient: QueryClient;
 
   async function renderRuns() {
     const root = createRoot(container);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    lastQueryClient = queryClient;
     flushSync(() => {
       root.render(<QueryClientProvider client={queryClient}><Runs /></QueryClientProvider>);
     });
@@ -130,6 +139,64 @@ describe("Runs page", () => {
     expect(routerMock.search.get("status")).toBeNull();
     expect(apiMocks.heartbeatList).toHaveBeenLastCalledWith("company-1", "agent-1", 100, { status: ["failed", "timed_out"] });
     expect(statusSelect.disabled).toBe(true);
+    flushSync(() => root.unmount());
+  });
+  it("keeps the task and dates in the address and sends local-day ISO times with a cache key that includes them", async () => {
+    const root = await renderRuns();
+    const taskSelect = container.querySelector('select[aria-label="Filter by task"]') as HTMLSelectElement;
+    const fromInput = container.querySelector('input[aria-label="Filter from date"]') as HTMLInputElement;
+    const toInput = container.querySelector('input[aria-label="Filter to date"]') as HTMLInputElement;
+    expect(taskSelect.textContent).toContain("PAP-7 Fix the thing");
+
+    taskSelect.value = "issue-1";
+    flushSync(() => taskSelect.dispatchEvent(new Event("change", { bubbles: true })));
+    flushSync(() => setInputValue(fromInput, "2026-12-29"));
+    flushSync(() => setInputValue(toInput, "2026-12-30"));
+    await flushReact();
+
+    expect(routerMock.search.get("issueId")).toBe("issue-1");
+    expect(routerMock.search.get("from")).toBe("2026-12-29");
+    expect(routerMock.search.get("to")).toBe("2026-12-30");
+    // Full ISO times in the viewer's own time zone, never a bare date.
+    const fromIso = new Date(2026, 11, 29, 0, 0, 0, 0).toISOString();
+    const toIso = new Date(2026, 11, 30, 23, 59, 59, 999).toISOString();
+    expect(apiMocks.heartbeatList).toHaveBeenLastCalledWith("company-1", undefined, 100, {
+      issueId: "issue-1",
+      from: fromIso,
+      to: toIso,
+    });
+    const cacheKeys = lastQueryClient.getQueryCache().getAll().map((query) => JSON.stringify(query.queryKey));
+    expect(cacheKeys.some((key) => key.includes(fromIso) && key.includes(toIso) && key.includes('"issue-1"'))).toBe(true);
+    flushSync(() => root.unmount());
+  });
+  it("reads the task and dates back from the address", async () => {
+    routerMock.search = new URLSearchParams("issueId=issue-1&from=2026-12-29&to=2026-12-30");
+    const root = await renderRuns();
+    expect((container.querySelector('select[aria-label="Filter by task"]') as HTMLSelectElement).value).toBe("issue-1");
+    expect((container.querySelector('input[aria-label="Filter from date"]') as HTMLInputElement).value).toBe("2026-12-29");
+    expect((container.querySelector('input[aria-label="Filter to date"]') as HTMLInputElement).value).toBe("2026-12-30");
+    expect(apiMocks.heartbeatList).toHaveBeenCalledWith("company-1", undefined, 100, {
+      issueId: "issue-1",
+      from: new Date(2026, 11, 29, 0, 0, 0, 0).toISOString(),
+      to: new Date(2026, 11, 30, 23, 59, 59, 999).toISOString(),
+    });
+    flushSync(() => root.unmount());
+  });
+  it("refuses a To date before the From date without sending a request", async () => {
+    routerMock.search = new URLSearchParams("from=2026-12-30&to=2026-12-29");
+    const root = await renderRuns();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("The To date is before the From date.");
+    expect(apiMocks.heartbeatList).not.toHaveBeenCalled();
+    expect(container.querySelector("ul")).toBeNull();
+    flushSync(() => root.unmount());
+  });
+  it("says no runs match when a task or date filter matches nothing", async () => {
+    apiMocks.heartbeatList.mockResolvedValue([]);
+    routerMock.search = new URLSearchParams("issueId=issue-1");
+    const root = await renderRuns();
+    expect(container.textContent).toContain("No runs found");
+    expect(container.textContent).toContain("No runs match these filters.");
     flushSync(() => root.unmount());
   });
   it("shows the empty state when there are no runs", async () => {

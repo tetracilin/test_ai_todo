@@ -153,6 +153,7 @@ function createActiveRun(overrides: Partial<ActiveRunForIssue> = {}): ActiveRunF
 function renderLedger(props: Partial<ComponentProps<typeof IssueRunLedgerContent>> = {}) {
   render(
     <IssueRunLedgerContent
+      issueId={props.issueId ?? "issue-1"}
       runs={props.runs ?? []}
       liveRuns={props.liveRuns}
       activeRun={props.activeRun}
@@ -542,6 +543,14 @@ describe("IssueRunLedger", () => {
     expect(chip).not.toBeNull();
     expect(chip?.textContent).toContain("on behalf of");
     expect(chip?.textContent).toContain("Ada Lovelace");
+  });
+
+  it("links to the runs page filtered by this task", () => {
+    renderLedger({ issueId: "issue-42" });
+
+    const link = [...container.querySelectorAll("a")].find((node) => node.textContent?.trim() === "All runs");
+    expect(link).not.toBeUndefined();
+    expect(link?.getAttribute("href")).toBe("/runs?issueId=issue-42");
   });
 
   it("omits the on-behalf-of chip when the run has no responsible user", () => {

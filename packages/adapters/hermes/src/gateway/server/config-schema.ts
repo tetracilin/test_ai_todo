@@ -57,7 +57,7 @@ export function getConfigSchema(): AdapterConfigSchema {
         key: "paperclipApiUrl",
         label: "Paperclip API URL",
         type: "text",
-        hint: "Optional Paperclip API URL reachable by the remote Hermes host. This is not a credential.",
+        hint: "Paperclip API URL reachable by the remote Hermes host. When set, each run gets a temporary Paperclip key that ends with the run.",
       },
       {
         key: "headers",
