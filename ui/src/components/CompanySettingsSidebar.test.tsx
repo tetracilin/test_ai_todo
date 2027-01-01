@@ -147,6 +147,7 @@ describe("CompanySettingsSidebar", () => {
     expect(container.textContent).toContain("Members");
     expect(container.textContent).toContain("Invites");
     expect(container.textContent).toContain("Secrets");
+    expect(container.textContent).toContain("AI accounts");
     expect(container.textContent).toContain("Access");
     expect(container.textContent).toContain("Heartbeats");
     expect(container.textContent).not.toContain("Tools & Access");
@@ -210,6 +211,13 @@ describe("CompanySettingsSidebar", () => {
       expect.objectContaining({
         to: "/company/settings/secrets",
         label: "Secrets",
+        end: true,
+      }),
+    );
+    expect(sidebarNavItemMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/company/settings/ai-accounts",
+        label: "AI accounts",
         end: true,
       }),
     );
