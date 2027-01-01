@@ -1,5 +1,5 @@
 {
-  "id": "d644553f-0fb3-4090-9a83-c2f02e184210",
+  "id": "665de764-52b0-4010-9111-63366d72284f",
   "prevId": "5b52220d-a9c1-404e-9dac-4111784f76b3",
   "version": "7",
   "dialect": "postgresql",
@@ -1946,198 +1946,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.ai_account_states": {
-      "name": "ai_account_states",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "secret_id": {
-          "name": "secret_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "managed_home_key": {
-          "name": "managed_home_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "provider_key": {
-          "name": "provider_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth_type": {
-          "name": "auth_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "base_url": {
-          "name": "base_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason_code": {
-          "name": "reason_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checked_version": {
-          "name": "checked_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_checked_at": {
-          "name": "last_checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "ai_account_states_company_idx": {
-          "name": "ai_account_states_company_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "ai_account_states_secret_uq": {
-          "name": "ai_account_states_secret_uq",
-          "columns": [
-            {
-              "expression": "secret_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "ai_account_states_company_home_uq": {
-          "name": "ai_account_states_company_home_uq",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "managed_home_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "ai_account_states_company_id_companies_id_fk": {
-          "name": "ai_account_states_company_id_companies_id_fk",
-          "tableFrom": "ai_account_states",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "ai_account_states_secret_id_company_secrets_id_fk": {
-          "name": "ai_account_states_secret_id_company_secrets_id_fk",
-          "tableFrom": "ai_account_states",
-          "tableTo": "company_secrets",
-          "columnsFrom": [
-            "secret_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "ai_account_states_auth_type_check": {
-          "name": "ai_account_states_auth_type_check",
-          "value": "\"ai_account_states\".\"auth_type\" in ('cli_login', 'api_key', 'custom_endpoint')"
-        },
-        "ai_account_states_state_check": {
-          "name": "ai_account_states_state_check",
-          "value": "\"ai_account_states\".\"state\" in ('works', 'login_refused', 'limit_reached', 'not_reachable')"
-        },
-        "ai_account_states_subject_check": {
-          "name": "ai_account_states_subject_check",
-          "value": "(\"ai_account_states\".\"secret_id\" is null) <> (\"ai_account_states\".\"managed_home_key\" is null)"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.approval_comments": {
@@ -25443,6 +25251,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'act'"
+        },
         "status": {
           "name": "status",
           "type": "text",
@@ -25746,7 +25561,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "issue_watchdogs_mode_check": {
+          "name": "issue_watchdogs_mode_check",
+          "value": "\"issue_watchdogs\".\"mode\" in ('act', 'suggest')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.issue_work_products": {
@@ -42940,6 +42760,221 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.watchdog_suggestions": {
+      "name": "watchdog_suggestions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "watchdog_id": {
+          "name": "watchdog_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "watched_leaf_issue_id": {
+          "name": "watched_leaf_issue_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "judge_kind": {
+          "name": "judge_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "judge_meta": {
+          "name": "judge_meta",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "marked_by_user_id": {
+          "name": "marked_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "marked_at": {
+          "name": "marked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "watchdog_suggestions_company_status_idx": {
+          "name": "watchdog_suggestions_company_status_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "watchdog_suggestions_watchdog_idx": {
+          "name": "watchdog_suggestions_watchdog_idx",
+          "columns": [
+            {
+              "expression": "watchdog_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "watchdog_suggestions_company_id_companies_id_fk": {
+          "name": "watchdog_suggestions_company_id_companies_id_fk",
+          "tableFrom": "watchdog_suggestions",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "watchdog_suggestions_watchdog_id_issue_watchdogs_id_fk": {
+          "name": "watchdog_suggestions_watchdog_id_issue_watchdogs_id_fk",
+          "tableFrom": "watchdog_suggestions",
+          "tableTo": "issue_watchdogs",
+          "columnsFrom": [
+            "watchdog_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "watchdog_suggestions_issue_id_issues_id_fk": {
+          "name": "watchdog_suggestions_issue_id_issues_id_fk",
+          "tableFrom": "watchdog_suggestions",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "watchdog_suggestions_watched_leaf_issue_id_issues_id_fk": {
+          "name": "watchdog_suggestions_watched_leaf_issue_id_issues_id_fk",
+          "tableFrom": "watchdog_suggestions",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "watched_leaf_issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "watchdog_suggestions_action_check": {
+          "name": "watchdog_suggestions_action_check",
+          "value": "\"watchdog_suggestions\".\"action\" is null or \"watchdog_suggestions\".\"action\" in ('decide', 'commit_wip', 'correct_worker', 'close', 'force_close_partial')"
+        },
+        "watchdog_suggestions_confidence_check": {
+          "name": "watchdog_suggestions_confidence_check",
+          "value": "\"watchdog_suggestions\".\"confidence\" is null or (\"watchdog_suggestions\".\"confidence\" >= 0 and \"watchdog_suggestions\".\"confidence\" <= 1)"
+        },
+        "watchdog_suggestions_status_check": {
+          "name": "watchdog_suggestions_status_check",
+          "value": "\"watchdog_suggestions\".\"status\" in ('pending', 'accepted', 'rejected', 'judge_failed')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.workspace_operations": {
