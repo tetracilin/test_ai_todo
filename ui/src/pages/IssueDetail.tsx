@@ -3598,11 +3598,13 @@ export function IssueDetail() {
         checkingMonitorNow={checkIssueMonitorNow.isPending}
         documentDeepLink={documentDeepLink?.issueId === panelIssue.id ? documentDeepLink : null}
         canRequestPlan={canBoardWriteIssue(panelIssue.companyId, boardAccess)}
+        canWrite={canBoardWriteIssue(panelIssue.companyId, boardAccess)}
         onRequestPlan={() => updateIssue.mutate({ workMode: "planning" })}
       />
     );
     return () => closePanel();
   }, [
+    boardAccess,
     closePanel,
     handleIssuePropertiesUpdate,
     issuePanelKey,
@@ -5738,6 +5740,7 @@ export function IssueDetail() {
                 checkingMonitorNow={checkIssueMonitorNow.isPending}
                 documentDeepLink={documentDeepLink?.issueId === issue.id ? documentDeepLink : null}
                 canRequestPlan={canBoardWriteIssue(issue.companyId, boardAccess)}
+                canWrite={canBoardWriteIssue(issue.companyId, boardAccess)}
                 onRequestPlan={() => updateIssue.mutate({ workMode: "planning" })}
               />
             </div>
