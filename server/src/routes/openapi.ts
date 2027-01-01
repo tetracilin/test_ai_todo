@@ -1275,6 +1275,7 @@ registry.registerPath({
       features: z.object({
         companyDeletionEnabled: z.boolean(),
         memberCompanyCreationEnabled: z.literal(true).optional(),
+        officeEditorEnabled: z.literal(true).optional(),
       }).optional(),
       databaseBackup: z.object({
         enabled: z.boolean(),

@@ -173,6 +173,16 @@ describe("GET /health", () => {
     expect(await features("true", cloud)).toEqual({ companyDeletionEnabled: true });
   });
 
+  it("tells the board whether the Word and Excel editor is turned on", async () => {
+    const features = async (value?: string) =>
+      (await request(createApp(createHealthyDb(), testServerInfo, undefined, {
+        ...(value === undefined ? {} : { PAPERCLIP_WOPI_STAGING_ENABLED: value }),
+      })).get("/health")).body.features;
+    expect(await features("true")).toEqual({ companyDeletionEnabled: true, officeEditorEnabled: true });
+    expect(await features("false")).toEqual({ companyDeletionEnabled: true });
+    expect(await features()).toEqual({ companyDeletionEnabled: true });
+  });
+
   it("omits hiddenSettings entirely when nothing is hidden", async () => {
     const app = createApp(undefined, testServerInfo, undefined, {});
 
