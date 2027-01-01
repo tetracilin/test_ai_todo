@@ -137,6 +137,17 @@ describeDb("task estimate routes", () => {
     expect((await request(appFor(scopedActor)).post(path(company.id, issue.id)).send(range)).status).toBe(403);
   });
 
+  it("lets an operator save an estimate and the actual effort when the assignee agent is terminated", async () => {
+    const company = await seedCompany();
+    const [terminated] = await db.insert(agents).values({ companyId: company.id, name: "Former", role: "general", status: "terminated", adapterType: "codex_local" }).returning();
+    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Old work", assigneeAgentId: terminated!.id }).returning();
+    await enableEstimates();
+    await db.insert(companyMemberships).values({ companyId: company.id, principalType: "user", principalId: "board-user", status: "active", membershipRole: "operator" });
+    const app = appFor(boardActor(company.id));
+    expect((await request(app).post(path(company.id, issue!.id)).send(range)).status).toBe(201);
+    expect((await request(app).put(actualPath(company.id, issue!.id)).send({ humanMinutes: 480 })).status).toBe(200);
+  });
+
   it("logs every write as an activity and saves the effort actual", async () => {
     const company = await seedCompany();
     const issue = await seedIssue(company.id);

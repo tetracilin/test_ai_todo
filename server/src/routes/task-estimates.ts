@@ -85,9 +85,12 @@ export function taskEstimateRoutes(db: Db) {
   async function assertCanWrite(req: Request, companyId: string, issueId: string) {
     assertCompanyAccess(req, companyId);
     const issue = await loadIssueInCompany(companyId, issueId);
+    // Writes are authorized as an issue mutation, like the normal Issue routes: the
+    // existing assignee is not a new assignment target, so a terminated assignee
+    // does not block saving an estimate or the actual effort.
     const decision = await access.decide({
       actor: req.actor,
-      action: "tasks:assign",
+      action: "issue:mutate",
       resource: resourceForIssue(issue),
       scope: scopeForIssue(issue),
     });
