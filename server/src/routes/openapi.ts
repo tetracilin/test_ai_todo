@@ -4534,19 +4534,17 @@ registry.registerPath({
   path: "/api/companies/{companyId}/heartbeat-runs",
   tags: ["runs"],
   summary: "List heartbeat runs for a company",
+  description: "Returns heartbeat runs for a company. When updatedSince is provided, results are ordered by updatedAt ascending (oldest first) so that limit-based pagination is safe. Without updatedSince, results are ordered by createdAt descending (newest first).",
   request: {
     params: z.object({ companyId: z.string() }),
     query: z.object({
-      agentId: z.string().guid().optional(),
-      limit: z.coerce.number().int().min(1).max(1000).optional(),
-      summary: z.enum(["true", "1"]).optional(),
-      status: z.string().optional().describe("Comma-separated run statuses to include."),
-      issueId: z.string().guid().optional().describe("Only runs whose context snapshot names this issue."),
-      from: z.string().optional().describe("ISO 8601 date or datetime, inclusive lower bound on createdAt. A value without a time zone is read as UTC."),
-      to: z.string().optional().describe("ISO 8601 date or datetime, inclusive upper bound on createdAt. A value without a time zone is read as UTC."),
+      agentId: z.string().optional().describe("Filter runs by agent ID"),
+      limit: z.string().optional().describe("Maximum number of runs to return (1-1000, default 200)"),
+      summary: z.string().optional().describe("Return summary fields only (true/1 for summary mode)"),
+      updatedSince: z.string().optional().describe("ISO-8601 date to filter runs updated since this timestamp. When present, results are ordered by updatedAt ascending. Returns 400 if unparseable."),
     }),
   },
-  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 422: r.unprocessable },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized },
 });
 
 registry.registerPath({
