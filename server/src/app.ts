@@ -47,6 +47,7 @@ import { artifactRoutes } from "./routes/artifacts.js";
 import { wopiRoutes } from "./routes/wopi.js";
 import { issueTreeControlRoutes } from "./routes/issue-tree-control.js";
 import { schedulingRoutes } from "./routes/scheduling.js";
+import { taskEstimateRoutes } from "./routes/task-estimates.js";
 import { caseRoutes } from "./routes/cases.js";
 import { fileResourceRoutes } from "./routes/file-resources.js";
 import { routineRoutes } from "./routes/routines.js";
@@ -597,6 +598,7 @@ export async function createApp(
     api.use(wopiRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
   }
   api.use(schedulingRoutes(db));
+  api.use(taskEstimateRoutes(db));
   app.use(mcpGatewayProtocolRoutes(toolGateway));
   api.use(toolAccessRoutes(db, {
     deploymentMode: opts.deploymentMode,
