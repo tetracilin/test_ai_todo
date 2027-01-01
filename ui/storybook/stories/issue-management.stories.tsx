@@ -626,6 +626,7 @@ function ModelProfileBadgeLedger() {
   return (
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
       <IssueRunLedgerContent
+        issueId="issue-1"
         runs={modelProfileLedgerRuns}
         activeRun={null}
         liveRuns={[]}
@@ -667,6 +668,7 @@ function RunLedgerWithCostColumns() {
   return (
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <IssueRunLedgerContent
+        issueId="issue-1"
         runs={storybookIssueRuns}
         activeRun={null}
         liveRuns={[]}
