@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPANY_ARTIFACTS_MAX_LIMIT } from "@paperclipai/shared";
 import { DocumentPopoverPanel, type DocumentPanelRequest } from "./DocumentPopoverPanel";
+import { issuesApi } from "../api/issues";
 import { artifactTreePaths } from "./DocumentPanelFileTree";
 import { PanelProvider, usePanel } from "../context/PanelContext";
 
@@ -14,7 +15,7 @@ vi.mock("../api/artifacts", () => ({ artifactsApi: { list: mockList } }));
 // Word and Excel tabs open the Office editor, which lists the task's versioned files.
 vi.mock("../api/issues", () => {
   const doc = (id: string, key: string, title: string, body: string) => ({ id, key, title, format: "markdown", body, latestRevisionId: "r1" });
-  const api = { listArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }), listDocuments: vi.fn(async (issueId: string) => [issueId === "i2" ? doc("d2", "notes", "Other", "Other task body") : doc("d1", "plan", "Plan", "Plan body")]), getDocument: vi.fn(async (issueId: string, key: string) => (issueId === "i2" ? doc("d2", key, "Other", "Other task body") : doc("d1", key, "Plan", "Plan body"))) };
+  const api = { listArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }), uploadArtifact: vi.fn(), createArtifactEditorSession: vi.fn(), listDocuments: vi.fn(async (issueId: string) => [issueId === "i2" ? doc("d2", "notes", "Other", "Other task body") : doc("d1", "plan", "Plan", "Plan body")]), getDocument: vi.fn(async (issueId: string, key: string) => (issueId === "i2" ? doc("d2", key, "Other", "Other task body") : doc("d1", key, "Plan", "Plan body"))) };
   return { issuesApi: api };
 });
 
@@ -199,6 +200,28 @@ describe("DocumentPopoverPanel document requests", () => {
     await click('[data-testid="row-open"]');
     expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan", "Notes"]);
     expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
+  });
+  it("opens a Word or Excel attachment from its row in one tab, even when used twice", async () => {
+    mockList.mockResolvedValue({ artifacts: [], nextCursor: null });
+    const attachment = { id: "a1", originalFilename: "budget.xlsx", contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", contentPath: "/api/attachments/a1/content" };
+    const container = document.createElement("div"); document.body.appendChild(container);
+    function Harness() {
+      const [request, setRequest] = useState<DocumentPanelRequest | null>(null); const nonce = useRef(0);
+      return (<><button data-testid="row-edit" onClick={() => setRequest({ kind: "attachment", attachment, nonce: (nonce.current += 1) })}>Edit</button>
+        <DocumentPopoverPanel documentKey="plan" request={request} issue={{ id: "i1", identifier: "T-1", title: "Task" }} onClose={() => {}} companyId="c1" projectId="p1" /></>);
+    }
+    const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const click = async (selector: string) => { await act(async () => { (document.querySelector(selector) as HTMLElement).click(); }); await wait(); };
+    const tabs = () => [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
+    await act(async () => { createRoot(container).render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Harness /></QueryClientProvider>); });
+    await wait();
+    await click('[data-testid="row-edit"]');
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["budget.xlsx"]);
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Edit with OpenOffice");
+    expect(issuesApi.uploadArtifact).not.toHaveBeenCalled();
+    await click('[data-testid="row-edit"]');
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["budget.xlsx"]);
+    expect(issuesApi.uploadArtifact).not.toHaveBeenCalled();
   });
   it("opens a file tree document of another task through that task's documents API", async () => {
     mockList.mockResolvedValue({ artifacts: [{ id: "document:d2", title: "Notes", issue: { id: "i2", identifier: "T-2", title: "Other" } }], nextCursor: null });
