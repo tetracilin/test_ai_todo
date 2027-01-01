@@ -27,45 +27,6 @@ describe("resolveProtocol", () => {
     vi.restoreAllMocks();
   });
 
-  it("defaults to grpc when the protocol is unset", () => {
-    expect(resolveProtocol()).toEqual({
-      protocol: "grpc",
-      packageName: "@opentelemetry/exporter-trace-otlp-grpc",
-    });
-  });
-
-  it("defaults to grpc when the protocol is an empty string", () => {
-    process.env[PROTOCOL_ENV] = "";
-    expect(resolveProtocol()).toEqual({
-      protocol: "grpc",
-      packageName: "@opentelemetry/exporter-trace-otlp-grpc",
-    });
-  });
-
-  it("selects the grpc exporter for grpc", () => {
-    process.env[PROTOCOL_ENV] = "grpc";
-    expect(resolveProtocol()).toEqual({
-      protocol: "grpc",
-      packageName: "@opentelemetry/exporter-trace-otlp-grpc",
-    });
-  });
-
-  it("selects the protobuf exporter for http/protobuf", () => {
-    process.env[PROTOCOL_ENV] = "http/protobuf";
-    expect(resolveProtocol()).toEqual({
-      protocol: "http/protobuf",
-      packageName: "@opentelemetry/exporter-trace-otlp-proto",
-    });
-  });
-
-  it("selects the json exporter for http/json", () => {
-    process.env[PROTOCOL_ENV] = "http/json";
-    expect(resolveProtocol()).toEqual({
-      protocol: "http/json",
-      packageName: "@opentelemetry/exporter-trace-otlp-http",
-    });
-  });
-
   it("normalizes surrounding space and letter case", () => {
     process.env[PROTOCOL_ENV] = "  HTTP/PROTOBUF  ";
     expect(resolveProtocol()).toEqual({

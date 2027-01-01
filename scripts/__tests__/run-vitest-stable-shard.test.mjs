@@ -288,6 +288,62 @@ test("the runner's non-server project list is exactly vitest.config.ts minus ser
   assert.ok(configured.length > 0);
 });
 
+// Every test file must be run by something. Ninety files were not: two of those suites had
+// been failing for months, and the others looked like protection that did not exist.
+// A prefix below is a decision, not a to-do list. Add one only with the reason.
+const NOT_RUN_ON_PURPOSE = {
+  "packages/plugins/sandbox-providers/": "no sandbox provider is part of the deployed image",
+  "packages/plugins/paperclip-plugin-fake-sandbox/": "helper for the sandbox providers",
+  "packages/db/scripts/": "manual repair script",
+  "tests/perf/": "measuring tool without a limit",
+  "tests/release-smoke/": "needs a Docker instance, started by hand",
+  "tests/storybook-visual/": "no runner since the fork, see technical-spec/fork/ORIGIN.md",
+  "scripts/__tests__/storybook-visual-baseline.test.mjs": "same as tests/storybook-visual",
+  "scripts/__tests__/serve-storybook-static.test.mjs": "same as tests/storybook-visual",
+  "tests/e2e/multi-user": "own Playwright configs, started by hand",
+  "tests/e2e/hermes-gateway-fixture.test.mjs": "checks a fixture that the e2e run starts anyway",
+  "tests/e2e/smoke-lab-routine-classifier.test.mts": "started by hand",
+  "scripts/smoke/": "started by hand against a live Hermes",
+  "scripts/__tests__/provision-worktree-self-heal.test.mjs": "waits for a step in t3-ci.yml",
+  "scripts/__tests__/run-typecheck-build-gaps.test.mjs": "waits for a step in t3-ci.yml",
+  ".agents/skills/": "tools for contributors, not part of the product",
+};
+
+test("every test file in the repository is run by CI or is listed with a reason", () => {
+  const files = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: repoRoot, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$/.test(file));
+  assert.ok(files.length > 1000, `expected the whole suite, got ${files.length}`);
+
+  const configText = readFileSync(path.join(repoRoot, "vitest.config.ts"), "utf8");
+  const projects = [...configText.matchAll(/^\s+"([^"]+)",$/gm)].map((match) => `${match[1]}/`);
+  assert.ok(projects.includes("server/") && projects.includes("ui/"));
+
+  // A workflow names a script test directly or through a package.json script.
+  const workflows = ["t3-ci.yml", "t3-nightly.yml"]
+    .map((name) => readFileSync(path.join(repoRoot, ".github", "workflows", name), "utf8"))
+    .join("\n");
+  const { scripts } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  const commands = [
+    workflows,
+    ...Object.entries(scripts).filter(([name]) => workflows.includes(`pnpm ${name}`)).map(([, command]) => command),
+  ].join("\n");
+
+  const exceptions = Object.keys(NOT_RUN_ON_PURPOSE);
+  const orphans = files.filter(
+    (file) =>
+      !exceptions.some((prefix) => file.startsWith(prefix)) &&
+      !projects.some((project) => file.startsWith(project)) &&
+      !(file.startsWith("discord-bridge/") && workflows.includes("working-directory: discord-bridge")) &&
+      !/^tests\/e2e\/[^/]+\.spec\.ts$/.test(file) &&
+      !commands.includes(file),
+  );
+  assert.deepEqual(orphans, [], "no CI job runs these test files: add them to a vitest project or a workflow step, or delete them");
+
+  const unused = exceptions.filter((prefix) => !files.some((file) => file.startsWith(prefix)));
+  assert.deepEqual(unused, [], "remove exceptions that match no file");
+});
+
 // End-to-end: PAPERCLIP_VITEST_RUNNER_FAKE points the runner at a node script
 // standing in for `pnpm exec vitest`, so the real runner loop is exercised
 // without running any real tests. Works the same on Windows and Linux.

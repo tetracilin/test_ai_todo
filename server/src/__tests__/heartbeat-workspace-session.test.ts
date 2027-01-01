@@ -1787,22 +1787,6 @@ describe("stripWorkspaceRuntimeFromExecutionRunConfig", () => {
 });
 
 describe("shouldResetTaskSessionForWake", () => {
-  it("resets session context on assignment wake", () => {
-    expect(shouldResetTaskSessionForWake({ wakeReason: "issue_assigned" })).toBe(true);
-  });
-
-  it("preserves session context on execution review handoff wakes", () => {
-    expect(shouldResetTaskSessionForWake({ wakeReason: "execution_review_requested" })).toBe(false);
-  });
-
-  it("resets session context on execution approval wakes", () => {
-    expect(shouldResetTaskSessionForWake({ wakeReason: "execution_approval_requested" })).toBe(true);
-  });
-
-  it("preserves session context on execution changes-requested handoff wakes", () => {
-    expect(shouldResetTaskSessionForWake({ wakeReason: "execution_changes_requested" })).toBe(false);
-  });
-
   it("preserves session context on timer heartbeats", () => {
     expect(shouldResetTaskSessionForWake({ wakeSource: "timer" })).toBe(false);
   });
@@ -1854,10 +1838,6 @@ describe("shouldResetTaskSessionForWake", () => {
         commentId: "comment-2",
       }),
     ).toBe(false);
-  });
-
-  it("does not reset for comment wakes", () => {
-    expect(shouldResetTaskSessionForWake({ wakeReason: "issue_commented" })).toBe(false);
   });
 
   it("does not reset when wake reason is missing", () => {

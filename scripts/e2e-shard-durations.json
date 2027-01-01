@@ -3,7 +3,6 @@
   "unit": "ms",
   "durations": {
     "tests/e2e/app-not-connected.spec.ts": 26750,
-    "tests/e2e/application-delete-screenshot.spec.ts": 6750,
     "tests/e2e/applications-crud.spec.ts": 16100,
     "tests/e2e/apps-dark-mode-shots.spec.ts": 18000,
     "tests/e2e/apps-prosumer-mcp-flow.spec.ts": 16800,
