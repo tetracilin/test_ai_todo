@@ -75,6 +75,47 @@ describe("redactSensitive", () => {
     expect(redactSensitive(undefined)).toBe(undefined);
   });
 
+  it("masks plain strings and value fields inside an env map", () => {
+    const out = redactSensitive({
+      adapterConfig: {
+        env: {
+          PLAIN_TOKEN: "env-plain-marker-1",
+          PLAIN_ENTRY: { type: "plain", value: "env-object-marker-2" },
+          SECRET_REF: {
+            type: "secret_ref",
+            secretId: "11111111-1111-4111-8111-111111111111",
+            version: "latest",
+          },
+        },
+      },
+    }) as { adapterConfig: { env: Record<string, unknown> } };
+
+    const env = out.adapterConfig.env;
+    expect(env.PLAIN_TOKEN).toBe("[REDACTED]");
+    expect(env.PLAIN_ENTRY).toEqual({ type: "plain", value: "[REDACTED]" });
+    expect(env.SECRET_REF).toEqual({
+      type: "secret_ref",
+      secretId: "11111111-1111-4111-8111-111111111111",
+      version: "latest",
+    });
+  });
+
+  it("masks plain strings in an envVars map", () => {
+    const out = redactSensitive({
+      envVars: { API_TOKEN: "envvars-marker-3", FEATURE_FLAG: "on" },
+    }) as { envVars: Record<string, unknown> };
+
+    expect(out.envVars.API_TOKEN).toBe("[REDACTED]");
+    expect(out.envVars.FEATURE_FLAG).toBe("[REDACTED]");
+  });
+
+  it("keeps a value field outside an env map readable", () => {
+    const out = redactSensitive({ value: "diagnostic-marker-4", label: "kept" }) as Record<string, unknown>;
+
+    expect(out.value).toBe("diagnostic-marker-4");
+    expect(out.label).toBe("kept");
+  });
+
   it("caps recursion depth so cycles do not pin the logger", () => {
     const cycle: Record<string, unknown> = { name: "root" };
     cycle.self = cycle;

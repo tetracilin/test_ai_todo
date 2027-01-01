@@ -24,6 +24,8 @@ export function AuthPage() {
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
   const [needsEmailCode, setNeedsEmailCode] = useState(false);
+  // The server can ask for the code when the health request failed and the field was not shown.
+  const [serverAskedForCode, setServerAskedForCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorId = "auth-error";
 
@@ -42,7 +44,7 @@ export function AuthPage() {
     queryFn: () => healthApi.get(),
     retry: false,
   });
-  const needsSignUpCode = mode === "sign_up" && health?.signUpCodeRequired === true;
+  const needsSignUpCode = mode === "sign_up" && (health?.signUpCodeRequired === true || serverAskedForCode);
 
   useEffect(() => {
     if (session) {
@@ -78,6 +80,7 @@ export function AuthPage() {
       setNeedsEmailCode(true);
     },
     onError: (err) => {
+      if ((err as { code?: unknown }).code === "SIGN_UP_CODE_REQUIRED") setServerAskedForCode(true);
       setError(err instanceof Error ? err.message : "Authentication failed");
     },
   });

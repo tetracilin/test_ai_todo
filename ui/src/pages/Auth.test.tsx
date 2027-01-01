@@ -252,6 +252,16 @@ describe("AuthPage", () => {
     await act(async () => root.unmount());
   });
 
+  it("shows the field when the server asks for the code although the health request failed", async () => {
+    healthGetMock.mockRejectedValue(new Error("offline"));
+    const { root } = await openSignUp();
+    expect(container.querySelector('input[name="signUpCode"]')).toBeNull();
+    signUpEmailMock.mockRejectedValueOnce(Object.assign(new Error("Enter the code"), { code: "SIGN_UP_CODE_REQUIRED" }));
+    await submit({ name: "Jane", email: "jane@example.com", password: "supersecret" });
+    expect(container.querySelector('input[name="signUpCode"]')).not.toBeNull();
+    await act(async () => root.unmount());
+  });
+
   it("renders auth errors in an assertive alert region referenced by the inputs", async () => {
     const { root } = await mount();
 

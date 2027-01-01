@@ -277,8 +277,11 @@ describe("InviteLandingPage", () => {
     });
   });
 
-  it("asks for the sign-up code and then for the code from the email", async () => {
-    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", signUpCodeRequired: true });
+  it.each([
+    ["health says so", { signUpCodeRequired: true }],
+    ["the server refuses a sign-up without it", {}],
+  ])("asks for the sign-up code when %s, and then for the code from the email", async (_case, health) => {
+    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", ...health });
     signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
     const root = createRoot(container);
     await act(async () => {
@@ -297,20 +300,28 @@ describe("InviteLandingPage", () => {
 
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     const values = { name: "Jane", email: "jane@example.com", password: "supersecret", signUpCode: "a-shared-code" };
-    await act(async () => {
-      for (const [name, value] of Object.entries(values)) {
-        const input = container.querySelector(`input[name="${name}"]`) as HTMLInputElement;
-        setValue.call(input, value);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    });
-    await act(async () => {
-      container
-        .querySelector('[data-testid="invite-inline-auth"]')!
-        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-    await flushReact();
-    expect(signUpEmailMock).toHaveBeenCalledWith(values);
+    const fillAndSubmit = async () => {
+      await act(async () => {
+        for (const [name, value] of Object.entries(values)) {
+          const input = container.querySelector(`input[name="${name}"]`) as HTMLInputElement | null;
+          if (!input) continue;
+          setValue.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+      await act(async () => {
+        container
+          .querySelector('[data-testid="invite-inline-auth"]')!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await flushReact();
+    };
+    if (!("signUpCodeRequired" in health)) {
+      signUpEmailMock.mockRejectedValueOnce(Object.assign(new Error("Enter the code"), { code: "SIGN_UP_CODE_REQUIRED" }));
+      await fillAndSubmit();
+    }
+    await fillAndSubmit();
+    expect(signUpEmailMock).toHaveBeenLastCalledWith(values);
 
     await flushReact();
     const otp = container.querySelector('input[name="otp"]') as HTMLInputElement;

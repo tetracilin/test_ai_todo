@@ -74,6 +74,12 @@ const URLISH_KEYS = new Set<string>([
   "login_url",
 ]);
 
+const ENV_MAP_KEYS = new Set<string>(["env", "envvars"]);
+
+function isEnvMapKey(key: string): boolean {
+  return ENV_MAP_KEYS.has(key.toLowerCase());
+}
+
 function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEYS.has(key.toLowerCase());
 }
@@ -96,6 +102,33 @@ function stripSecretBearingUrlParts(value: string): string {
   }
 }
 
+/**
+ * An env map maps variable names to either a plain string or a binding object
+ * (`{ type: "plain", value }`, or a secret reference). Every plain string and
+ * every `value` field inside the map is a secret, while binding metadata such
+ * as `type` and `secretId` stays readable for diagnosis.
+ */
+function redactEnvMap(value: unknown, depth: number): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return redactSensitive(value, depth + 1);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof entry === "string") {
+      out[key] = REDACTED;
+      continue;
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const copy = { ...(entry as Record<string, unknown>) };
+      if ("value" in copy) copy.value = REDACTED;
+      out[key] = redactSensitive(copy, depth + 1);
+      continue;
+    }
+    out[key] = redactSensitive(entry, depth + 1);
+  }
+  return out;
+}
+
 export function redactSensitive(value: unknown, depth = 0): unknown {
   if (depth > MAX_DEPTH) return undefined;
   if (value === null || typeof value !== "object") return value;
@@ -107,6 +140,10 @@ export function redactSensitive(value: unknown, depth = 0): unknown {
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (isSensitiveKey(key)) {
       out[key] = REDACTED;
+      continue;
+    }
+    if (isEnvMapKey(key)) {
+      out[key] = redactEnvMap(entry, depth);
       continue;
     }
     if (typeof entry === "string" && isUrlishKey(key)) {
