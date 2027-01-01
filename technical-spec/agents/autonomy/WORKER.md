@@ -42,9 +42,16 @@ pnpm build
 Server tests need this once per worktree first:
 `pnpm --filter @paperclipai/plugin-sdk ensure-build-deps`.
 
-Never run the full `pnpm test` here: it takes over 30 minutes and uses up the card's time limit. CI
-runs it on the pull request. Database tests are skipped on this host, because PostgreSQL refuses to
-run as root; name them in the pull request, CI is their proof.
+Never run the full `pnpm test` here: it takes too long and uses up the card's time limit. CI runs it
+on the pull request.
+
+Database tests run on this host too, also as root, with the same `pnpm vitest run <path>` command. Run
+the ones that cover your change before you hand off. A result with `skipped` files is not a pass: say
+in the pull request which tests did not run and why. Never set `PAPERCLIP_SKIP_DB_TESTS`.
+
+You prove the function you change: each acceptance criterion gets a test at the level where a user would
+notice the fault. Extend the existing test file of that function before you add a new one. Do not add a test
+that only repeats a constant, a label or a style, and do not copy a case that another file already asserts.
 
 Memory limit: this host has no swap. Run only the test files you touched. Never start `pnpm dev` on port 3100, because another worktree may own it:
 use `PORT=$((3200 + RANDOM % 600))`. Leave `DATABASE_URL` unset, and set

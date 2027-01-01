@@ -431,6 +431,9 @@ export const queryKeys = {
     proposals: (companyId: string, status: string = "pending") =>
       ["secret-proposals", companyId, status] as const,
   },
+  aiAccounts: {
+    list: (companyId: string) => ["ai-accounts", companyId] as const,
+  },
   companySearch: {
     search: (companyId: string, q: string, scope: string, limit: number, offset: number) =>
       ["company-search", companyId, q, scope, limit, offset] as const,
