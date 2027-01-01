@@ -29,6 +29,12 @@ const mockCompaniesApi = vi.hoisted(() => ({
   get: vi.fn(),
 }));
 
+const mockTaskEstimatesApi = vi.hoisted(() => ({
+  getEstimatorSettings: vi.fn(),
+  saveEstimatorSettings: vi.fn(),
+  getMyExperience: vi.fn(),
+}));
+
 const mockAssetsApi = vi.hoisted(() => ({
   uploadCompanyLogo: vi.fn(),
 }));
@@ -37,6 +43,10 @@ const mockSetBreadcrumbs = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/companies", () => ({
   companiesApi: mockCompaniesApi,
+}));
+
+vi.mock("../api/taskEstimates", () => ({
+  taskEstimatesApi: mockTaskEstimatesApi,
 }));
 
 vi.mock("../api/assets", () => ({
@@ -151,10 +161,11 @@ describe("CompanySettings evidence gate toggle", () => {
       requireBoardApprovalForNewAgents: false,
       interactionResolverGovernance: {},
     };
-    mockCompaniesApi.update.mockResolvedValue({
-      ...mockState.selectedCompany,
-      evidenceGateEnabled: true,
-    });
+    mockCompaniesApi.update.mockResolvedValue({ ...mockState.selectedCompany, evidenceGateEnabled: true });
+    const settings = { companyId: "company-1", enabled: false, provider: "history", minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: true, clarity: true, pastRuns: true } };
+    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue({ settings });
+    mockTaskEstimatesApi.getMyExperience.mockResolvedValue({ level: 2 });
+    mockTaskEstimatesApi.saveEstimatorSettings.mockImplementation(async (_companyId: string, data: object) => ({ settings: { ...settings, ...data } }));
   });
 
   afterEach(() => {
@@ -278,5 +289,21 @@ describe("CompanySettings evidence gate toggle", () => {
     await act(() => {
       root.unmount();
     });
+  });
+
+  it("shows the estimator settings, says the level is used for estimates only and saves a disabled input", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container, root } = renderSettings(queryClient);
+    await waitForAssertion(() => { expect(container.textContent).toContain("used for estimates only"); });
+    await waitForAssertion(() => { expect(container.textContent).toContain("Your experience level: 2"); });
+    const checkbox = Array.from(container.querySelectorAll("label")).find((label) => label.textContent?.includes("Task description"))?.querySelector("input");
+    expect(checkbox).not.toBeNull();
+    await act(async () => { click(checkbox!); });
+    const save = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Save estimator settings"));
+    await act(async () => { click(save!); });
+    await waitForAssertion(() => {
+      expect(mockTaskEstimatesApi.saveEstimatorSettings).toHaveBeenCalledWith("company-1", { enabled: false, minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: false, clarity: true, pastRuns: true } });
+    });
+    await act(() => { root.unmount(); });
   });
 });

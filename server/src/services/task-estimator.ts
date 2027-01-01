@@ -1,19 +1,44 @@
 import { and, desc, eq, gt, inArray, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, issueEffortActuals, issueEstimates, issues } from "@paperclipai/db";
+import { DEFAULT_ESTIMATOR_ALLOWED_INPUTS, ESTIMATOR_INPUT_KEYS, type EstimatorInputKey } from "@paperclipai/shared";
 import { costService } from "./costs.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 
 export type EstimatorDestination = "local" | "existing_provider" | "new_third_party";
 export type SimilarGroup = "assignee_project" | "assignee" | "project" | "company";
 export type EstimateConfidence = "low" | "medium";
+export type EstimatorAllowedInputs = Record<EstimatorInputKey, boolean>;
+/** What a provider may receive; a switched-off input is absent from the object. */
+export type EstimatorProviderInputs = Partial<Record<EstimatorInputKey, unknown>>;
 export const MIN_SIMILAR_TASKS = 5, WIDE_RANGE_SIMILAR_TASKS = 10, MAX_SIMILAR_TASKS = 50;
 const GROUP_PAGE_SIZE = 100;
+/** Stored input switches over the defaults (all on); anything not a known boolean is ignored. */
+export function resolveEstimatorInputs(value: unknown): EstimatorAllowedInputs {
+  const allowed = { ...DEFAULT_ESTIMATOR_ALLOWED_INPUTS };
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const key of ESTIMATOR_INPUT_KEYS) {
+      const flag = (value as Record<string, unknown>)[key];
+      if (typeof flag === "boolean") allowed[key] = flag;
+    }
+  }
+  return allowed;
+}
+/** Keeps only the allowed inputs that have a value; a disabled key is absent, never null. */
+export function filterEstimatorInputs(allowed: EstimatorAllowedInputs, facts: EstimatorProviderInputs): EstimatorProviderInputs {
+  const kept: EstimatorProviderInputs = {};
+  for (const key of ESTIMATOR_INPUT_KEYS) {
+    if (allowed[key] && facts[key] != null) kept[key] = facts[key];
+  }
+  return kept;
+}
 
 export interface EstimatorIssue { id: string; projectId: string | null; assigneeAgentId: string | null; assigneeUserId: string | null; status: string; }
 export interface EstimatorSourceIssue extends EstimatorIssue { companyId: string; parentId: string | null; }
 export interface EstimatorInput {
   companyId: string; issue: EstimatorIssue;
+  /** Only the inputs the company allows; a switched-off input is absent. */
+  inputs?: EstimatorProviderInputs;
   /** Returns false for a candidate task the actor may not see; such tasks never count. */
   canRead?: (issue: EstimatorSourceIssue) => Promise<boolean>;
 }

@@ -1,17 +1,18 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { issueEffortActuals, issueEstimates, issues } from "@paperclipai/db";
-import { manualEstimateRangeSchema, upsertEffortActualSchema } from "@paperclipai/shared";
+import { agents, companyMemberships, estimatorExperience, estimatorSettings, issueEffortActuals, issueEstimates, issues } from "@paperclipai/db";
+import { DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY, estimatorExperienceSchema, estimatorSettingsSchema, manualEstimateRangeSchema, upsertEffortActualSchema } from "@paperclipai/shared";
 import { forbidden, notFound } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { accessService, instanceSettingsService, logActivity, publishActivity } from "../services/index.js";
 import type { ActivityPublication } from "../services/activity-log.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
-import { estimateQuality, historyEstimateProvider } from "../services/task-estimator.js";
-import { assertCompanyAccess, getActorInfo } from "./authz.js";
+import { estimateQuality, filterEstimatorInputs, historyEstimateProvider, resolveEstimatorInputs, type EstimateProvider, type EstimatorAllowedInputs } from "../services/task-estimator.js";
+import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 
 type EstimateRow = typeof issueEstimates.$inferSelect;
+type EstimatorSettingsView = { companyId: string; enabled: boolean; provider: string; minutesPerManDay: number; allowedInputs: EstimatorAllowedInputs };
 
 /** A manual estimate always wins; otherwise the newest active estimate counts. */
 export function selectEffectiveEstimate(estimates: EstimateRow[]): EstimateRow | null {
@@ -22,16 +23,44 @@ export function selectEffectiveEstimate(estimates: EstimateRow[]): EstimateRow |
   );
 }
 
-export function taskEstimateRoutes(db: Db) {
+export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => EstimateProvider = historyEstimateProvider) {
   const router = Router();
   const access = accessService(db);
   const settings = instanceSettingsService(db);
 
-  const requireEstimatesEnabled: RequestHandler = async (_req, _res, next) => {
-    const experimental = await settings.getExperimental();
-    if (experimental.enableTaskEstimates !== true) return next(notFound("Task estimates are not enabled"));
+  async function loadEstimatorSettings(companyId: string): Promise<EstimatorSettingsView> {
+    const [row] = await db.select().from(estimatorSettings).where(eq(estimatorSettings.companyId, companyId));
+    return { companyId, enabled: row?.enabled ?? false, provider: row?.provider ?? "history", minutesPerManDay: row?.minutesPerManDay ?? DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY, allowedInputs: resolveEstimatorInputs(row?.allowedInputs) };
+  }
+
+  /** The company switch works in addition to the instance flag: both must be on. */
+  const requireEstimatesEnabled: RequestHandler = async (req, _res, next) => {
+    if ((await settings.getExperimental()).enableTaskEstimates !== true) return next(notFound("Task estimates are not enabled"));
+    if (!(await loadEstimatorSettings(req.params.companyId as string)).enabled) return next(notFound("Task estimates are not enabled for this company"));
     next();
   };
+
+  async function isCompanyAdmin(req: Request, companyId: string) {
+    if (req.actor.type !== "board") return false;
+    if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return true;
+    const membership = req.actor.userId ? await access.getMembership(companyId, "user", req.actor.userId) : null;
+    return membership?.status === "active" && (membership.membershipRole === "owner" || membership.membershipRole === "admin");
+  }
+
+  function assertBoardCompany(req: Request, companyId: string) {
+    assertBoard(req);
+    assertCompanyAccess(req, companyId);
+  }
+
+  async function requireCompanyAdmin(req: Request, companyId: string) {
+    assertBoardCompany(req, companyId);
+    if (!(await isCompanyAdmin(req, companyId))) throw forbidden("Only company admins can change estimator settings");
+  }
+
+  async function logCompanyActivity(req: Request, companyId: string, action: string, details: Record<string, unknown>) {
+    const actor = getActorInfo(req);
+    await logActivity(db, { companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId, runId: actor.runId, agentApiKeyId: actor.agentApiKeyId, action, entityType: "company", entityId: companyId, details });
+  }
 
   type IssueScope = {
     id: string;
@@ -43,7 +72,7 @@ export function taskEstimateRoutes(db: Db) {
     status: string;
   };
 
-  async function loadIssueInCompany(companyId: string, issueId: string): Promise<IssueScope> {
+  async function loadIssueInCompany(companyId: string, issueId: string): Promise<IssueScope & { description: string | null }> {
     const [issue] = await db
       .select({
         id: issues.id,
@@ -53,6 +82,7 @@ export function taskEstimateRoutes(db: Db) {
         assigneeAgentId: issues.assigneeAgentId,
         assigneeUserId: issues.assigneeUserId,
         status: issues.status,
+        description: issues.description,
       })
       .from(issues)
       .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
@@ -242,9 +272,21 @@ export function taskEstimateRoutes(db: Db) {
     if (req.actor.type !== "board") throw forbidden("Only board users can generate estimates");
     await assertCanWrite(req, companyId, issueId);
     const issue = await loadIssueInCompany(companyId, issueId);
-    const result = await historyEstimateProvider(db).estimate({
+    const companySettings = await loadEstimatorSettings(companyId);
+    const subject = issue.assigneeAgentId ? { agentId: issue.assigneeAgentId, userId: null } : issue.assigneeUserId ? { agentId: null, userId: issue.assigneeUserId } : null;
+    const [experienceRow] = subject
+      ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), subject.agentId ? eq(estimatorExperience.agentId, subject.agentId) : eq(estimatorExperience.userId, subject.userId!)))
+      : [];
+    // Clarity is rated by the model provider later; past runs arrive with that provider too.
+    const inputs = filterEstimatorInputs(companySettings.allowedInputs, {
+      who: subject ? { kind: subject.agentId ? "agent" : "user", id: subject.agentId ?? subject.userId } : undefined,
+      experience: experienceRow?.level ?? undefined,
+      description: issue.description?.trim() || undefined,
+    });
+    const result = await estimateProvider(db).estimate({
       companyId,
       issue,
+      inputs,
       canRead: async (candidate) =>
         (
           await access.decide({ actor: req.actor, action: "issue:read", resource: resourceForIssue(candidate), scope: scopeForIssue(candidate) })
@@ -266,7 +308,7 @@ export function taskEstimateRoutes(db: Db) {
         agentHighMinutes: result.agentHighMinutes,
         confidence: result.confidence,
         reasons: result.reasons,
-        inputsUsed: { group: result.group, sampleSize: result.sampleSize },
+        inputsUsed: { group: result.group, sampleSize: result.sampleSize, inputs: Object.keys(inputs) },
         ...authorColumns(req),
       }).returning();
       await logWrite(txDb, req, companyId, "issue.estimate_generated", {
@@ -289,6 +331,61 @@ export function taskEstimateRoutes(db: Db) {
     const decision = await access.decide({ actor: req.actor, action: "company_scope:read", resource: { type: "company", companyId } });
     if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
     res.json(await estimateQuality(db, companyId));
+  });
+
+  // Settings stay editable while the instance flag is off, so a company can configure ahead.
+  router.get("/companies/:companyId/estimator-settings", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertBoardCompany(req, companyId);
+    res.json({ settings: await loadEstimatorSettings(companyId) });
+  });
+
+  router.put("/companies/:companyId/estimator-settings", validate(estimatorSettingsSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    await requireCompanyAdmin(req, companyId);
+    const current = await loadEstimatorSettings(companyId);
+    const allowedInputs = { ...current.allowedInputs, ...(req.body.allowedInputs ?? {}) };
+    const values = { companyId, enabled: req.body.enabled, provider: current.provider, minutesPerManDay: req.body.minutesPerManDay, allowedInputs };
+    const [saved] = await db.insert(estimatorSettings).values(values)
+      .onConflictDoUpdate({ target: estimatorSettings.companyId, set: { enabled: values.enabled, minutesPerManDay: values.minutesPerManDay, allowedInputs, updatedAt: new Date() } }).returning();
+    const view: EstimatorSettingsView = { companyId, enabled: saved!.enabled, provider: saved!.provider, minutesPerManDay: saved!.minutesPerManDay, allowedInputs: resolveEstimatorInputs(saved!.allowedInputs) };
+    await logCompanyActivity(req, companyId, "company.estimator_settings_updated", { enabled: view.enabled, minutesPerManDay: view.minutesPerManDay, allowedInputs: view.allowedInputs });
+    res.json({ settings: view });
+  });
+
+  router.get("/companies/:companyId/estimator-experience/me", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertBoardCompany(req, companyId);
+    const userId = req.actor.userId ?? null;
+    const [row] = userId ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), eq(estimatorExperience.userId, userId))) : [];
+    res.json({ level: row?.level ?? null });
+  });
+
+  router.put("/companies/:companyId/estimator-experience", validate(estimatorExperienceSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    await requireCompanyAdmin(req, companyId);
+    const { subjectType, subjectId, level } = req.body as { subjectType: "user" | "agent"; subjectId: string; level: number | null };
+    if (subjectType === "user") {
+      const [member] = await db.select({ id: companyMemberships.id }).from(companyMemberships)
+        .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"), eq(companyMemberships.principalId, subjectId), eq(companyMemberships.status, "active")));
+      if (!member) throw notFound("Company member not found");
+    } else {
+      const [agent] = await db.select({ id: agents.id }).from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, subjectId)));
+      if (!agent) throw notFound("Agent not found");
+    }
+    const now = new Date();
+    if (level === null) {
+      await db.delete(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), subjectType === "user" ? eq(estimatorExperience.userId, subjectId) : eq(estimatorExperience.agentId, subjectId)));
+    } else if (subjectType === "user") {
+      await db.insert(estimatorExperience).values({ companyId, userId: subjectId, level, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({ target: [estimatorExperience.companyId, estimatorExperience.userId], set: { level, updatedAt: now } });
+    } else {
+      await db.insert(estimatorExperience).values({ companyId, agentId: subjectId, level, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({ target: [estimatorExperience.companyId, estimatorExperience.agentId], set: { level, updatedAt: now } });
+    }
+    // Logged without the level itself: only who changed it and for which subject.
+    await logCompanyActivity(req, companyId, "company.estimator_experience_updated", { subjectType, subjectId });
+    res.json({ experience: { subjectType, subjectId, level } });
   });
 
   return router;
