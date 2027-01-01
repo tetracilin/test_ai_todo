@@ -4,6 +4,9 @@ import {
   onboardingStepForCompany,
   shouldRouteAgentlessCompanyToOnboarding,
 } from "../lib/onboarding-route";
+import {
+  boardCanCreateAgents, CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE, countLeadAgents,
+} from "../lib/onboarding-company-setup";
 import { useCompanyMission } from "../hooks/useCompanyMission";
 import { claimOnboardingOffer } from "../lib/onboarding-auto-open";
 import { Link } from "@/lib/router";
@@ -60,6 +63,12 @@ export function Dashboard() {
     queryFn: () => agentsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
+  const boardAccessQuery = useQuery({
+    queryKey: queryKeys.access.currentBoardAccess, queryFn: () => accessApi.getCurrentBoardAccess(),
+    enabled: !!selectedCompanyId, retry: false,
+  });
+  const accessSettled = boardAccessQuery.isSuccess || boardAccessQuery.isError;
+  const canCreateAgents = boardCanCreateAgents(selectedCompanyId, boardAccessQuery.data);
 
   // A company with no agent cannot do anything — no runs, no tasks, nothing
   // to show. The banner below already says so and offers a link; this takes
@@ -81,10 +90,11 @@ export function Dashboard() {
   // agent.
   const { hasMission: companyHasMission, settled: missionSettled } =
     useCompanyMission(selectedCompanyId);
+  const leadAgentCount = countLeadAgents(agents);
   const shouldOpenOnboarding = shouldRouteAgentlessCompanyToOnboarding({
     pathname: location.pathname,
     agentsLoaded: agents !== undefined,
-    agentCount: agents?.length ?? 0,
+    agentCount: leadAgentCount,
   });
   // Auto-open once per company. Every input to the effect sits behind a query,
   // so a refetch re-runs it, and the customer can also navigate away and come
@@ -93,6 +103,9 @@ export function Dashboard() {
   // companies already offered; see it for why that outlives this component.
   useEffect(() => {
     if (!shouldOpenOnboarding || !selectedCompanyId) return;
+    // Someone who cannot create agents is told who can finish the setup
+    // instead of being dropped into a wizard they cannot complete.
+    if (!accessSettled || !canCreateAgents) return;
     // Wait for the mission lookup to settle before opening: the wizard applies
     // the step it is given once, so a step chosen before the answer is in is
     // the step the customer is left on.
@@ -102,7 +115,7 @@ export function Dashboard() {
       companyId: selectedCompanyId,
       initialStep: onboardingStepForCompany(companyHasMission),
     });
-  }, [shouldOpenOnboarding, selectedCompanyId, missionSettled, companyHasMission, openOnboarding]);
+  }, [shouldOpenOnboarding, selectedCompanyId, accessSettled, canCreateAgents, missionSettled, companyHasMission, openOnboarding]);
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Dashboard" }]);
@@ -262,7 +275,7 @@ export function Dashboard() {
     return <PageSkeleton variant="dashboard" />;
   }
 
-  const hasNoAgents = agents !== undefined && agents.length === 0;
+  const hasNoAgents = agents !== undefined && leadAgentCount === 0;
 
   return (
     <div className="space-y-6">
@@ -273,15 +286,17 @@ export function Dashboard() {
           <div className="flex items-center gap-2.5">
             <Bot className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <p className="text-sm text-amber-900 dark:text-amber-100">
-              You have no agents.
+              {canCreateAgents ? "You have no agents." : CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE}
             </p>
           </div>
-          <button
-            onClick={() => openOnboarding({ initialStep: 2, companyId: selectedCompanyId! })}
-            className="text-sm font-medium text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100 underline underline-offset-2 shrink-0"
-          >
-            Create one here
-          </button>
+          {canCreateAgents && (
+            <button
+              onClick={() => openOnboarding({ initialStep: 2, companyId: selectedCompanyId! })}
+              className="text-sm font-medium text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100 underline underline-offset-2 shrink-0"
+            >
+              Create one here
+            </button>
+          )}
         </div>
       )}
 
