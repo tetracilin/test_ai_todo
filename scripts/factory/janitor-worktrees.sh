@@ -5,6 +5,10 @@
 # Output is tab-separated: action, reason, branch, PR state, dirty files, unpushed commits, path.
 # REMOVE needs all of: PR merged at least MIN_AGE_DAYS ago, the PR's last commit is this
 # worktree's commit, clean tree, nothing unpushed. Remote branches are never deleted here.
+# GitHub deletes a merged PR's branch, so its commits then look unpushed. When the worktree's
+# commit is exactly the merged PR's last commit, GitHub still keeps it (refs/pull/N/head):
+# that counts as pushed, and the local branch is removed with -D because a squash merge
+# never looks merged to git.
 set -euo pipefail
 # shellcheck source=scripts/factory/lib.sh
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -47,11 +51,12 @@ while IFS=$'\t' read -r path head branch; do
 
     if [ "$dirty" = "?" ] || [ "$unpushed" = "?" ]; then reason="git could not be read"
     elif [ "$dirty" != "0" ]; then reason="uncommitted changes"
-    elif [ "$unpushed" != "0" ]; then reason="commits that exist only here"
+    elif [ "$unpushed" != "0" ] && ! { [ "$state" = "MERGED" ] && [ "$pr_head" = "$head" ]; }; then reason="commits that exist only here"
     elif [ -z "$info" ]; then reason="no pull request found"
     elif [ "$state" != "MERGED" ]; then reason="pull request is $state"
     elif [ "$pr_head" != "$head" ]; then reason="commit differs from the merged pull request"
     elif [ "$(date -d "$merged_at" +%s)" -gt "$(date -d "-$MIN_AGE_DAYS days" +%s)" ]; then reason="merged less than $MIN_AGE_DAYS days ago"
+    elif [ "$unpushed" != "0" ]; then action="REMOVE" reason="merged, clean, kept by GitHub as the PR head"
     else action="REMOVE" reason="merged, clean, pushed"
     fi
   fi
@@ -60,8 +65,14 @@ while IFS=$'\t' read -r path head branch; do
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$action" "$reason" "$branch" "$pr" "$dirty" "$unpushed" "$path"
 
   if [ "$APPLY" = 1 ] && [ "$action" = "REMOVE" ]; then
-    # No --force and lower-case -d: git itself refuses when work could be lost.
-    git -C "$REPO_DIR" worktree remove "$path" && git -C "$REPO_DIR" branch -d "$branch" || echo "kept after all: $path" >&2
+    # No --force: git itself refuses when the worktree has changes. -D only for a branch whose
+    # commit is the merged PR head on GitHub (checked above); otherwise -d.
+    del=-d; [ "$unpushed" != "0" ] && del=-D
+    if git -C "$REPO_DIR" worktree remove "$path"; then
+      git -C "$REPO_DIR" branch "$del" "$branch" >/dev/null || echo "worktree removed, branch kept: $branch" >&2
+    else
+      echo "kept after all: $path" >&2
+    fi
   fi
 done < <(git -C "$REPO_DIR" worktree list --porcelain | awk '
   /^worktree /{path=substr($0,10); head=""; branch="-"}
