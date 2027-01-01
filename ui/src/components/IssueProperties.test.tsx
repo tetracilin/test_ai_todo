@@ -3535,8 +3535,7 @@ describe("IssueProperties", () => {
     mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue(settings(false)); mockTaskEstimatesApi.get.mockResolvedValue({ estimates: [], effective: null, actual: null });
     const props = { issue: createIssue(), childIssues: [], onUpdate: vi.fn(), inline: true };
     const first = renderPropertiesWithQueryClient(container, props, { enableTaskEstimates: true });
-    await waitForAssertion(() => { expect(first.queryClient.getQueryData(queryKeys.companies.estimatorSettings("company-1"))).toEqual(settings(false)); });
-    expect([container.textContent?.includes("Set my own"), mockTaskEstimatesApi.get.mock.calls.length]).toEqual([false, 0]);
+    await waitForAssertion(() => { expect(first.queryClient.getQueryData(queryKeys.companies.estimatorSettings("company-1"))).toEqual(settings(false)); expect(container.textContent).not.toContain("Set my own"); expect(mockTaskEstimatesApi.get).not.toHaveBeenCalled(); });
     act(() => first.root.unmount());
     const second = renderPropertiesWithQueryClient(container, props, { enableTaskEstimates: true }, (client) => client.setQueryData(queryKeys.companies.estimatorSettings("company-1"), settings(true)));
     await waitForAssertion(() => { expect(container.textContent).toContain("Set my own"); });

@@ -16,11 +16,10 @@ const GROUP_PAGE_SIZE = 100;
 /** Stored input switches over the defaults (all on); anything not a known boolean is ignored. */
 export function resolveEstimatorInputs(value: unknown): EstimatorAllowedInputs {
   const allowed = { ...DEFAULT_ESTIMATOR_ALLOWED_INPUTS };
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    for (const key of ESTIMATOR_INPUT_KEYS) {
-      const flag = (value as Record<string, unknown>)[key];
-      if (typeof flag === "boolean") allowed[key] = flag;
-    }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return allowed;
+  for (const key of ESTIMATOR_INPUT_KEYS) {
+    const flag = (value as Record<string, unknown>)[key];
+    if (typeof flag === "boolean") allowed[key] = flag;
   }
   return allowed;
 }

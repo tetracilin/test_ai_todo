@@ -1,5 +1,5 @@
 import { Router, type Request, type RequestHandler } from "express";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agents, companyMemberships, estimatorExperience, estimatorSettings, issueEffortActuals, issueEstimates, issues } from "@paperclipai/db";
 import { DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY, estimatorExperienceSchema, estimatorSettingsSchema, manualEstimateRangeSchema, upsertEffortActualSchema } from "@paperclipai/shared";
@@ -48,8 +48,7 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
   }
   function assertBoardCompany(req: Request, companyId: string) { assertBoard(req); assertCompanyAccess(req, companyId); }
   async function requireCompanyAdmin(req: Request, companyId: string) {
-    assertBoardCompany(req, companyId);
-    if (!(await isCompanyAdmin(req, companyId))) throw forbidden("Only company admins can change estimator settings");
+    assertBoardCompany(req, companyId); if (!(await isCompanyAdmin(req, companyId))) throw forbidden("Only company admins can change estimator settings");
   }
   async function logCompanyActivity(req: Request, companyId: string, action: string, details: Record<string, unknown>) {
     const actor = getActorInfo(req);
@@ -276,13 +275,8 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
       experience: experienceRow?.level ?? undefined,
       description: issue.description?.trim() || undefined,
     });
-    // The provider goes only the fields the company allows: never the description, and the
-    // assignee only while `who` is on, so history groups never use a switched-off assignee.
-    const providerIssue = {
-      id: issue.id, projectId: issue.projectId, status: issue.status,
-      assigneeAgentId: allowed.who ? issue.assigneeAgentId : null,
-      assigneeUserId: allowed.who ? issue.assigneeUserId : null,
-    };
+    // The provider goes only the fields the company allows: never the description, and the assignee only while `who` is on.
+    const providerIssue = { id: issue.id, projectId: issue.projectId, status: issue.status, assigneeAgentId: allowed.who ? issue.assigneeAgentId : null, assigneeUserId: allowed.who ? issue.assigneeUserId : null };
     const result = await estimateProvider(db).estimate({
       companyId,
       issue: providerIssue,
@@ -341,17 +335,19 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
   });
 
   router.put("/companies/:companyId/estimator-settings", validate(estimatorSettingsSchema), async (req, res) => {
-    const companyId = req.params.companyId as string; await requireCompanyAdmin(req, companyId);
-    const current = await loadEstimatorSettings(companyId);
-    const allowedInputs = { ...current.allowedInputs, ...(req.body.allowedInputs ?? {}) }, values = { companyId, enabled: req.body.enabled, provider: current.provider, minutesPerManDay: req.body.minutesPerManDay, allowedInputs };
-    const [saved] = await db.insert(estimatorSettings).values(values).onConflictDoUpdate({ target: estimatorSettings.companyId, set: { enabled: values.enabled, minutesPerManDay: values.minutesPerManDay, allowedInputs, updatedAt: new Date() } }).returning();
+    const companyId = req.params.companyId as string;
+    await requireCompanyAdmin(req, companyId);
+    const { enabled, minutesPerManDay, allowedInputs } = req.body as { enabled: boolean; minutesPerManDay: number; allowedInputs?: Partial<EstimatorAllowedInputs> };
+    // Merge the input switches inside the upsert, so two concurrent saves cannot restore a switched-off input.
+    const merged = sql`coalesce(${estimatorSettings.allowedInputs}, '{}'::jsonb) || ${JSON.stringify(allowedInputs ?? {})}::jsonb`;
+    const [saved] = await db.insert(estimatorSettings).values({ companyId, enabled, minutesPerManDay, allowedInputs: resolveEstimatorInputs(allowedInputs) })
+      .onConflictDoUpdate({ target: estimatorSettings.companyId, set: { enabled, minutesPerManDay, allowedInputs: merged, updatedAt: new Date() } }).returning();
     const view: EstimatorSettingsView = { companyId, enabled: saved!.enabled, provider: saved!.provider, minutesPerManDay: saved!.minutesPerManDay, allowedInputs: resolveEstimatorInputs(saved!.allowedInputs) };
     await logCompanyActivity(req, companyId, "company.estimator_settings_updated", { enabled: view.enabled, minutesPerManDay: view.minutesPerManDay, allowedInputs: view.allowedInputs });
     res.json({ settings: view });
   });
   router.get("/companies/:companyId/estimator-experience/me", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertBoardCompany(req, companyId);
+    const companyId = req.params.companyId as string; assertBoardCompany(req, companyId);
     const userId = req.actor.userId ?? null;
     const [row] = userId ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), eq(estimatorExperience.userId, userId))) : [];
     res.json({ level: row?.level ?? null });

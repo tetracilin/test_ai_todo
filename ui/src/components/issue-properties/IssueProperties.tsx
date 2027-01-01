@@ -2208,10 +2208,8 @@ export function IssueProperties({
           enabled={taskEstimatesVisible}
         />
         {taskEstimatesEnabled && estimatorSettingsError ? (
-          <PropertyRow label="Effort" wrap>
-            <span className="text-sm text-destructive" role="alert">Could not load effort settings.</span>
-            <Button type="button" variant="outline" size="xs" onClick={() => void refetchEstimatorSettings()}>Retry</Button>
-          </PropertyRow>
+          <PropertyRow label="Effort" wrap><span className="text-sm text-destructive" role="alert">Could not load effort settings.</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => void refetchEstimatorSettings()}>Retry</Button></PropertyRow>
         ) : null}
 
         <IssueScheduleRow

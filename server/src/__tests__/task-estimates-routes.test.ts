@@ -50,12 +50,8 @@ describe("task estimate validators", () => {
 describe("estimator input filter", () => {
   it("defaults every input on and keeps a switched-off input out of the provider input", () => {
     const all = { who: true, experience: true, description: true, clarity: true, pastRuns: true }, facts = { who: { kind: "user", id: "u1" }, experience: 3, description: "text", clarity: 4, pastRuns: [60] };
-    expect(resolveEstimatorInputs(null)).toEqual(all);
-    expect(resolveEstimatorInputs({ description: false, who: "no" })).toMatchObject({ who: true, description: false, pastRuns: true });
-    expect(filterEstimatorInputs(all, facts)).toEqual(facts);
-    for (const key of ["who", "experience", "description", "clarity", "pastRuns"] as const) {
-      const kept = filterEstimatorInputs({ ...all, [key]: false }, facts); expect([key in kept, Object.keys(kept).length]).toEqual([false, 4]);
-    }
+    expect(resolveEstimatorInputs(null)).toEqual(all); expect(resolveEstimatorInputs({ description: false, who: "no" })).toMatchObject({ who: true, description: false, pastRuns: true }); expect(filterEstimatorInputs(all, facts)).toEqual(facts);
+    for (const key of ["who", "experience", "description", "clarity", "pastRuns"] as const) { const kept = filterEstimatorInputs({ ...all, [key]: false }, facts); expect([key in kept, Object.keys(kept).length]).toEqual([false, 4]); }
     expect(filterEstimatorInputs(all, { description: null, experience: undefined })).toEqual({});
   });
 });
@@ -319,6 +315,13 @@ describeDb("task estimate routes", () => {
     captured = null;
     await request(app).post(generatePath(company.id, issue!.id));
     expect([captured!.inputs, captured!.issue.assigneeUserId]).toEqual([{ who: { kind: "user", id: "board-user" }, description: "Build the widget" }, "board-user"]);
+  });
+  it("merges two concurrent partial saves without re-enabling a switched-off input", async () => {
+    const company = await seedCompany(false), app = appFor(boardActor());
+    const save = (allowedInputs: Record<string, boolean>) => request(app).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 480, allowedInputs });
+    await Promise.all([save({ description: false }), save({ who: false })]);
+    const loaded = (await request(app).get(settingsPath(company.id))).body.settings.allowedInputs;
+    expect([loaded.description, loaded.who]).toEqual([false, false]);
   });
   it("lets only an admin change an experience level, shows it to the person and logs it without the level", async () => {
     const company = await seedCompany(), other = await seedCompany();
