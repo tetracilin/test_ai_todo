@@ -1115,7 +1115,13 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     next();
   }, validate(createCompanySchema), async (req, res) => {
     assertBoard(req);
-    if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin)) {
+    // Off by default. When on, a signed-in person may create a company and becomes its
+    // owner; that gives no rights on the instance or on other companies.
+    const memberMayCreate =
+      process.env.PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION === "true" &&
+      req.actor.source === "session" &&
+      Boolean(req.actor.userId);
+    if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || memberMayCreate)) {
       throw forbidden("Instance admin required");
     }
     const ownerPrincipalId = req.actor.userId ?? "local-board";

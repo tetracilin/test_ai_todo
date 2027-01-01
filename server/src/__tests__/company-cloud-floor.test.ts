@@ -121,4 +121,33 @@ describe("POST /api/companies Cloud floor", () => {
       "active",
     );
   });
+
+  describe("PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION", () => {
+    const member = { type: "board", source: "session", userId: "member-1", isInstanceAdmin: false };
+    const create = async (actor: Record<string, unknown>) =>
+      request(await createApp(actor)).post("/api/companies").send({ name: "New Company" });
+
+    afterEach(() => {
+      delete process.env.PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION;
+    });
+
+    it.each([undefined, "", "false", "1"])("refuses a member when it is %j", async (value) => {
+      if (value !== undefined) process.env.PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION = value;
+      expect((await create(member)).status).toBe(403);
+      expect(mockCompanyService.create).not.toHaveBeenCalled();
+    });
+
+    it("lets a signed-in member create a company and makes that member its owner", async () => {
+      process.env.PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION = "true";
+      expect((await create(member)).status).toBe(201);
+      expect(mockAccessService.ensureMembership).toHaveBeenCalledWith("company-new", "user", "member-1", "owner", "active");
+    });
+
+    it("still refuses API keys and agents", async () => {
+      process.env.PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION = "true";
+      expect((await create({ ...member, source: "board_key" })).status).toBe(403);
+      expect((await create({ type: "agent", source: "agent_key", agentId: "agent-1" })).status).toBe(403);
+      expect(mockCompanyService.create).not.toHaveBeenCalled();
+    });
+  });
 });
