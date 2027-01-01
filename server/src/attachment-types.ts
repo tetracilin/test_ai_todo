@@ -42,6 +42,14 @@ export const DEFAULT_ALLOWED_TYPES: readonly string[] = [
   "video/webm",
   "video/quicktime",
   "video/x-m4v",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/ogg",
+  "audio/opus",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/webm",
 ];
 
 export const DEFAULT_ATTACHMENT_CONTENT_TYPE = "application/octet-stream";
@@ -62,6 +70,14 @@ export const INLINE_ATTACHMENT_TYPES: readonly string[] = [
   "video/webm",
   "video/quicktime",
   "video/x-m4v",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/ogg",
+  "audio/opus",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/webm",
 ];
 
 /**
@@ -118,6 +134,22 @@ export function inferOfficeAttachmentContentTypeFromFilename(
   return null;
 }
 
+/**
+ * Infer an audio content type from the file name. `.webm` is not inferred:
+ * the container carries both audio and video, so the sender must declare it.
+ */
+export function inferAudioAttachmentContentTypeFromFilename(
+  filename: string | null | undefined,
+): string | null {
+  const lower = (filename ?? "").trim().toLowerCase();
+  if (lower.endsWith(".mp3")) return "audio/mpeg";
+  if (lower.endsWith(".m4a")) return "audio/mp4";
+  if (lower.endsWith(".ogg") || lower.endsWith(".oga")) return "audio/ogg";
+  if (lower.endsWith(".opus")) return "audio/opus";
+  if (lower.endsWith(".wav")) return "audio/wav";
+  return null;
+}
+
 export function normalizeUploadAttachmentContentType(input: {
   contentType: string | null | undefined;
   originalFilename?: string | null;
@@ -125,7 +157,9 @@ export function normalizeUploadAttachmentContentType(input: {
 }): string {
   const normalized = normalizeContentType(input.contentType);
   if (!GENERIC_ATTACHMENT_CONTENT_TYPES.includes(normalized)) return normalized;
-  const inferred = inferOfficeAttachmentContentTypeFromFilename(input.originalFilename);
+  const inferred =
+    inferOfficeAttachmentContentTypeFromFilename(input.originalFilename) ??
+    inferAudioAttachmentContentTypeFromFilename(input.originalFilename);
   if (!inferred) return normalized;
   if (input.isAllowedContentType && !input.isAllowedContentType(inferred)) return normalized;
   return inferred;
