@@ -126,6 +126,14 @@ function setControlledValue(el: HTMLTextAreaElement | HTMLInputElement, value: s
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+const boardAccess = (role: string, ...companyIds: string[]) => ({
+  user: null, userId: "user-1", isInstanceAdmin: false, companyIds, source: "session", keyId: null,
+  memberships: companyIds.map((companyId) => ({ companyId, membershipRole: role, status: "active" })),
+});
+const savedDraftAtAgentStep = JSON.stringify({
+  step: 3, companyName: "Acme", companyGoal: "Ship the thing", createdCompanyId: "company-1", agentName: "Chief of staff",
+});
+
 const COMPANY_GOAL = {
   id: "goal-1",
   companyId: "company-1",
@@ -200,17 +208,9 @@ describe("OnboardingWizard — which step it lands on", () => {
       { id: "company-2", name: "Globex", issuePrefix: "PC2" },
     ]);
     mockAuthApi.getSession.mockResolvedValue({
-      session: { id: "session-1", userId: "user-1" },
-      user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
+      session: { id: "session-1", userId: "user-1" }, user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
     });
-    mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
-      user: null, userId: "user-1", isInstanceAdmin: false,
-      companyIds: ["company-1", "company-2"], source: "session", keyId: null,
-      memberships: [
-        { companyId: "company-1", membershipRole: "owner", status: "active" },
-        { companyId: "company-2", membershipRole: "owner", status: "active" },
-      ],
-    });
+    mockAccessApi.getCurrentBoardAccess.mockResolvedValue(boardAccess("owner", "company-1", "company-2"));
     mockAgentsApi.adapterModels.mockResolvedValue([]);
     mockAgentsApi.hire.mockResolvedValue({ agent: { id: "agent-1" }, approval: null });
     mockAgentsApi.instructionsBundle.mockResolvedValue({ entryFile: "AGENTS.md" });
@@ -901,15 +901,9 @@ describe("OnboardingWizard — which step it lands on", () => {
   });
 
   describe("a company without its chief of staff", () => {
-    async function click(el: Element) {
-      await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    }
-    function buttonByText(text: string) {
-      return [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) ?? null;
-    }
-    function closeButton() {
-      return [...document.body.querySelectorAll("button")].find((b) => b.querySelector(".sr-only")?.textContent?.includes("Close")) ?? null;
-    }
+    async function click(el: Element) { await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true }))); }
+    function buttonByText(text: string) { return [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) ?? null; }
+    function closeButton() { return [...document.body.querySelectorAll("button")].find((b) => b.querySelector(".sr-only")?.textContent?.includes("Close")) ?? null; }
     async function openForAgentlessCompany(companyId = "company-1", expectAgentStep = true) {
       dialogState.onboardingOpen = true;
       dialogState.onboardingOptions = { companyId, initialStep: ONBOARDING_AGENT_STEP };
@@ -919,11 +913,7 @@ describe("OnboardingWizard — which step it lands on", () => {
     }
     it("refuses to close while the saved company still needs its chief of staff, and built-ins do not count", async () => {
       mockAgentsApi.list.mockResolvedValue([
-        {
-          id: "builtin-1",
-          name: "Briefs",
-          metadata: { paperclipBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] } },
-        },
+        { id: "builtin-1", name: "Briefs", metadata: { paperclipBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] } } },
       ]);
       await openForAgentlessCompany();
       await click(closeButton()!);
@@ -945,9 +935,7 @@ describe("OnboardingWizard — which step it lands on", () => {
       expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
     });
     it("resumes the lead agent step for the same company after a reload, without a second company", async () => {
-      localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({
-        step: 3, companyName: "Acme", companyGoal: "Ship the thing", createdCompanyId: "company-1", agentName: "Chief of staff",
-      }));
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, savedDraftAtAgentStep);
       routerState.pathname = "/onboarding";
       mockGoalsApi.list.mockResolvedValue([COMPANY_GOAL]);
       await render();
@@ -958,17 +946,10 @@ describe("OnboardingWizard — which step it lands on", () => {
       await click(buttonByText("Connect")!);
       await settle();
       expect(mockCompaniesApi.create).not.toHaveBeenCalled();
-      expect(mockAgentsApi.hire).toHaveBeenCalledWith(
-        "company-1",
-        expect.objectContaining({ role: "ceo" }),
-      );
+      expect(mockAgentsApi.hire).toHaveBeenCalledWith("company-1", expect.objectContaining({ role: "ceo" }));
     });
     it("tells someone who cannot create agents who can finish, and lets them close", async () => {
-      mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
-        user: null, userId: "viewer-1", isInstanceAdmin: false, companyIds: ["company-1"],
-        source: "session", keyId: null,
-        memberships: [{ companyId: "company-1", membershipRole: "viewer", status: "active" }],
-      });
+      mockAccessApi.getCurrentBoardAccess.mockResolvedValue(boardAccess("viewer", "company-1"));
       await openForAgentlessCompany("company-1", false);
       expect(document.body.textContent).toContain("still needs its chief of staff");
       expect(document.body.textContent).toContain("owner or admin");
@@ -1003,15 +984,10 @@ describe("OnboardingWizard — which step it lands on", () => {
       expect(currentStep()).toBe("agent");
     });
     it("starts a new company from Add company instead of resuming the saved draft", async () => {
-      localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({
-        step: 3, companyName: "Acme", companyGoal: "Ship the thing", createdCompanyId: "company-1", agentName: "Chief of staff",
-      }));
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, savedDraftAtAgentStep);
       dialogState.onboardingOpen = true;
       dialogState.onboardingOptions = { initialStep: 1 };
-      mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
-        user: null, userId: "user-1", isInstanceAdmin: false, companyIds: ["company-3"], source: "session", keyId: null,
-        memberships: [{ companyId: "company-3", membershipRole: "owner", status: "active" }],
-      });
+      mockAccessApi.getCurrentBoardAccess.mockResolvedValue(boardAccess("owner", "company-3"));
       mockCompaniesApi.create.mockResolvedValue({ id: "company-3", issuePrefix: "PC3" });
       mockGoalsApi.create.mockResolvedValue({ id: "goal-3" });
       await render();
@@ -1030,6 +1006,16 @@ describe("OnboardingWizard — which step it lands on", () => {
       expect(mockCompaniesApi.create).toHaveBeenCalledWith({ name: "Initech" });
       expect(mockGoalsApi.create).toHaveBeenCalledWith("company-3", expect.objectContaining({ title: "Initech's mission" }));
       expect(currentStep()).toBe("agent");
+    });
+    it("starts a new company from an open with no step instead of the saved agent step", async () => {
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, savedDraftAtAgentStep);
+      dialogState.onboardingOpen = true;
+      dialogState.onboardingOptions = {};
+      await render();
+      await settle();
+      expect(currentStep()).toBe("other");
+      expect(document.body.querySelector('input[placeholder="Chief of staff"]')).toBeNull();
+      expect(JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY)!).createdCompanyId).toBeNull();
     });
     it("moves focus to Continue setup and blocks the form and shortcuts behind the notice", async () => {
       mockAgentsApi.list.mockResolvedValue([]);

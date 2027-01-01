@@ -34,10 +34,7 @@ import { getAdapterDisplay } from "../adapters/adapter-display-registry";
 import { defaultCreateValues } from "./agent-config-defaults";
 import { parseOnboardingGoalInput } from "../lib/onboarding-goal";
 import {
-  boardCanCreateAgents,
-  CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE,
-  CHIEF_OF_STAFF_REQUIRED_MESSAGE,
-  countLeadAgents,
+  boardCanCreateAgents, CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE, CHIEF_OF_STAFF_REQUIRED_MESSAGE, countLeadAgents,
 } from "../lib/onboarding-company-setup";
 import { restoreOnboardingState } from "../lib/onboarding-state";
 import { composeCeoInstructions } from "../lib/ceo-instructions";
@@ -494,11 +491,7 @@ function OnboardingWizardInner({
     goalsFetching: existingMissionFetching,
   });
 
-  const {
-    data: companyAgents,
-    isSuccess: companyAgentsLoaded,
-    isError: companyAgentsError,
-  } = useQuery({
+  const { data: companyAgents, isSuccess: companyAgentsLoaded, isError: companyAgentsError } = useQuery({
     queryKey: queryKeys.agents.list(createdCompanyId ?? ""),
     queryFn: () => agentsApi.list(createdCompanyId!),
     enabled: Boolean(createdCompanyId) && effectiveOnboardingOpen,
@@ -641,6 +634,10 @@ function OnboardingWizardInner({
       setCreatedCompanyId(null);
       routeCompanyIdRef.current = null;
       clearCompanyScopedState();
+      // A new-company request with no step must not keep the saved later step:
+      // the agent step with no company behind it is a dead end.
+      setStep(initialStepRef.current ?? 0);
+      setEntryStep(initialStepRef.current ?? 0);
     }
   }, [effectiveOnboardingOpen, effectiveOnboardingOptions.companyId, onboardingOpen]);
 
@@ -1361,9 +1358,7 @@ function OnboardingWizardInner({
             <div className="w-full max-w-md space-y-4 rounded-md border border-border bg-card p-6 text-center">
               <h2 className="text-base font-semibold">Setup needs a company owner or admin</h2>
               <p className="text-sm text-muted-foreground">{CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE}</p>
-              <Button size="sm" variant="outline" onClick={handleClose}>
-                Close
-              </Button>
+              <Button size="sm" variant="outline" onClick={handleClose}>Close</Button>
             </div>
           </div>
         </DialogPortal>
@@ -2363,11 +2358,7 @@ function OnboardingWizardInner({
               <div className="w-full max-w-md space-y-4 rounded-md border border-border bg-card p-6 text-center">
                 <h2 className="text-base font-semibold">Still needs its chief of staff</h2>
                 <p className="text-sm text-muted-foreground">{CHIEF_OF_STAFF_REQUIRED_MESSAGE}</p>
-                <Button
-                  ref={continueSetupRef}
-                  size="sm"
-                  onClick={() => setChiefOfStaffNotice(false)}
-                >
+                <Button ref={continueSetupRef} size="sm" onClick={() => setChiefOfStaffNotice(false)}>
                   Continue setup
                 </Button>
               </div>

@@ -17,6 +17,8 @@ vi.mock("../api/auth", async (importOriginal) => {
   return { ...actual, authApi: { ...actual.authApi, getSession: mockAuthApi.getSession } };
 });
 
+const mockRouter = vi.hoisted(() => ({ pathname: "/" }));
+
 const mockDialog = vi.hoisted(() => ({
   onboardingOpen: true,
   onboardingOptions: {} as { initialStep?: number; companyId?: string },
@@ -82,7 +84,7 @@ const mockAdapterRegistry = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/router", () => ({
-  useLocation: () => ({ pathname: "/", search: "", hash: "", state: null }),
+  useLocation: () => ({ pathname: mockRouter.pathname, search: "", hash: "", state: null }),
   useNavigate: () => vi.fn(),
   useParams: () => ({}),
 }));
@@ -174,6 +176,7 @@ describe("OnboardingWizard restore-gate (stale localStorage across accounts)", (
       user: { id: SESSION_USER_ID, name: "B", email: "b@example.com", image: null },
     });
     window.localStorage.clear();
+    mockRouter.pathname = "/";
     mockDialog.onboardingOpen = true;
     mockDialog.onboardingOptions = {};
     mockDialog.onboardingRouteDismissed = false;
@@ -224,6 +227,10 @@ describe("OnboardingWizard restore-gate (stale localStorage across accounts)", (
       }),
     );
     mockDialog.onboardingOptions = {};
+    // A reload of the /onboarding route restores a saved draft; an explicit
+    // dialog open with no step starts a new company instead.
+    mockRouter.pathname = "/onboarding";
+    mockDialog.onboardingOpen = false;
     mockCompany.companies = [];
     mockCompany.loading = true;
     // Deferred rather than swapped later: the gate's fetch fires on the first

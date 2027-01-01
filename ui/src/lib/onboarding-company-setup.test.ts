@@ -2,16 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { CurrentBoardAccess } from "../api/access";
 import { boardCanCreateAgents, countLeadAgents, isBuiltInAgent } from "./onboarding-company-setup";
 
-const access = (role: "owner" | "admin" | "operator" | "viewer"): CurrentBoardAccess => ({
-  user: null,
-  userId: "u1",
-  isInstanceAdmin: false,
-  companyIds: ["c1"],
-  memberships: [{ companyId: "c1", membershipRole: role, status: "active" }],
-  source: "session",
-  keyId: null,
+const access = (membershipRole: "owner" | "admin" | "operator" | "viewer"): CurrentBoardAccess => ({
+  user: null, userId: "u1", isInstanceAdmin: false, companyIds: ["c1"], source: "session", keyId: null,
+  memberships: [{ companyId: "c1", membershipRole, status: "active" }],
 });
-
 describe("onboarding company setup helpers", () => {
   it("does not count built-in agents as lead agents", () => {
     const builtIn = { metadata: { paperclipBuiltInAgent: { key: "briefs", featureKeys: ["briefs"] } } };

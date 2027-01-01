@@ -5,9 +5,7 @@ import {
   shouldRouteAgentlessCompanyToOnboarding,
 } from "../lib/onboarding-route";
 import {
-  boardCanCreateAgents,
-  CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE,
-  countLeadAgents,
+  boardCanCreateAgents, CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE, countLeadAgents,
 } from "../lib/onboarding-company-setup";
 import { useCompanyMission } from "../hooks/useCompanyMission";
 import { claimOnboardingOffer } from "../lib/onboarding-auto-open";
@@ -66,10 +64,8 @@ export function Dashboard() {
     enabled: !!selectedCompanyId,
   });
   const boardAccessQuery = useQuery({
-    queryKey: queryKeys.access.currentBoardAccess,
-    queryFn: () => accessApi.getCurrentBoardAccess(),
-    enabled: !!selectedCompanyId,
-    retry: false,
+    queryKey: queryKeys.access.currentBoardAccess, queryFn: () => accessApi.getCurrentBoardAccess(),
+    enabled: !!selectedCompanyId, retry: false,
   });
   const accessSettled = boardAccessQuery.isSuccess || boardAccessQuery.isError;
   const canCreateAgents = boardCanCreateAgents(selectedCompanyId, boardAccessQuery.data);
