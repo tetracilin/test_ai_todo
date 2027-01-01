@@ -145,6 +145,7 @@ import {
 } from "../services/index.js";
 import { artifactReviewDocumentService } from "../services/artifact-review-documents.js";
 import { assertCanResolveProposal } from "../services/secret-proposal-authorization.js";
+import { resolveImplicitInProgressAssignee } from "../services/issue-start-assignee.js";
 import { buildDocumentReviewContext, buildPlanReviewContext } from "../services/plan-review-context.js";
 import {
   decideIssueReviewPathRecovery,
@@ -10352,6 +10353,22 @@ export function issueRoutes(
       existing.status !== "in_review" && updateFields.status === "in_review";
     const persistReviewActivityTransactionally =
       enteringReviewRequested || Boolean(reviewInteractionId);
+
+    const implicitStarterAssigneeUserId = resolveImplicitInProgressAssignee({
+      actorType: actor.actorType,
+      actorUserId:
+        req.actor.type === "board" && typeof req.actor.userId === "string" && req.actor.userId.trim().length > 0
+          ? req.actor.userId
+          : null,
+      status: updateFields.status,
+      assigneeAgentId: updateFields.assigneeAgentId,
+      assigneeUserId: updateFields.assigneeUserId,
+      existingAssigneeAgentId: existing.assigneeAgentId,
+      existingAssigneeUserId: existing.assigneeUserId,
+    });
+    if (implicitStarterAssigneeUserId) {
+      updateFields.assigneeUserId = implicitStarterAssigneeUserId;
+    }
 
     const nextAssigneeAgentId =
       updateFields.assigneeAgentId === undefined ? existing.assigneeAgentId : (updateFields.assigneeAgentId as string | null);
