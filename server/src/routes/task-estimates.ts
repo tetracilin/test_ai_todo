@@ -286,6 +286,8 @@ export function taskEstimateRoutes(db: Db) {
   router.get("/companies/:companyId/estimates/quality", requireEstimatesEnabled, async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    const decision = await access.decide({ actor: req.actor, action: "company_scope:read", resource: { type: "company", companyId } });
+    if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
     res.json(await estimateQuality(db, companyId));
   });
 
