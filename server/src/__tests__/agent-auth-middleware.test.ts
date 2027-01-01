@@ -33,7 +33,7 @@ function createSelectChain(rowsForTable: (table: unknown) => unknown[]) {
 function createDbState(input: {
   agent: { id: string; companyId: string; status?: string };
   agentKey?: { id: string; agentId: string; companyId: string; keyHash: string; responsibleUserId?: string | null };
-  run?: { id: string; companyId: string; agentId: string; responsibleUserId?: string | null };
+  run?: { id: string; companyId: string; agentId: string; responsibleUserId?: string | null; status?: string };
 }) {
   const activity: Array<Record<string, unknown>> = [];
   const agentRow = {
@@ -58,6 +58,7 @@ function createDbState(input: {
         companyId: input.run.companyId,
         agentId: input.run.agentId,
         responsibleUserId: input.run.responsibleUserId ?? null,
+        status: input.run.status ?? "running",
       }
     : null;
 
@@ -294,6 +295,55 @@ describe("agent auth middleware", () => {
 
     expect(res.status).toBe(401);
     expect(res.body.error).toContain("missing or belongs to another company");
+  });
+
+  describe("run-bound key", () => {
+    const standard = { kind: "standard" as const };
+    async function useKey(input: {
+      status?: string; runCompanyId?: string; runAgentId?: string; noRun?: boolean; runBound?: boolean; company?: string;
+    }) {
+      const [companyId, agentId, runId] = [randomUUID(), randomUUID(), randomUUID()];
+      const { db } = createDbState({
+        agent: { id: agentId, companyId },
+        run: input.noRun ? undefined : {
+          id: runId, companyId: input.runCompanyId ?? companyId, agentId: input.runAgentId ?? agentId, status: input.status,
+        },
+      });
+      const token = createLocalAgentJwt(
+        agentId, companyId, "hermes_gateway", runId, null, standard,
+        input.runBound === false ? undefined : { ttlSeconds: 60 },
+      );
+      return request(createApp(db))
+        .get(`/companies/${input.company ?? companyId}/protected`)
+        .set("Authorization", `Bearer ${token}`);
+    }
+
+    it("works while the run is running", async () => {
+      expect((await useKey({})).status).toBe(200);
+    });
+
+    it("does not open another company", async () => {
+      expect((await useKey({ company: randomUUID() })).status).toBe(403);
+    });
+
+    it.each(["succeeded", "failed", "cancelled", "timed_out", "interrupted", "queued", "scheduled_retry"])(
+      "is refused when the run is %s",
+      async (status) => {
+        const res = await useKey({ status });
+        expect(res.status).toBe(401);
+        expect(res.body.error).toContain("run of this key has ended");
+      },
+    );
+
+    it("is refused when the run is missing, or is of another agent or company", async () => {
+      expect((await useKey({ noRun: true })).status).toBe(401);
+      expect((await useKey({ runAgentId: randomUUID() })).status).toBe(401);
+      expect((await useKey({ runCompanyId: randomUUID() })).status).toBe(401);
+    });
+
+    it("leaves the normal run token of other adapters unchanged", async () => {
+      expect((await useKey({ status: "succeeded", runBound: false })).status).toBe(200);
+    });
   });
 
   it("reports an expired agent JWT specifically", async () => {
