@@ -31,8 +31,7 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
   const setDocumentPanelOpen = useOptionalPanel()?.setDocumentPanelOpen;
   useEffect(() => {
     if (!open) return;
-    setDocumentPanelOpen?.(true);
-    return () => setDocumentPanelOpen?.(false);
+    setDocumentPanelOpen?.(true); return () => setDocumentPanelOpen?.(false);
   }, [open, setDocumentPanelOpen]);
   const [fileTreeOpen, setFileTreeOpen] = useState(true);
   const [editorDirtyIds, setEditorDirtyIds] = useState<ReadonlySet<string>>(new Set());
@@ -61,10 +60,7 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
   }
   function handleClose() {
     if (openTabs.some((tab) => unsavedIds?.has(tab.id)) && !window.confirm(DISCARD_MESSAGE)) return;
-    setOpenTabs([]);
-    setActiveId(null);
-    onClose();
-    returnFocusRef?.current?.focus();
+    setOpenTabs([]); setActiveId(null); onClose(); returnFocusRef?.current?.focus();
   }
   const hasDirtyTab = openTabs.some((tab) => unsavedIds?.has(tab.id));
   useEffect(() => {
@@ -72,46 +68,32 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
     const onBeforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = DISCARD_MESSAGE; };
     const onClick = (event: MouseEvent) => {
       const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !anchor || (anchor.target && anchor.target !== "_self")) return;
-      const next = new URL(anchor.href, window.location.href);
-      if (next.origin !== window.location.origin || next.href === window.location.href || window.confirm(DISCARD_MESSAGE)) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !anchor || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
+      const next = new URL(anchor.href, window.location.href); if (next.origin !== window.location.origin || next.href === window.location.href || window.confirm(DISCARD_MESSAGE)) return;
+      event.preventDefault(); event.stopPropagation();
     };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    document.addEventListener("click", onClick, true);
+    window.addEventListener("beforeunload", onBeforeUnload); document.addEventListener("click", onClick, true);
     return () => { window.removeEventListener("beforeunload", onBeforeUnload); document.removeEventListener("click", onClick, true); };
   }, [open, hasDirtyTab]);
   if (!open) return null;
   const header = (
     <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
-      <span className="truncate text-sm font-medium">{documentKey} document</span>
-      <div className="flex items-center gap-1">
+      <span className="truncate text-sm font-medium">{documentKey} document</span><div className="flex items-center gap-1">
         <Button variant="ghost" size="icon-xs" className="size-7" title={fileTreeOpen ? "Hide file tree" : "Show file tree"} aria-label={fileTreeOpen ? "Hide file tree" : "Show file tree"} aria-expanded={fileTreeOpen} onClick={() => setFileTreeOpen((open) => !open)}>{fileTreeOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}</Button>
         <Button variant="ghost" size="icon-xs" className="size-7" title="Close document panel" aria-label="Close document panel" onClick={handleClose}><X className="h-4 w-4" /></Button>
       </div>
     </div>
   );
   const panel = (
-    <ResizablePropertiesPanel panelVisible setPanelVisible={() => {}} header={header} mobileFullScreen
-      ariaLabel={`${documentKey} document panel`} panelTestId="document-popover-panel"
-      onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); handleClose(); } }}>
+    <ResizablePropertiesPanel panelVisible setPanelVisible={() => {}} header={header} mobileFullScreen storageKey="documentPanel.width" defaultWidth={480}
+      ariaLabel={`${documentKey} document panel`} panelTestId="document-popover-panel" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); handleClose(); } }}>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        {fileTreeOpen ? (
-          <section aria-label="File tree" data-testid="document-panel-file-tree" className="min-h-0 min-w-0 shrink-0 overflow-auto border-b border-border p-3 text-sm text-muted-foreground md:w-56 md:border-b-0 md:border-r">
-            <DocumentPanelFileTree companyId={companyId} projectId={projectId} selectedArtifactId={activeId} onOpenArtifact={(artifact) => {
-              setOpenTabs((tabs) => (tabs.some((tab) => tab.id === artifact.id) ? tabs : [...tabs, artifact]));
-              setActiveId(artifact.id);
-            }} />
-          </section>
-        ) : null}
+        {fileTreeOpen ? <section aria-label="File tree" data-testid="document-panel-file-tree" className="max-h-48 min-h-0 min-w-0 shrink-0 overflow-auto border-b border-border p-3 text-sm text-muted-foreground md:max-h-none md:w-56 md:border-b-0 md:border-r">
+            <DocumentPanelFileTree companyId={companyId} projectId={projectId} selectedArtifactId={activeId} onOpenArtifact={(artifact) => { setOpenTabs((tabs) => (tabs.some((tab) => tab.id === artifact.id) ? tabs : [...tabs, artifact])); setActiveId(artifact.id); }} />
+          </section> : null}
         <section aria-label="Edit pane" data-testid="document-panel-edit" className="min-h-0 min-w-0 flex-1 overflow-auto p-3 text-sm text-muted-foreground">
           {openTabs.length > 0 ? <DocumentPanelTabs tabs={openTabs} activeId={activeId} unsavedIds={unsavedIds} onSelect={setActiveId} onClose={closeTab} /> : "Edit pane"}
-          {openTabs.map((tab) => (
-            <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground">
-              <DocumentPanelEditor artifact={tab} companyId={companyId} onDirtyChange={onDirtyChange} />
-            </div>
-          ))}
+          {openTabs.map((tab) => <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground"><DocumentPanelEditor artifact={tab} companyId={companyId} onDirtyChange={onDirtyChange} /></div>)}
         </section>
       </div>
     </ResizablePropertiesPanel>

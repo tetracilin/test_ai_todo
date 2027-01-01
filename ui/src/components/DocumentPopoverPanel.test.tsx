@@ -52,16 +52,12 @@ async function renderHarness({ onClose = () => {}, unsavedIds }: { onClose?: () 
     const openerRef = useRef<HTMLButtonElement | null>(null);
     const { documentPanelOpen } = usePanel();
     return (<>
-      <span data-testid="doc-open">{String(documentPanelOpen)}</span>
-      <button ref={openerRef} data-testid="opener">Opener</button>
-      <div id="document-panel-slot" />
-      <DocumentPopoverPanel documentKey={key} onClose={() => { onClose(); setKey(null); }} returnFocusRef={openerRef} companyId="c1" projectId="p1" unsavedIds={unsavedIds} />
+      <span data-testid="doc-open">{String(documentPanelOpen)}</span><button ref={openerRef} data-testid="opener">Opener</button>
+      <div id="document-panel-slot" /><DocumentPopoverPanel documentKey={key} onClose={() => { onClose(); setKey(null); }} returnFocusRef={openerRef} companyId="c1" projectId="p1" unsavedIds={unsavedIds} />
     </>);
   }
   const root = createRoot(container);
-  await act(async () => {
-    root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PanelProvider><Harness /></PanelProvider></QueryClientProvider>);
-  });
+  await act(async () => { root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PanelProvider><Harness /></PanelProvider></QueryClientProvider>); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   return { root, container };
 }
@@ -77,20 +73,15 @@ describe("DocumentPopoverPanel side panel", () => {
     Object.defineProperty(window, "innerWidth", { value: 1600, configurable: true });
     try {
       const first = await renderHarness();
-      expect(panel().getAttribute("role")).toBeNull();
-      expect(panel().getAttribute("aria-modal")).toBeNull();
-      expect(document.querySelector('[data-testid="document-panel-chat"]')).toBeNull();
+      expect(panel().getAttribute("role")).toBeNull(); expect(panel().getAttribute("aria-modal")).toBeNull();
+      expect(document.querySelector('[data-testid="document-panel-chat"]')).toBeNull(); expect(document.querySelector('[data-testid="document-panel-file-tree"]')!.className).toContain("max-h-48");
       const width = () => panel().style.getPropertyValue("--panel-width");
-      expect(width()).toBe("360px");
-      await press("ArrowRight");
-      expect(width()).toBe("380px");
-      expect(window.localStorage.getItem("taskChatRedesign.propertiesPaneWidth")).toBe("380");
-      first.root.unmount();
-      first.container.remove();
+      expect(width()).toBe("480px"); await press("ArrowRight"); expect(width()).toBe("500px");
+      expect(window.localStorage.getItem("documentPanel.width")).toBe("500"); expect(window.localStorage.getItem("taskChatRedesign.propertiesPaneWidth")).toBeNull();
+      first.root.unmount(); first.container.remove();
       await renderHarness();
-      expect(width()).toBe("380px");
-      await click('[aria-label="Hide file tree"]');
-      expect(document.querySelector('[data-testid="document-panel-file-tree"]')).toBeNull();
+      expect(width()).toBe("500px");
+      await click('[aria-label="Hide file tree"]'); expect(document.querySelector('[data-testid="document-panel-file-tree"]')).toBeNull();
     } finally { Object.defineProperty(window, "innerWidth", { value: original, configurable: true }); }
   });
   it("asks before closing an unsaved document, then returns focus and restores the panels", async () => {
@@ -110,13 +101,15 @@ describe("DocumentPopoverPanel side panel", () => {
   it("asks before navigating away or unloading with an unsaved tab", async () => {
     await renderHarness({ unsavedIds: new Set(["a1"]) });
     await openFile();
-    const link = document.createElement("a");
-    link.href = "#dashboard";
-    document.body.appendChild(link);
+    const link = document.createElement("a"); link.href = "#dashboard"; document.body.appendChild(link);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const blocked = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     await act(async () => { link.dispatchEvent(blocked); });
     expect(confirm).toHaveBeenCalledTimes(1); expect(blocked.defaultPrevented).toBe(true);
+    const dl = document.createElement("a"); dl.href = "#file"; dl.download = ""; document.body.appendChild(dl);
+    const download = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => { dl.dispatchEvent(download); });
+    expect(confirm).toHaveBeenCalledTimes(1); expect(download.defaultPrevented).toBe(false);
     confirm.mockReturnValue(true);
     const allowed = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     await act(async () => { link.dispatchEvent(allowed); });

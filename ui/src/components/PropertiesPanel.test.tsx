@@ -45,14 +45,11 @@ describe("PropertiesPanel", () => {
   let container: HTMLDivElement;
   let root: Root | null = null;
 
-  async function renderPanel({ panelVisible = true }: { panelVisible?: boolean } = {}) {
-    if (root) {
-      flushSync(() => root?.unmount());
-      root = null;
-    }
+  async function renderPanel({ panelVisible = true, remount = true }: { panelVisible?: boolean; remount?: boolean } = {}) {
+    if (root && remount) { flushSync(() => root?.unmount()); root = null; }
     mockPanelState.panelContent = <div data-testid="panel-content">content</div>;
     mockPanelState.panelVisible = panelVisible;
-    root = createRoot(container);
+    root = root ?? createRoot(container);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     flushSync(() => {
       root!.render(
@@ -165,11 +162,14 @@ describe("PropertiesPanel", () => {
       expect(aside!.querySelector('[role="separator"]')).toBeNull();
     });
 
-    it("stays out of the way while the document panel is open and returns afterwards", async () => {
-      mockPanelState.documentPanelOpen = true; await renderPanel();
-      expect(container.querySelector("aside")).toBeNull();
-      mockPanelState.documentPanelOpen = false; await renderPanel();
-      expect(container.querySelector("aside")).not.toBeNull();
+    it("hides itself without unmounting while the document panel is open and returns afterwards", async () => {
+      await renderPanel();
+      const aside = container.querySelector("aside")!;
+      mockPanelState.documentPanelOpen = true; await renderPanel({ remount: false });
+      expect(container.querySelector("aside")).toBe(aside); expect(aside.style.display).toBe("none");
+      expect(aside.querySelector('[data-testid="panel-content"]')).not.toBeNull();
+      mockPanelState.documentPanelOpen = false; await renderPanel({ remount: false });
+      expect(container.querySelector("aside")).toBe(aside); expect(aside.style.display).toBe("");
     });
 
     it("keeps 560px for the task by measuring the row beside the sidebar", async () => {
