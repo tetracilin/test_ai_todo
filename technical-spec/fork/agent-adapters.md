@@ -97,8 +97,17 @@ curl -m 8 http://<public-ip>:8642/health   # expect a timeout
 ```
 
 `/health` needs no key, so a 200 there only shows that the URL reaches Hermes; it does not prove that
-`apiKey` works. In Paperclip, open the agent and choose **Test now**. It sends an authenticated request,
-so **Test now** is the check that the key works, and the `hermes_gateway` environment check must pass.
+`apiKey` works. Paperclip's **Test now** only calls `/health`, so a pass there does not prove the key
+either. Check the key against a protected endpoint and expect 200 (a wrong key returns 401):
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer <apiKey>" \
+  https://<gateway-host>.<tailnet>.ts.net:8448/v1/models
+```
+
+The `hermes_gateway` environment check must pass as well, but a 200 on the protected endpoint is what
+shows that the key works.
 
 ## What each adapter records
 

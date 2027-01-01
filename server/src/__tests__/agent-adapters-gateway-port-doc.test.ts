@@ -52,9 +52,14 @@ describe("agent-adapters.md: Hermes gateway port guide", () => {
     expect(section).toMatch(/\b502\b/);
   });
 
-  it("warns that /health needs no key and that Test now proves the key works", () => {
+  it("warns that /health needs no key and shows a protected-endpoint key check", () => {
     const section = readGatewayGuide();
     expect(section).toMatch(/\/health[^\n]*needs no key/i);
-    expect(section).toMatch(/Test now/);
+    expect(section).toMatch(/Authorization: Bearer/);
+    expect(section).toContain("/v1/models");
+    expect(section).toMatch(/expect 200/i);
+    expect(section).toMatch(/\b401\b/);
+    // Test now only calls /health, so the guide must not claim it proves the key.
+    expect(section).not.toMatch(/Test now\*{0,2}\s+is the check that the key works/i);
   });
 });
