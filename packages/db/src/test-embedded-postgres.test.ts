@@ -145,7 +145,9 @@ describe("getEmbeddedPostgresTestSupport", () => {
   });
 });
 
-describe("migrated database template", () => {
+const databaseSupport = await getEmbeddedPostgresTestSupport();
+
+describe.skipIf(!databaseSupport.supported)("migrated database template", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
