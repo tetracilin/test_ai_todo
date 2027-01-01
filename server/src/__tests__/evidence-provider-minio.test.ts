@@ -40,6 +40,20 @@ describe("sniffAndValidateContentType", () => {
     expect(sniffAndValidateContentType(WEBM_BYTES, "video/webm")).toBe("video/webm");
   });
 
+  it("accepts audio MP4, M4A and WebM bytes that match the declared type", () => {
+    expect(sniffAndValidateContentType(mp4Bytes(), "audio/mp4")).toBe("audio/mp4");
+    expect(sniffAndValidateContentType(mp4Bytes(), "audio/x-m4a")).toBe("audio/x-m4a");
+    expect(sniffAndValidateContentType(WEBM_BYTES, "audio/webm")).toBe("audio/webm");
+  });
+
+  it("refuses a declared audio/mp4 whose bytes are a PNG", () => {
+    expect(() => sniffAndValidateContentType(PNG_BYTES, "audio/mp4")).toThrowError(expect.objectContaining({ status: 422 }));
+  });
+
+  it("refuses a declared audio/webm whose bytes are plain text", () => {
+    expect(() => sniffAndValidateContentType(TEXT_BYTES, "audio/webm")).toThrowError(expect.objectContaining({ status: 422 }));
+  });
+
   it("refuses a declared image/png whose bytes are something else", () => {
     expect(() => sniffAndValidateContentType(JPEG_BYTES, "image/png")).toThrowError(expect.objectContaining({ status: 422 }));
   });

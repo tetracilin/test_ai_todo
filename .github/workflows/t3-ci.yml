@@ -19,6 +19,14 @@
 # workflow-level `paths-ignore` would never report and the PR would wait forever. `unit`
 # always runs, so the SSoT guards still gate every docs change.
 #
+# `unit` and `server-tests` are gates over parallel jobs: the work is in `unit-core`,
+# `unit-ui` and the `server-tests-shard` jobs, which are not required checks themselves.
+#
+# A push to beta does not repeat a test group that ran and passed in the merged pull request
+# on exactly the same files (see scripts/already-tested.mjs). beta requires up-to-date
+# branches, so the files are normally the same. A group the pull request did not run, such as
+# the server tests of a ui change, runs here. Anything unclear runs everything.
+#
 # Hard fork of paperclipai/paperclip: upstream's pr.yml is gone. Its FAST code-behaviour
 # jobs live here; its SLOW jobs (sharded vitest, e2e) moved to t3-nightly.yml.
 # See PLAN_CICD.md §1.2 and technical-spec/fork/ORIGIN.md.
@@ -46,8 +54,15 @@ jobs:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
+      unit_tested: ${{ steps.tested.outputs.unit_tested }}
+      build_tested: ${{ steps.tested.outputs.build_tested }}
+      server_tested: ${{ steps.tested.outputs.server_tested }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -77,11 +92,44 @@ jobs:
           echo "docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+      # Only for beta. develop is what staging and releases are built from, so it is
+      # always tested again. Every doubt or error means that the tests run.
+      - id: tested
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          head=""
+          # GitHub links the merge commit to its pull request a moment after the push.
+          for _ in 1 2 3 4; do
+            head=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+              --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$SHA\")][0].head.sha // empty") || head=""
+            [ -n "$head" ] && break
+            sleep 5
+          done
+          tree=""; head_tree=""; runs="[]"
+          if [ -n "$head" ]; then
+            tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || tree=""
+            head_tree=$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha) || head_tree=""
+            runs=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" \
+              --jq '[.check_runs[] | {name, conclusion, appId: .app.id}]') || runs="[]"
+          fi
+          echo "head=$head tree=$tree head_tree=$head_tree"
+          jq -n --arg tree "$tree" --arg headTree "$head_tree" --argjson checkRuns "$runs" \
+            '{$tree, $headTree, $checkRuns}' | node ./scripts/already-tested.mjs | tee -a "$GITHUB_OUTPUT"
+
   # Salvaged from pr.yml `policy` (fork guards only — the release-manifest and
   # lockfile-bot steps were deleted) plus the typecheck half of
   # pr.yml `typecheck_release_registry`.
-  unit:
-    name: unit
+  unit_core:
+    name: unit-core
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -114,6 +162,8 @@ jobs:
         run: node --test ./scripts/__tests__/run-vitest-stable-shard.test.mjs
       - name: Test e2e shard partition
         run: node --test ./scripts/__tests__/e2e-shard.test.mjs
+      - name: Test which groups a beta push may skip
+        run: node --test ./scripts/__tests__/already-tested.test.mjs
       - name: Test standalone package build concurrency
         run: node --test ./scripts/__tests__/build-standalone-concurrency.test.mjs
       - name: Test agent loop guard and state scripts
@@ -148,11 +198,10 @@ jobs:
       # These two groups are the non-server vitest projects. They need no
       # embedded Postgres, which is what makes the server suites slow and
       # contention-prone. `general-server` and the serialized suites stay in
-      # t3-nightly.yml, exactly as section 1.2 specifies.
+      # t3-nightly.yml, exactly as section 1.2 specifies. The ui and cli group runs in
+      # the `unit-ui` job next to this one.
       - name: Unit tests (shared, db, adapters, plugin SDK)
         run: pnpm run test:run:general --group general-workspaces-b
-      - name: Unit tests (ui, cli)
-        run: pnpm run test:run:general --group general-workspaces-a
 
       # discord-bridge is not a pnpm workspace member (see pnpm-workspace.yaml)
       # and carries its own package-lock.json, so the vitest projects above
@@ -161,13 +210,55 @@ jobs:
         working-directory: discord-bridge
         run: npm ci && npm test
 
+  unit_ui:
+    name: unit-ui
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tested != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.4
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Unit tests (ui, cli)
+        run: pnpm run test:run:general --group general-workspaces-a
+
+  # The required check `unit` - use the EXACT name. It passes only when both jobs passed,
+  # or when they already passed on exactly these files in the merged pull request.
+  unit:
+    name: unit
+    needs: [changes, unit_core, unit_ui]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Gate on the unit jobs
+        env:
+          TESTED: ${{ needs.changes.outputs.unit_tested }}
+          CORE: ${{ needs.unit_core.result }}
+          UI: ${{ needs.unit_ui.result }}
+        run: |
+          echo "unit_tested=$TESTED core=$CORE ui=$UI"
+          if [ "$TESTED" = "true" ]; then
+            echo "these files passed the unit jobs in their pull request; nothing to run"
+            exit 0
+          fi
+          [ "$CORE" = "success" ] && [ "$UI" = "success" ]
+
   # Salvaged wholesale from pr.yml `build`. The client-bundle scan and the
   # no-google network guard are security gates and must block a merge, so this
   # is a required check rather than nightly-only.
   build:
     name: build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.build_tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -192,6 +283,11 @@ jobs:
 
   # The image build is the gate that actually matters for deploys.
   # Same build-args as the deploy workflows so CI exercises the same Dockerfile path.
+  #
+  # Only pushes write the layer cache. Pull requests read the cache of their base branch.
+  # When each pull request wrote its own 2 GB copy, the upload took over two minutes per
+  # run and the copies pushed the base branch's layers out of the 10 GB cache limit. This
+  # job therefore also runs on a push whose tests are skipped.
   build-image:
     name: build-image
     needs: changes
@@ -212,11 +308,11 @@ jobs:
             PAPERCLIP_BUILD_COMMIT=${{ github.sha }}
             PAPERCLIP_BUILD_VERSION=ci-${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
   # Server suites on pull requests that touch server-tested paths
-  # (CICD/PLAN_AI_FACTORY.md decision D3, WP-FACTORY-001). Same shards and
-  # commands as t3-nightly.yml, so a pull request and the nightly run agree.
+  # (CICD/PLAN_AI_FACTORY.md decision D3, WP-FACTORY-001). Same suites and
+  # commands as t3-nightly.yml, split over more shards because a merge waits for them.
   #
   # The job named `server-tests` is the required status check - use the EXACT
   # name. It passes when every shard passed, or when no server-tested path
@@ -240,7 +336,7 @@ jobs:
           relevant=true
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             changed=$(git diff --name-only HEAD^1 HEAD)
-            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qE '^(server/|packages/db/|packages/shared/|packages/adapters/|packages/adapter-utils/|packages/plugins/sdk/|packages/skills-catalog/|packages/teams-catalog/|pnpm-lock\.yaml$|vitest\.config\.ts$|scripts/run-vitest-stable\.mjs$|scripts/general-server-shard\.mjs$)'; then
+            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qE '^(server/|packages/db/|packages/shared/|packages/adapters/|packages/adapter-utils/|packages/plugins/sdk/|packages/skills-catalog/|packages/teams-catalog/|pnpm-lock\.yaml$|vitest\.config\.ts$|scripts/run-vitest-stable\.mjs$|scripts/general-server-shard\.mjs$|scripts/(general-server|serialized)-shard-durations\.json$|\.github/workflows/t3-ci\.yml$)'; then
               relevant=false
             fi
             echo "Changed files:"
@@ -251,14 +347,14 @@ jobs:
 
   server_tests_general:
     name: server-tests-shard (general-server ${{ matrix.shard }})
-    needs: server_changes
-    if: needs.server_changes.outputs.relevant == 'true'
+    needs: [changes, server_changes]
+    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.server_tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -270,19 +366,19 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: general-server shard ${{ matrix.shard }}/3
-        run: pnpm run test:run:general --group general-server --shard-index ${{ matrix.shard }} --shard-count 3
+      - name: general-server shard ${{ matrix.shard }}/4
+        run: pnpm run test:run:general --group general-server --shard-index ${{ matrix.shard }} --shard-count 4
 
   server_tests_serialized:
     name: server-tests-shard (serialized ${{ matrix.shard }})
-    needs: server_changes
-    if: needs.server_changes.outputs.relevant == 'true'
+    needs: [changes, server_changes]
+    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.server_tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -294,24 +390,29 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: serialized shard ${{ matrix.shard }}/2
-        run: pnpm run test:run:serialized --shard-index ${{ matrix.shard }} --shard-count 2
+      - name: serialized shard ${{ matrix.shard }}/4
+        run: pnpm run test:run:serialized --shard-index ${{ matrix.shard }} --shard-count 4
 
   server_tests:
     name: server-tests
-    needs: [server_changes, server_tests_general, server_tests_serialized]
+    needs: [changes, server_changes, server_tests_general, server_tests_serialized]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Gate on the shards
         env:
+          TESTED: ${{ needs.changes.outputs.server_tested }}
           CHANGES: ${{ needs.server_changes.result }}
           RELEVANT: ${{ needs.server_changes.outputs.relevant }}
           GENERAL: ${{ needs.server_tests_general.result }}
           SERIALIZED: ${{ needs.server_tests_serialized.result }}
         run: |
-          echo "changes=$CHANGES relevant=$RELEVANT general=$GENERAL serialized=$SERIALIZED"
+          echo "server_tested=$TESTED changes=$CHANGES relevant=$RELEVANT general=$GENERAL serialized=$SERIALIZED"
+          if [ "$TESTED" = "true" ]; then
+            echo "these files passed the server shards in their pull request; nothing to run"
+            exit 0
+          fi
           if [ "$CHANGES" != "success" ]; then
             echo "server-changes did not finish; failing closed"
             exit 1
