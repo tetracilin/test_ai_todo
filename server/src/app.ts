@@ -44,7 +44,7 @@ import { environmentRuntimeService } from "./services/environment-runtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { issueRoutes } from "./routes/issues.js";
 import { artifactRoutes } from "./routes/artifacts.js";
-import { wopiRoutes } from "./routes/wopi.js";
+import { officeEditorRoutes } from "./routes/wopi.js";
 import { issueTreeControlRoutes } from "./routes/issue-tree-control.js";
 import { schedulingRoutes } from "./routes/scheduling.js";
 import { taskEstimateRoutes } from "./routes/task-estimates.js";
@@ -600,9 +600,7 @@ export async function createApp(
     externalStorage: opts.externalStorage ?? null,
   }));
   api.use(artifactRoutes(db, opts.storageService, opts.externalStorage ?? null));
-  if (process.env.PAPERCLIP_WOPI_STAGING_ENABLED === "true") {
-    api.use(wopiRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
-  }
+  api.use(officeEditorRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
   api.use(schedulingRoutes(db));
   api.use(taskEstimateRoutes(db));
   app.use(mcpGatewayProtocolRoutes(toolGateway));
