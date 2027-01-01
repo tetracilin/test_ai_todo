@@ -3,7 +3,9 @@
 # After every merge into develop or beta, on a timer, and on demand:
 #   1. kill switch off  -> auto-merge is disabled on every open pull request;
 #   2. the OLDEST pull request that has auto-merge and is behind its base (beta or develop)
-#      gets its branch updated (one per run, so pull requests merge one after another);
+#      gets its branch updated, unless another one into the same base is already up to date
+#      and in CI. Pull requests merge one after another, so a second update would only buy
+#      a CI run that the first merge makes worthless;
 #   3. pull requests with green t3-ci and no review verdict are sent to
 #      t3-agent-review again (covers a capped day, a reviewer outage, a draft
 #      marked ready, and automation switched back on);
@@ -12,6 +14,9 @@
 # A merge into beta starts the sweep through `workflow_run` of t3-ci, not through a `push`
 # trigger: a push run would use the workflow file stored on beta, and this job holds the
 # factory app key. `workflow_run` always runs the file from the default branch (develop).
+# `requested` starts it as soon as the merge lands. With `completed` alone the next pull
+# request waited 12 to 20 minutes for the CI run of beta, whose result nothing here reads.
+# `completed` stays as a second chance when the first run found nothing to do.
 #
 # GitHub-hosted runner only. Runs no model and checks out no pull request code.
 # The plan is a pure function: scripts/agent-merge-policy.mjs `sweep`.
@@ -23,7 +28,7 @@ on:
     branches: [develop]
   workflow_run:
     workflows: ["t3-ci"]
-    types: [completed]
+    types: [requested, completed]
   schedule:
     - cron: "17 */3 * * *"
   workflow_dispatch:
@@ -31,8 +36,14 @@ on:
 permissions:
   contents: read
 
+# GitHub keeps one waiting run per group and cancels the older one. The t3-ci runs of pull
+# requests start this workflow too and are skipped below, so they get a group of their own;
+# in the shared group they could cancel a real sweep that is waiting.
 concurrency:
-  group: t3-agent-sweep
+  group: >-
+    ${{ (github.event_name != 'workflow_run' ||
+    (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'beta'))
+    && 't3-agent-sweep' || format('t3-agent-sweep-skip-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:
@@ -79,10 +90,18 @@ jobs:
         run: |
           set -euo pipefail
           # Pull requests into beta and into develop share one queue.
-          for base in beta develop; do
-            gh pr list --repo "${REPO}" --base "${base}" --state open --limit 100 \
-              --json number,createdAt,isDraft,isCrossRepository,mergeStateStatus,autoMergeRequest,headRefOid,labels,author,baseRefName
-          done | jq -s 'add' > prs.json
+          # Right after a merge GitHub answers UNKNOWN until it has compared each branch with
+          # the new base. Asking starts that work, so ask again for up to a minute.
+          for attempt in 1 2 3 4 5 6 7; do
+            for base in beta develop; do
+              gh pr list --repo "${REPO}" --base "${base}" --state open --limit 100 \
+                --json number,createdAt,isDraft,isCrossRepository,mergeStateStatus,autoMergeRequest,headRefOid,labels,author,baseRefName
+            done | jq -s 'add' > prs.json
+            unknown="$(jq '[.[] | select(.autoMergeRequest != null and .mergeStateStatus == "UNKNOWN")] | length' prs.json)"
+            if [ "${unknown}" = "0" ] || [ "${attempt}" = "7" ]; then break; fi
+            echo "${unknown} auto-merge pull request(s) still UNKNOWN; asking again"
+            sleep 10
+          done
           : > enriched.ndjson
           jq -c '.[]' prs.json | while IFS= read -r pr; do
             sha="$(jq -r .headRefOid <<< "${pr}")"
