@@ -12,7 +12,7 @@ import {
   heartbeatRuns,
   instanceUserRoles,
 } from "@paperclipai/db";
-import { verifyLocalAgentJwt } from "../agent-auth-jwt.js";
+import { verifyLocalAgentJwt, type LocalAgentJwtClaims } from "../agent-auth-jwt.js";
 import { isUuidLike, normalizeAgentApiKeyScope, type DeploymentMode } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
@@ -107,6 +107,20 @@ async function resolveLegacyRunResponsibleUserId(
     )
     .then((rows) => rows[0] ?? null);
   return normalizeOptionalString(run?.responsibleUserId);
+}
+
+async function isAgentRunRunning(db: Db, claims: LocalAgentJwtClaims) {
+  if (!isUuidLike(claims.run_id)) return false;
+  const run = await db
+    .select({
+      status: heartbeatRuns.status,
+      companyId: heartbeatRuns.companyId,
+      agentId: heartbeatRuns.agentId,
+    })
+    .from(heartbeatRuns)
+    .where(eq(heartbeatRuns.id, claims.run_id))
+    .then((rows) => rows[0] ?? null);
+  return run?.status === "running" && run.companyId === claims.company_id && run.agentId === claims.sub;
 }
 
 async function loadResponsibleUserMemberships(
@@ -372,6 +386,11 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
       }
       if (agentRecord.status === "pending_approval") {
         next(unauthorized("Agent is pending approval and cannot authenticate"));
+        return;
+      }
+
+      if (claims.run_bound && !(await isAgentRunRunning(db, claims))) {
+        next(unauthorized("The run of this key has ended; the key does not work any more"));
         return;
       }
 
