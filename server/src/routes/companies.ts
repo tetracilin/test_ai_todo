@@ -61,6 +61,7 @@ import {
   workTimelineService,
 } from "../services/index.js";
 import { isCloudManagedInstance } from "../services/cloud-instance.js";
+import { isMemberCompanyCreationEnabled } from "../services/member-company-creation.js";
 import type { StorageService } from "../storage/types.js";
 import { assertBoard, assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
 import { COMPANY_IMPORT_ROUTE_PATH } from "./company-import-paths.js";
@@ -1118,7 +1119,7 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     // Off by default. When on, a signed-in person may create a company and becomes its
     // owner; that gives no rights on the instance or on other companies.
     const memberMayCreate =
-      process.env.PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION === "true" &&
+      isMemberCompanyCreationEnabled() &&
       req.actor.source === "session" &&
       Boolean(req.actor.userId);
     if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || memberMayCreate)) {

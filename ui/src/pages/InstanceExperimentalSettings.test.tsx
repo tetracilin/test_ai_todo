@@ -83,6 +83,7 @@ function defaultExperimentalSettings(): InstanceExperimentalSettingsPayload {
     enableConferenceRoomChat: false,
     enableTaskChatRedesign: false,
     enableClassicTaskInterface: false,
+    enableTaskEstimates: false,
     enableIssuePlanDecompositions: false,
     enableExperimentalFileViewer: false,
     enableExternalObjects: false,

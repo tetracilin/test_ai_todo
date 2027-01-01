@@ -275,6 +275,56 @@ describe("InviteLandingPage", () => {
     });
   });
 
+  it.each([
+    ["health says so", { signUpCodeRequired: true }],
+    ["the server refuses a sign-up without it", {}],
+  ])("asks for the sign-up code when %s, and sends it", async (_case, health) => {
+    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", ...health });
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/invite/pcp_invite_test"]}>
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <Routes>
+              <Route path="/invite/:token" element={<InviteLandingPage />} />
+            </Routes>
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+    });
+    await flushReact();
+    await flushReact();
+
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const values = { name: "Jane", email: "jane@example.com", password: "supersecret", signUpCode: "a-shared-code" };
+    const fillAndSubmit = async () => {
+      await act(async () => {
+        for (const [name, value] of Object.entries(values)) {
+          const input = container.querySelector(`input[name="${name}"]`) as HTMLInputElement | null;
+          if (!input) continue;
+          setValue.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+      await act(async () => {
+        container
+          .querySelector('[data-testid="invite-inline-auth"]')!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await flushReact();
+    };
+    if (!("signUpCodeRequired" in health)) {
+      signUpEmailMock.mockRejectedValueOnce(Object.assign(new Error("Enter the code"), { code: "SIGN_UP_CODE_REQUIRED" }));
+      await fillAndSubmit();
+    }
+    await fillAndSubmit();
+    expect(signUpEmailMock).toHaveBeenLastCalledWith(values);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it("offers Hermes Gateway as the only runtime for agent invites", async () => {
     getInviteMock.mockResolvedValue({
       id: "invite-1",
