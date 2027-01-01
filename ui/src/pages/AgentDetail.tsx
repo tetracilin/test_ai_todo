@@ -4452,7 +4452,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
         onRetryPrompt={retryPrompt}
       />
 
-      <RepeatedToolFailureWarning entries={transcript} />
+      <RepeatedToolFailureWarning entries={transcript} adapterType={adapterType} />
 
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">

@@ -8,12 +8,7 @@ function call(id: string, name: string, input: unknown, ts = "2026-04-08T12:00:0
   return { kind: "tool_call", ts, name, input, toolUseId: id };
 }
 
-function result(
-  id: string,
-  isError: boolean,
-  content = "boom",
-  ts = "2026-04-08T12:00:01.000Z",
-): TranscriptEntry {
+function result(id: string, isError: boolean, content = "boom", ts = "2026-04-08T12:00:01.000Z"): TranscriptEntry {
   return { kind: "tool_result", ts, toolUseId: id, content, isError };
 }
 
@@ -91,7 +86,7 @@ describe("findRepeatedToolFailures", () => {
       call("call-1", "search", { query: "paperclip", status: "running" }),
       result("call-1", true),
     ];
-    expect(findRepeatedToolFailures(entries, 1)).toEqual([{ name: "search", count: 1 }]);
+    expect(findRepeatedToolFailures(entries, { minCount: 1 })).toEqual([{ name: "search", count: 1 }]);
   });
 
   it("returns name and count only, never input or error text", () => {
@@ -116,9 +111,20 @@ describe("findRepeatedToolFailures", () => {
 
   it("matches repeated failing ACP tool calls whose update text differs", () => {
     const lines = Array.from({ length: 5 }, (_, i) =>
-      JSON.stringify({ type: "acpx.tool_call", name: "read", toolCallId: `tool-${i}`, status: "failed", text: `ENOENT ${i}`, input: { file: "x" } }),
-    );
+      JSON.stringify({ type: "acpx.tool_call", name: "read", toolCallId: `tool-${i}`, status: "failed", text: `ENOENT ${i}`, input: { file: "x" } }));
     const entries = lines.flatMap((line) => parseAcpxStdoutLine(line, "2026-04-08T12:00:00.000Z"));
-    expect(findRepeatedToolFailures(entries)).toEqual([{ name: "read", count: 5 }]);
+    expect(findRepeatedToolFailures(entries, { adapterType: "claude_local" })).toEqual([{ name: "read", count: 5 }]);
+  });
+
+  it("does not merge calls that differ only in text, id or status arguments", () => {
+    const entries: TranscriptEntry[] = [];
+    for (const key of ["text", "id", "status"]) {
+      for (let index = 0; index < 5; index += 1) {
+        entries.push(call(`${key}-${index}`, `tool_${key}`, { [key]: `${key}-${index}` }));
+        entries.push(result(`${key}-${index}`, true));
+      }
+    }
+    expect(findRepeatedToolFailures(entries)).toEqual([]);
+    expect(findRepeatedToolFailures(entries, { adapterType: "codex_local" })).toEqual([]);
   });
 });

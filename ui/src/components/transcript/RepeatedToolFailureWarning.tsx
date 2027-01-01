@@ -7,8 +7,8 @@ import { findRepeatedToolFailures } from "../../lib/repeated-tool-failures";
  * Warns the operator when one tool call keeps failing with the same input.
  * Shows only the tool name and the count — never the input or the error text.
  */
-export function RepeatedToolFailureWarning({ entries }: { entries: readonly TranscriptEntry[] }) {
-  const failures = useMemo(() => findRepeatedToolFailures(entries), [entries]);
+export function RepeatedToolFailureWarning({ entries, adapterType }: { entries: readonly TranscriptEntry[]; adapterType?: string }) {
+  const failures = useMemo(() => findRepeatedToolFailures(entries, { adapterType }), [entries, adapterType]);
   if (failures.length === 0) return null;
 
   return (
