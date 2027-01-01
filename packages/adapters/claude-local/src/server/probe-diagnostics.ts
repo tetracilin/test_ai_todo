@@ -52,7 +52,7 @@ export function logRedactedSandboxProbeDiagnostic(
  *   - the URL has no query and no fragment.
  *
  * The function returns the normalized URL string, or `null` when any rule
- * fails. The caller shows a fixed `claude login` hint when the function returns
+ * fails. The caller shows a fixed `claude auth login` hint when the function returns
  * `null`.
  */
 export function normalizeClaudeLoginUrl(raw: string | null | undefined): string | null {
@@ -77,11 +77,11 @@ export function normalizeClaudeLoginUrl(raw: string | null | undefined): string 
 /**
  * Build the fixed auth-required hint for a Test-result check. When the login URL
  * normalizes to a safe value, the hint names it. Otherwise the hint tells the
- * operator to run `claude login`.
+ * operator to run `claude auth login`.
  */
 export function buildClaudeLoginRequiredHint(loginUrl: string | null | undefined): string {
   const safeUrl = normalizeClaudeLoginUrl(loginUrl);
   return safeUrl
-    ? `Run \`claude login\` and complete sign-in at ${safeUrl}, then retry.`
-    : "Run `claude login` in this environment, then retry the probe.";
+    ? `Run \`claude auth login\` and complete sign-in at ${safeUrl}, then retry.`
+    : "Run `claude auth login` in this environment, then retry the probe.";
 }

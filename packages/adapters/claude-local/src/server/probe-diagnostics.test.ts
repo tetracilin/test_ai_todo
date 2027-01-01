@@ -52,19 +52,19 @@ describe("normalizeClaudeLoginUrl", () => {
 describe("buildClaudeLoginRequiredHint", () => {
   it("names a safe login URL in the hint", () => {
     expect(buildClaudeLoginRequiredHint("https://claude.ai/login")).toBe(
-      "Run `claude login` and complete sign-in at https://claude.ai/login, then retry.",
+      "Run `claude auth login` and complete sign-in at https://claude.ai/login, then retry.",
     );
   });
 
   it("falls back to the fixed hint for an unsafe URL", () => {
     expect(buildClaudeLoginRequiredHint("https://evil.example.com/claude-login?leak=secret")).toBe(
-      "Run `claude login` in this environment, then retry the probe.",
+      "Run `claude auth login` in this environment, then retry the probe.",
     );
   });
 
   it("falls back to the fixed hint for a null URL", () => {
     expect(buildClaudeLoginRequiredHint(null)).toBe(
-      "Run `claude login` in this environment, then retry the probe.",
+      "Run `claude auth login` in this environment, then retry the probe.",
     );
   });
 });

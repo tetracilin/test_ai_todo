@@ -31,7 +31,10 @@ Keep these credentials distinct:
   stores the same value as `agentDefaultsPayload.apiKey` so it can call Hermes.
 - Paperclip agent key: created after the board approves the join request and
   claimed once by the Hermes agent. Hermes uses this key as
-  `PAPERCLIP_API_KEY` when it calls Paperclip.
+  `PAPERCLIP_API_KEY` when it starts Paperclip calls outside a Paperclip run.
+- Paperclip run key: Paperclip makes one for each `hermes_gateway` run when
+  `paperclipApiUrl` is set, and sends it in the run instructions. It stops when
+  the run ends. You do not store or configure it.
 
 Do not reuse the Hermes gateway key as the Paperclip agent key. The Hermes
 gateway key authenticates Paperclip-to-Hermes traffic; the claimed Paperclip key
