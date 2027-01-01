@@ -5,14 +5,18 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPANY_ARTIFACTS_MAX_LIMIT } from "@paperclipai/shared";
-import { DocumentPopoverPanel } from "./DocumentPopoverPanel";
+import { DocumentPopoverPanel, type DocumentPanelRequest } from "./DocumentPopoverPanel";
 import { artifactTreePaths } from "./DocumentPanelFileTree";
 import { PanelProvider, usePanel } from "../context/PanelContext";
 
 const mockList = vi.hoisted(() => vi.fn());
 vi.mock("../api/artifacts", () => ({ artifactsApi: { list: mockList } }));
 // Word and Excel tabs open the Office editor, which lists the task's versioned files.
-vi.mock("../api/issues", () => ({ issuesApi: { listArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }) } }));
+vi.mock("../api/issues", () => {
+  const doc = (id: string, key: string, title: string, body: string) => ({ id, key, title, format: "markdown", body, latestRevisionId: "r1" });
+  const api = { listArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }), listDocuments: vi.fn(async (issueId: string) => [issueId === "i2" ? doc("d2", "notes", "Other", "Other task body") : doc("d1", "plan", "Plan", "Plan body")]), getDocument: vi.fn(async (issueId: string, key: string) => (issueId === "i2" ? doc("d2", key, "Other", "Other task body") : doc("d1", key, "Plan", "Plan body"))) };
+  return { issuesApi: api };
+});
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -172,6 +176,40 @@ describe("DocumentPopoverPanel file tree", () => {
     mockList.mockResolvedValue({ artifacts: [], nextCursor: null });
     await renderPanel();
     expect(document.querySelector('[data-testid="document-panel-file-tree"]')?.textContent).toContain("No artifacts");
+  });
+});
+
+describe("DocumentPopoverPanel document requests", () => {
+  it("selects an open document tab instead of adding one when a row opens a file the tree opened first", async () => {
+    mockList.mockResolvedValue({ artifacts: [artifact("document:d1", "Plan"), artifact("document:d2", "Notes")], nextCursor: null });
+    const container = document.createElement("div"); document.body.appendChild(container);
+    function Harness() {
+      const [request, setRequest] = useState<DocumentPanelRequest | null>(null); const nonce = useRef(0);
+      return (<><button data-testid="row-open" onClick={() => setRequest({ kind: "document", document: { id: "d1", key: "plan", title: "Plan" }, nonce: (nonce.current += 1) })}>Open row</button>
+        <DocumentPopoverPanel documentKey="plan" request={request} issue={{ id: "i1", identifier: "T-1", title: "Task" }} onClose={() => {}} companyId="c1" projectId="p1" /></>);
+    }
+    const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const click = async (selector: string) => { await act(async () => { (document.querySelector(selector) as HTMLElement).click(); }); await wait(); };
+    await act(async () => { createRoot(container).render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Harness /></QueryClientProvider>); });
+    await wait();
+    const tabs = () => [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
+    await click('[data-file-tree-path="T-1"]'); await click('[data-file-tree-path="T-1/Plan"]'); await click('[data-file-tree-path="T-1/Notes"]');
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan", "Notes"]);
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    await click('[data-testid="row-open"]');
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan", "Notes"]);
+    expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
+  });
+  it("opens a file tree document of another task through that task's documents API", async () => {
+    mockList.mockResolvedValue({ artifacts: [{ id: "document:d2", title: "Notes", issue: { id: "i2", identifier: "T-2", title: "Other" } }], nextCursor: null });
+    const subject = { documentsQueryKey: ["page"], documentRevisionsQueryKey: (key: string) => ["page", key], listDocuments: vi.fn().mockResolvedValue([]), getDocument: vi.fn(), upsertDocument: vi.fn() };
+    const container = document.createElement("div"); document.body.appendChild(container);
+    const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const click = async (selector: string) => { await act(async () => { (document.querySelector(selector) as HTMLElement).click(); }); await wait(); };
+    await act(async () => { createRoot(container).render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><DocumentPopoverPanel documentKey="plan" issue={{ id: "i1", identifier: "T-1", title: "Task" }} subject={subject} onClose={() => {}} companyId="c1" projectId="p1" /></QueryClientProvider>); });
+    await wait(); await click('[data-file-tree-path="T-2"]'); await click('[data-file-tree-path="T-2/Notes"]'); await wait();
+    expect(document.querySelector('[data-testid="document-panel-edit"]')?.textContent).toContain("Other task body");
+    expect(subject.listDocuments).not.toHaveBeenCalled();
   });
 });
 
