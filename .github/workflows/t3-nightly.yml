@@ -210,6 +210,10 @@ jobs:
           # Set the `SELECTABLE_ADAPTER_TYPES` environment variable on the
           # `staging` GitHub Environment to override this default.
           PAPERCLIP_SELECTABLE_ADAPTER_TYPES: ${{ vars.SELECTABLE_ADAPTER_TYPES || 'hermes_gateway,claude_local,hermes_local' }}
+          # Who may create an account and a company. Both come from variables on the `staging`
+          # GitHub Environment; unset means no domain limit and only admins create companies.
+          PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS: ${{ vars.SIGN_UP_EMAIL_DOMAINS || '' }}
+          PAPERCLIP_ALLOW_MEMBER_COMPANY_CREATION: ${{ vars.ALLOW_MEMBER_COMPANY_CREATION || 'false' }}
           # Word and Excel editor. Turn it on with the variable OFFICE_EDITOR_ENABLED=true on the
           # `staging` GitHub Environment, after deploy/office/compose.yaml runs on the host.
           PAPERCLIP_WOPI_STAGING_ENABLED: ${{ vars.OFFICE_EDITOR_ENABLED || 'false' }}
