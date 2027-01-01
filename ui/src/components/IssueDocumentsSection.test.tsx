@@ -554,6 +554,31 @@ describe("IssueDocumentsSection", () => {
     queryClient.clear();
   });
 
+  it("ignores an attachment request from another issue and opens a matching one once", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    mockIssuesApi.listDocuments.mockResolvedValue([createIssueDocument({ id: "document-plan", key: "plan", title: "Plan", body: "Plan body text" })]);
+    const attachment = { id: "attachment-1", originalFilename: "Report.docx", contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", contentPath: "/api/attachments/attachment-1/content" };
+    const request = { issueId: "issue-1", attachment, token: 1 };
+    const onConsumed = vi.fn();
+    const root = createRoot(container);
+    const render = (issueId: string, attachmentToOpen: ComponentProps<typeof IssueDocumentsSection>["attachmentToOpen"]) => root.render(
+      <QueryClientProvider client={queryClient}>
+        <IssueDocumentsSection issue={{ ...createIssue(), id: issueId }} canDeleteDocuments={false} attachmentToOpen={attachmentToOpen} onAttachmentToOpenConsumed={onConsumed} />
+      </QueryClientProvider>,
+    );
+    await act(async () => { render("issue-2", request); });
+    await flush(); await flush();
+    expect(document.querySelector('[data-testid="document-panel-edit"]')).toBeNull();
+    expect(onConsumed).not.toHaveBeenCalled();
+    await act(async () => { render("issue-1", request); });
+    await flush(); await flush();
+    const tabs = [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Report.docx"]);
+    expect(onConsumed).toHaveBeenCalledTimes(1);
+    await act(async () => { root.unmount(); });
+    queryClient.clear();
+  });
+
   it("loads a case document in the panel through its subject and keeps mentions and image upload on a new document tab", async () => {
     const caseDoc = createIssueDocument({ id: "case-document-1", issueId: "case-1", key: "body", title: "Body", body: "Case panel body" });
     const getDocument = vi.fn().mockResolvedValue(caseDoc);
