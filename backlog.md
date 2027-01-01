@@ -4,7 +4,7 @@ role: backlog
 status: ACTIVE
 owner: tetracilin
 siblings: [roadmap.md, design.md]
-updated: 2026-12-31
+updated: 2027-01-01
 title: T3 Backlog — master business process as user-story specs
 project: Business Optimizer / T3 PM-IDE (WP-T3-PMIDE-MVP-001)
 repo: tetracilin/test_ai_todo (hard fork of paperclipai/paperclip; work lands on main)
@@ -439,6 +439,62 @@ confidence value and no replaceable judge were found.
 - Slicing: **S0** design analysis → **S1** store and API (AC 1, 2, 5, 6) → **S2** list and
   marks (AC 3) → **S3** judge (AC 4).
 
+#### PC-017 Run observability — prompt, tool call, output — [Operator/Founder] [Slice 1 · PRIORITY RAISED 2026-12-28]
+As the operator, I want one control-plane view of every agent run showing the exact prompt,
+each tool call with its input and result, and the final output, so that I can see why an
+agent did what it did, debug it, and trust it without reading raw logs *(owner decision
+2026-12-28: observation is prioritised ahead of NEXT-horizon work)*.
+
+*Id note:* this story was drafted as PC-012, which already names the portability floor
+(`technical-spec/designs/t3-slice1-feature-plan.md`). Merged pull requests #341, #342, #343, #349, #351, #352, #360, #361, #362 and #404
+carry "(PC-012)" in their titles; they belong to this story, PC-017 (as do #344 and #374,
+which carry no id).
+
+*Starting point (read in code, `beta` d681f2b33):* `AdapterInvocationMeta.prompt` /
+`promptMetrics` / `commandNotes` hold the prompt; `TranscriptEntry` has `assistant`,
+`thinking`, `user`, `tool_call`, `tool_result`, `result` (tokens + `costUsd`). Registered
+secret values are removed **on read**, by `redactForRun` in the run routes
+(`server/src/services/run-secret-redaction.ts`, `server/src/routes/agents.ts`).
+
+1. **Run detail** shows, in order: the full assembled prompt (with `promptMetrics`), then
+   the timeline of `thinking` and `tool_call` → `tool_result` pairs matched by `toolUseId`
+   (name, input, output, error flag, duration), then the final output and `result` (tokens
+   in/out/cached, `costUsd`, model, adapter).
+2. **Run list** (the control plane) across agents and Issues: filter by agent, Issue,
+   adapter/model, status, error-only, date; sort by cost and duration; one click from an
+   Issue, an agent, or a cost row to the run.
+3. **Live** runs stream into the same view, not a second one.
+4. **Redaction holds**: the view reads only the existing run API responses, which are
+   already redacted by `redactForRun`; it adds no unredacted read path. Secret values and
+   `confidential` content (AD-021, AD-026) never render; large tool outputs are truncated
+   with an expand control and a stored-size note. A test proves a registered secret does
+   not appear in the prompt, tool input, or tool output the API returns.
+5. **Coverage report**: adapters that cannot supply the prompt or tool calls show "not
+   captured" explicitly, never an empty pane. A list of adapters by capture level
+   (prompt / tool calls / output) is kept and is an acceptance check.
+6. **Factory runs (phase 2)**: runs from the self-development factory (GitHub Actions
+   builder/reviewer/designer, Hermes kanban workers, `claude-coder`) link to the same view
+   or to a stored transcript, keyed by Issue and branch. Pairs with the Org-chart
+   routing/cost view (owner request 2026-12-27).
+7. **Read-only by default**: no re-run, edit, or approve controls in the first slice.
+- Binding: `heartbeat_runs` + run log, `AdapterInvocationMeta`, `TranscriptEntry`
+  (`packages/adapter-utils`), `ui/src/pages/AgentDetail.tsx`, `ui/src/pages/Runs.tsx`,
+  `RunTranscriptView`, `IssueRunLedger`, `Costs.tsx`
+- Open questions: (a) retention and storage size for full prompts and tool outputs;
+  (b) external trace store (Langfuse re-deploy vs. Hermes-native logs, open in AD-036) or
+  inside Paperclip — default: inside Paperclip first; (c) who may see prompts that contain
+  engineer chat content (access rule).
+- Slicing and status (2027-01-01):
+  - **S1 run detail (AC 1, 4, 5, 7) — done.** Prompt or "not captured" #342, #361; Hermes
+    prompt recorded #343; final output, tokens and cost #349, #352; tool-call duration and
+    size, truncation with full size and "Show all" #344; redaction test #341; adapter
+    capture list #360; repeated failing tool call warning #374.
+  - **S2 run list + live (AC 2, 3) — partly done.** Runs page with agent, Issue, status,
+    error-only and date filters #351, #362, #404; the run detail page already streams live
+    runs. Open: adapter/model filter, sort by cost and duration, open runs from `Costs`.
+  - **S3 factory runs (AC 6) — not started**; needs a design note first (where factory
+    transcripts are stored).
+
 ### Bridge to process [Slice 2]
 
 #### PC-008 Master-process template — [PM] [Slice 2]
@@ -691,7 +747,7 @@ authority, recorded by Sale; Nhóm hỗ trợ owns Mua hàng in part 2.
 | Slice | Stories | Gate to advance |
 |---|---|---|
 | Slice 0 (infra) | kvm8 stabilise — 2 stacks, 1 Caddy, UFW, NAS backups | AUDIT-KVM8-001 D-items closed |
-| Slice 1 — 1 engineer | Substrate first: PC-001, 002, 004, 007, 011 → then WP-0 (four verbs, incl. PC-010) on top → supporting PC-003, 005, 006 + PC-402 (pilot) | One real job order end-to-end through the gate; `wp0_evidence_via_bot` band met (≥80% pass, <50% after 1 week = abort/revisit channel — measured via PC-011); usable WP-close export |
+| Slice 1 — 1 engineer | Substrate first: PC-001, 002, 004, 007, 011 → then WP-0 (four verbs, incl. PC-010) on top → supporting PC-003, 005, 006 + PC-402 (pilot). **PC-017 run observability runs in parallel, priority raised 2026-12-28** | One real job order end-to-end through the gate; `wp0_evidence_via_bot` band met (≥80% pass, <50% after 1 week = abort/revisit channel — measured via PC-011); usable WP-close export |
 | Slice 2 — engineering phases | PC-008, 009, 201..205, 301, 302, 401, 403..406, 501 | OQ-2/3/4 decided; C14 hook landed |
 | Slice 3 — whole org | PC-101..107, 303..305, 502 | Sale/Sourcing/Kế toán onboarded; C16 resolved before defense work enters |
 
@@ -706,6 +762,7 @@ Record issue numbers here as they are filed.
 | PC-001 | [#41](https://github.com/tetracilin/test_ai_todo/issues/41) | 2026-09-02 |
 | PC-013 | [#358](https://github.com/tetracilin/test_ai_todo/issues/358) (use-case collection; slices not yet filed) | 2026-12-31 |
 | PC-014 | [#356](https://github.com/tetracilin/test_ai_todo/issues/356) (slices not yet filed) | 2026-12-31 |
+| PC-017 | S1 [#340](https://github.com/tetracilin/test_ai_todo/issues/340) (closed: shipped by the S1 pull requests listed in the story); S2 rest [#416](https://github.com/tetracilin/test_ai_todo/issues/416); S3 not yet filed | 2026-12-28 |
 
 ---
 

@@ -4,7 +4,7 @@ role: roadmap
 status: ACTIVE
 owner: tetracilin
 siblings: [backlog.md, design.md]
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # T3 Company OS — Roadmap
@@ -52,6 +52,10 @@ selective cherry-picks at the owner's discretion.
 - **CTO** — "Closing a work package exports dossiers, activity, and an evidence index;
   who did what, with what evidence, is queryable — the performance record builds
   itself and replanning latency is measurable."
+- **Operator / founder** — "When an agent, the factory, or the chat bot does something, I
+  open one screen and see the exact prompt it was given, every tool call it made (with
+  input and result), and its output — for any run, live or past, with its cost. I never
+  have to guess why an agent did what it did."
 - **Founder as portable operator** — "The whole company — agents, skills, memory,
   process templates — exports and imports, so my operating system goes with me to
   wherever I set up the next project."
@@ -70,6 +74,13 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
   (system-prompt layer); code, prompts, and docs stay English.
 - Wedge metric: ≥80% of evidence items arrive via the bot without PM re-entry in a
   one-week, one-engineer + one-PM pilot (bands and abort criterion in `backlog.md`).
+- **Run observability — control plane for prompt, tool call, and output** *(priority
+  raised 2026-12-28, owner decision; backlog PC-017)*. One place to see, per run, the full
+  prompt sent, every tool call with its input and result, and the final output, plus cost
+  and model. Built on the data the fork already records (invocation meta, transcript
+  entries, run log), then extended to the factory's runs. It ranks **ahead of NEXT** and
+  runs alongside the recorder loop: the pilot cannot be debugged or trusted without it.
+  Run detail and the Runs page shipped 2026-12-30 to 2027-01-01; factory runs are open (S2 rest #416).
 
 ### NEXT
 
