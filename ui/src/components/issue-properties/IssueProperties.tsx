@@ -95,6 +95,7 @@ import {
   toDateTimeLocalValue,
 } from "./helpers";
 import { IssueEffortRow } from "./IssueEffortRow";
+import { IssueScheduleRow } from "./IssueScheduleRow";
 import { PropertyPicker } from "./property-picker";
 import { PropertyChip, PropertyRow, PropertySection } from "./primitives";
 import { issueReviewPolicyBadge } from "../../lib/review-policy";
@@ -158,6 +159,9 @@ interface IssuePropertiesProps {
   canRequestPlan?: boolean;
   /** Action for the Plan tab's empty-state "Ask agent to plan" CTA. */
   onRequestPlan?: () => void;
+  /** Whether the current user has write access. A read-only person sees the
+   * schedule slot but not its controls. The server still enforces the write. */
+  canWrite?: boolean;
 }
 
 export interface IssuePropertiesDocumentDeepLink {
@@ -207,6 +211,7 @@ export function IssueProperties({
   documentDeepLink,
   canRequestPlan = false,
   onRequestPlan,
+  canWrite = true,
 }: IssuePropertiesProps) {
   const { selectedCompanyId } = useCompany();
   const { isMobile } = useSidebar();
@@ -2193,6 +2198,13 @@ export function IssueProperties({
           issueId={issue.id}
           status={issue.status}
           enabled={taskEstimatesEnabled}
+        />
+
+        <IssueScheduleRow
+          key={issue.id}
+          companyId={companyId ?? null}
+          issueId={issue.id}
+          canWrite={canWrite}
         />
 
         {showAssigneeAdapterOptions ? (
