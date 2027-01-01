@@ -60,13 +60,8 @@ const mockAgentsApi = vi.hoisted(() => ({
 }));
 const mockAccessApi = vi.hoisted(() => ({
   getCurrentBoardAccess: vi.fn(async () => ({
-    user: null,
-    userId: "user-b",
-    isInstanceAdmin: false,
-    companyIds: ["c1"],
+    user: null, userId: "user-b", isInstanceAdmin: false, companyIds: ["c1"], source: "session", keyId: null,
     memberships: [{ companyId: "c1", membershipRole: "owner", status: "active" }],
-    source: "session",
-    keyId: null,
   })),
 }));
 const mockApprovalsApi = vi.hoisted(() => ({

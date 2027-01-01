@@ -289,15 +289,9 @@ export function Dashboard() {
         <div className="flex items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-500/25 dark:bg-amber-950/60">
           <div className="flex items-center gap-2.5">
             <Bot className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            {canCreateAgents ? (
-              <p className="text-sm text-amber-900 dark:text-amber-100">
-                You have no agents.
-              </p>
-            ) : (
-              <p className="text-sm text-amber-900 dark:text-amber-100">
-                {CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE}
-              </p>
-            )}
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              {canCreateAgents ? "You have no agents." : CHIEF_OF_STAFF_NO_PERMISSION_MESSAGE}
+            </p>
           </div>
           {canCreateAgents && (
             <button

@@ -386,6 +386,7 @@ function OnboardingWizardInner({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [chiefOfStaffNotice, setChiefOfStaffNotice] = useState(false);
+  const continueSetupRef = useRef<HTMLButtonElement>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
 
@@ -519,6 +520,10 @@ function OnboardingWizardInner({
     Boolean(createdCompanyId) && companyAgentsLoaded && !rosterHasLeadAgent && !mayCreateAgents;
   // A failed roster lookup fails open: nobody is trapped in the wizard.
   const closeWouldStrand = missingChiefOfStaff && !companyAgentsError && mayCreateAgents;
+  // The company request is in flight: the company is about to be saved, so
+  // closing now strands it as surely as closing after the save would.
+  const savingCompany = loading && !createdCompanyId;
+  useEffect(() => { if (chiefOfStaffNotice) continueSetupRef.current?.focus(); }, [chiefOfStaffNotice]);
   // The step the request wants, mirrored for the same reason. `initialStep` is
   // *derived* - from the company list, and now from the goal list behind
   // `useCompanyMission` - so its value changes whenever one of those queries
@@ -867,7 +872,7 @@ function OnboardingWizardInner({
   }
 
   function handleClose() {
-    if (closeWouldStrand) {
+    if (closeWouldStrand || savingCompany) {
       setChiefOfStaffNotice(true);
       return;
     }
@@ -1325,6 +1330,8 @@ function OnboardingWizardInner({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    // The notice owns the screen while it is up; shortcuts must not act behind it.
+    if (chiefOfStaffNotice) return;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       // Every button below is disabled while a request is in flight. The
@@ -1386,6 +1393,7 @@ function OnboardingWizardInner({
             scroll container. A plain div preserves the background without scroll-locking. */}
         <div className="fixed inset-0 z-50 bg-background" />
         <div className="fixed inset-0 z-50 flex" onKeyDown={handleKeyDown}>
+          <div className="contents" inert={chiefOfStaffNotice}>
           {/* Close button */}
           <button
             onClick={handleClose}
@@ -2352,6 +2360,7 @@ function OnboardingWizardInner({
           >
             <AsciiArtAnimation />
           </div>
+          </div>
 
           {/* Close was refused because the company still has no chief of staff */}
           {chiefOfStaffNotice && (
@@ -2359,7 +2368,11 @@ function OnboardingWizardInner({
               <div className="w-full max-w-md space-y-4 rounded-md border border-border bg-card p-6 text-center">
                 <h2 className="text-base font-semibold">Still needs its chief of staff</h2>
                 <p className="text-sm text-muted-foreground">{CHIEF_OF_STAFF_REQUIRED_MESSAGE}</p>
-                <Button size="sm" onClick={() => setChiefOfStaffNotice(false)}>
+                <Button
+                  ref={continueSetupRef}
+                  size="sm"
+                  onClick={() => setChiefOfStaffNotice(false)}
+                >
                   Continue setup
                 </Button>
               </div>

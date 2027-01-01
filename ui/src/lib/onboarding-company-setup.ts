@@ -23,10 +23,9 @@ export function countLeadAgents(agents: ReadonlyArray<AgentMarkerCarrier> | unde
 }
 
 /**
- * Best-effort client mirror of `agents:create` for a human board member.
- * Owner and admin hold it by default; per-user extra grants are not on the
- * board-access payload, and the server stays authoritative. Unknown access
- * fails open so a lookup blip never blocks a setup the server would accept.
+ * Best-effort client mirror of `agents:create` for a human board member:
+ * owner/admin hold it, per-user grants are not in this payload, the server
+ * stays authoritative, and unknown access fails open.
  */
 export function boardCanCreateAgents(
   companyId: string | null | undefined,

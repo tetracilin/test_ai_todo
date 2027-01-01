@@ -41,11 +41,7 @@ const mockAgentsApi = vi.hoisted(() => ({
   saveInstructionsFile: vi.fn(),
   testEnvironment: vi.fn(),
 }));
-const mockCompaniesApi = vi.hoisted(() => ({
-  create: vi.fn(),
-  list: vi.fn(),
-  detachInflightList: vi.fn(),
-}));
+const mockCompaniesApi = vi.hoisted(() => ({ create: vi.fn(), list: vi.fn(), detachInflightList: vi.fn() }));
 const mockAccessApi = vi.hoisted(() => ({ getCurrentBoardAccess: vi.fn() }));
 const mockAuthApi = vi.hoisted(() => ({ getSession: vi.fn() }));
 vi.mock("../api/auth", async (importOriginal) => {
@@ -208,16 +204,12 @@ describe("OnboardingWizard — which step it lands on", () => {
       user: { id: "user-1", name: "User", email: "user-1@example.com", image: null },
     });
     mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
-      user: null,
-      userId: "user-1",
-      isInstanceAdmin: false,
-      companyIds: ["company-1", "company-2"],
+      user: null, userId: "user-1", isInstanceAdmin: false,
+      companyIds: ["company-1", "company-2"], source: "session", keyId: null,
       memberships: [
         { companyId: "company-1", membershipRole: "owner", status: "active" },
         { companyId: "company-2", membershipRole: "owner", status: "active" },
       ],
-      source: "session",
-      keyId: null,
     });
     mockAgentsApi.adapterModels.mockResolvedValue([]);
     mockAgentsApi.hire.mockResolvedValue({ agent: { id: "agent-1" }, approval: null });
@@ -910,23 +902,13 @@ describe("OnboardingWizard — which step it lands on", () => {
 
   describe("a company without its chief of staff", () => {
     async function click(el: Element) {
-      await act(async () => {
-        el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      });
+      await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     }
     function buttonByText(text: string) {
-      return (
-        [...document.body.querySelectorAll("button")].find((b) =>
-          b.textContent?.includes(text),
-        ) ?? null
-      );
+      return [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) ?? null;
     }
     function closeButton() {
-      return (
-        [...document.body.querySelectorAll("button")].find((b) =>
-          b.querySelector(".sr-only")?.textContent?.includes("Close"),
-        ) ?? null
-      );
+      return [...document.body.querySelectorAll("button")].find((b) => b.querySelector(".sr-only")?.textContent?.includes("Close")) ?? null;
     }
     async function openForAgentlessCompany(companyId = "company-1", expectAgentStep = true) {
       dialogState.onboardingOpen = true;
@@ -970,16 +952,9 @@ describe("OnboardingWizard — which step it lands on", () => {
     });
 
     it("resumes the lead agent step for the same company after a reload, without a second company", async () => {
-      window.localStorage.setItem(
-        ONBOARDING_STORAGE_KEY,
-        JSON.stringify({
-          step: 3,
-          companyName: "Acme",
-          companyGoal: "Ship the thing",
-          createdCompanyId: "company-1",
-          agentName: "Chief of staff",
-        }),
-      );
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({
+        step: 3, companyName: "Acme", companyGoal: "Ship the thing", createdCompanyId: "company-1", agentName: "Chief of staff",
+      }));
       routerState.pathname = "/onboarding";
       mockGoalsApi.list.mockResolvedValue([COMPANY_GOAL]);
       await render();
@@ -1000,13 +975,9 @@ describe("OnboardingWizard — which step it lands on", () => {
 
     it("tells someone who cannot create agents who can finish, and lets them close", async () => {
       mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
-        user: null,
-        userId: "viewer-1",
-        isInstanceAdmin: false,
-        companyIds: ["company-1"],
+        user: null, userId: "viewer-1", isInstanceAdmin: false, companyIds: ["company-1"],
+        source: "session", keyId: null,
         memberships: [{ companyId: "company-1", membershipRole: "viewer", status: "active" }],
-        source: "session",
-        keyId: null,
       });
       await openForAgentlessCompany("company-1", false);
 
@@ -1017,6 +988,52 @@ describe("OnboardingWizard — which step it lands on", () => {
       await click(buttonByText("Close")!);
       await settle();
       expect(dialogState.closeOnboarding).toHaveBeenCalled();
+    });
+
+    it("refuses to close while the company is being created, then resumes at the agent step", async () => {
+      let resolveCreate: (c: { id: string; issuePrefix: string }) => void = () => {};
+      mockCompaniesApi.create.mockReturnValue(new Promise((r) => { resolveCreate = r; }));
+      mockGoalsApi.create.mockResolvedValue({ id: "goal-1" });
+      routerState.pathname = "/onboarding";
+      await render();
+      await settle();
+      setControlledValue(document.body.querySelector("input")! as HTMLInputElement, "Initech");
+      await settle();
+      await click(buttonByText("Next")!);
+      await settle();
+      setControlledValue(missionTextarea()!, "Initech's mission");
+      await settle();
+      await click(confirmMissionButton()!);
+      await click(closeButton()!);
+      await settle();
+      expect(dialogState.closeOnboarding).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("still needs its chief of staff");
+      await act(async () => resolveCreate({ id: "company-1", issuePrefix: "PC1" }));
+      await settle();
+      await click(buttonByText("Continue setup")!);
+      await settle();
+      expect(mockCompaniesApi.create).toHaveBeenCalledTimes(1);
+      expect(currentStep()).toBe("agent");
+    });
+
+    it("moves focus to Continue setup and blocks the form and shortcuts behind the notice", async () => {
+      mockAgentsApi.list.mockResolvedValue([]);
+      await openForAgentlessCompany();
+      await click(closeButton()!);
+      await settle();
+      expect(document.activeElement?.textContent).toContain("Continue setup");
+      expect(document.body.querySelector("[inert]")).not.toBeNull();
+      const surface = document.body.querySelector(".fixed.inset-0.z-50.flex")!;
+      await act(async () => {
+        surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      });
+      await settle();
+      expect(currentStep()).toBe("agent");
+      expect(mockAgentsApi.hire).not.toHaveBeenCalled();
+      await click(buttonByText("Continue setup")!);
+      await settle();
+      expect(document.body.querySelector("[inert]")).toBeNull();
+      expect(currentStep()).toBe("agent");
     });
   });
 });
