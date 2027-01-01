@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocumentPanelEditor } from "./DocumentPanelEditor";
 import { panelEditorKind } from "./DocumentPanelOfficeEditor";
-import { readModifiedMessage } from "./OfficeEditorEmbed";
+import { OfficeEditorEmbed, readEditorMessage, readModifiedMessage } from "./OfficeEditorEmbed";
 
 const api = vi.hoisted(() => ({
   uploadArtifact: vi.fn(),
@@ -17,6 +17,9 @@ const api = vi.hoisted(() => ({
   upsertDocument: vi.fn(),
 }));
 vi.mock("../api/issues", () => ({ issuesApi: api }));
+
+const auth = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock("../api/auth", () => ({ authApi: auth }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,6 +48,7 @@ async function render(artifact: never, onDirtyChange = vi.fn()) {
 afterEach(() => {
   document.body.innerHTML = "";
   Object.values(api).forEach((fn) => fn.mockReset());
+  auth.getSession.mockReset();
 });
 
 describe("panelEditorKind", () => {
@@ -62,6 +66,111 @@ describe("readModifiedMessage", () => {
     expect(readModifiedMessage({ MessageId: "Doc_ModifiedStatus", Values: { Modified: false } })).toBe(false);
     expect(readModifiedMessage({ MessageId: "Other" })).toBeNull();
     expect(readModifiedMessage("not json")).toBeNull();
+  });
+});
+
+describe("readEditorMessage", () => {
+  it("reads save results, expired tokens and loading status", () => {
+    expect(readEditorMessage({ MessageId: "Action_Save_Resp", Values: { success: false } })).toEqual({ kind: "save", success: false });
+    expect(readEditorMessage({ MessageId: "Action_Save_Resp", Values: { success: true } })).toEqual({ kind: "save", success: true });
+    expect(readEditorMessage({ MessageId: "Action_Save_Resp", Values: { success: false, result: "unmodified" } })).toEqual({ kind: "save", success: true });
+    expect(readEditorMessage({ MessageId: "App_TokenExpired" })).toEqual({ kind: "token-expired" });
+    expect(readEditorMessage({ MessageId: "App_LoadingStatus", Values: { Status: "Initialized" } })).toEqual({ kind: "loading", status: "Initialized" });
+    expect(readEditorMessage({ MessageId: "Action_Save_Resp", Values: {} })).toBeNull();
+  });
+});
+
+describe("OfficeEditorEmbed save messages", () => {
+  const session = { actionUrl: "http://collabora/edit", formParameters: { access_token: "t" } };
+
+  async function renderEmbed() {
+    HTMLFormElement.prototype.requestSubmit = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await act(async () => {
+      createRoot(container).render(<OfficeEditorEmbed session={session} artifactName="Report.docx" />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    return container.querySelector('[data-testid="artifact-editor-frame"]') as HTMLIFrameElement;
+  }
+
+  async function send(frame: HTMLIFrameElement, data: unknown, options: { origin?: string; source?: Window | null } = {}) {
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data,
+          origin: options.origin ?? "http://collabora",
+          source: "source" in options ? options.source : frame.contentWindow,
+        }),
+      );
+    });
+  }
+
+  it("shows an alert above the editor when the editor reports a failed save", async () => {
+    auth.getSession.mockResolvedValue({ user: { id: "u1" }, session: { id: "s1" } });
+    const frame = await renderEmbed();
+    await send(frame, { MessageId: "Action_Save_Resp", Values: { success: false, errorMsg: "refused" } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("The last changes are not saved");
+    expect(alert!.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says the login ended, offers to sign in and keeps the editor in place", async () => {
+    const frame = await renderEmbed();
+    await send(frame, { MessageId: "App_TokenExpired" });
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("no longer signed in");
+    expect(alert?.textContent).toContain("last changes are not saved");
+    const link = alert?.querySelector("a");
+    expect(link?.textContent).toContain("Sign in");
+    expect(link?.getAttribute("href")).toContain("/auth?next=");
+    expect(document.querySelector('[data-testid="artifact-editor-frame"]')).toBe(frame);
+  });
+
+  it("shows the signed-out message when a failed save finds no login session", async () => {
+    auth.getSession.mockResolvedValue(null);
+    const frame = await renderEmbed();
+    await send(frame, { MessageId: "Action_Save_Resp", Values: { success: false } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("no longer signed in");
+  });
+
+  it("clears the message after the next successful save", async () => {
+    auth.getSession.mockResolvedValue({ user: { id: "u1" }, session: { id: "s1" } });
+    const frame = await renderEmbed();
+    await send(frame, { MessageId: "Action_Save_Resp", Values: { success: false } });
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    await send(frame, { MessageId: "Action_Save_Resp", Values: { success: true } });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("ignores failed-save messages from a wrong origin or window", async () => {
+    auth.getSession.mockResolvedValue({ user: { id: "u1" }, session: { id: "s1" } });
+    const frame = await renderEmbed();
+    await send(frame, { MessageId: "Action_Save_Resp", Values: { success: false } }, { origin: "https://evil.example" });
+    await send(frame, { MessageId: "App_TokenExpired" }, { origin: "https://evil.example" });
+    await send(frame, { MessageId: "Action_Save_Resp", Values: { success: false } }, { source: window });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(auth.getSession).not.toHaveBeenCalled();
+  });
+
+  it("tells the editor it is ready to receive messages when the frame loads", async () => {
+    const frame = await renderEmbed();
+    const postMessage = vi.fn();
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage }, configurable: true });
+    await act(async () => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    expect(postMessage).toHaveBeenCalledWith(expect.any(String), "http://collabora");
+    const payload = JSON.parse(postMessage.mock.calls[0][0] as string);
+    expect(payload.MessageId).toBe("Host_PostmessageReady");
   });
 });
 
@@ -96,6 +205,7 @@ describe("DocumentPanelEditor for Office and other files", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { MessageId: "Doc_ModifiedStatus", Values: { Modified: true } },
+          origin: "http://collabora",
           source: frame.contentWindow,
         }),
       );
