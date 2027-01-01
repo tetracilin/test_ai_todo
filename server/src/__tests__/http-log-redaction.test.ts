@@ -1,9 +1,11 @@
 import { createServer, request } from "node:http";
 import { Writable } from "node:stream";
+import express from "express";
 import pino from "pino";
 import { pinoHttp } from "pino-http";
+import supertest from "supertest";
 import { describe, expect, it } from "vitest";
-import { HTTP_LOG_REDACT_PATHS } from "../middleware/http-log-redaction.js";
+import { HTTP_LOG_REDACT_PATHS, buildFailedRequestLogProps } from "../middleware/http-log-redaction.js";
 
 describe("HTTP logger redaction", () => {
   it("defines the HTTP auth and cookie header paths that must be redacted", () => {
@@ -83,4 +85,123 @@ describe("HTTP logger redaction", () => {
     expect(log.req.headers["set-cookie"]).toBe("[Redacted]");
     expect(log.res.headers["set-cookie"]).toBe("[Redacted]");
   });
+});
+
+describe("failed request log props", () => {
+  const SECRET_MARKER = "SECRETMARKERt0ken7f3a91";
+
+  function createCapturingApp() {
+    const chunks: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(chunk.toString());
+        callback();
+      },
+    });
+    const app = express();
+    app.use(express.json());
+    app.use(pinoHttp({ logger: pino({ level: "debug" }, stream), customProps: buildFailedRequestLogProps }));
+    const fail = (req: express.Request, res: express.Response) => {
+      const status = Number(req.get("x-test-status") ?? 500);
+      if (req.get("x-test-context") === "yes") {
+        (res as unknown as { __errorContext: unknown }).__errorContext = {
+          error: { message: "forced failure" },
+          method: req.method,
+          url: req.originalUrl,
+          reqBody: req.body,
+          reqParams: req.params,
+          reqQuery: req.query,
+        };
+      }
+      res.status(status).json({ error: "forced failure" });
+    };
+    app.post("/api/companies/:companyId/secrets", fail);
+    app.post("/api/secrets/:id/rotate", fail);
+    app.post("/api/companies/:companyId/me/user-secrets", fail);
+    app.patch("/api/agents/:id", fail);
+    return { app, chunks };
+  }
+
+  const cases = [
+    {
+      name: "company secret create",
+      method: "post" as const,
+      path: "/api/companies/c1/secrets",
+      body: { name: "duplicate-name", value: SECRET_MARKER },
+      expectsBodyFields: ["name", "value"],
+    },
+    {
+      name: "company secret rotate",
+      method: "post" as const,
+      path: "/api/secrets/secret-1/rotate",
+      body: { value: SECRET_MARKER },
+      expectsBodyFields: ["value"],
+    },
+    {
+      name: "user secret create",
+      method: "post" as const,
+      path: "/api/companies/c1/me/user-secrets",
+      body: { definitionKey: "demo_key", value: SECRET_MARKER },
+      expectsBodyFields: ["definitionKey", "value"],
+    },
+    {
+      name: "agent update",
+      method: "patch" as const,
+      path: "/api/agents/agent-1",
+      body: {
+        name: "agent-name",
+        adapterConfig: {
+          env: {
+            API_TOKEN: SECRET_MARKER,
+            PLAIN_ENTRY: { type: "plain", value: SECRET_MARKER },
+          },
+        },
+      },
+      expectsBodyFields: null,
+    },
+  ];
+
+  const matrix = cases.flatMap((testCase) =>
+    [400, 409, 500].flatMap((status) =>
+      [false, true].map((withContext) => ({ ...testCase, status, withContext })),
+    ),
+  );
+
+  it.each(matrix)(
+    "$name ($status, errorContext=$withContext) logs no secret marker",
+    async (testCase) => {
+      const { app, chunks } = createCapturingApp();
+      chunks.length = 0;
+
+      await supertest(app)
+        [testCase.method](testCase.path)
+        .set("x-test-status", String(testCase.status))
+        .set("x-test-context", testCase.withContext ? "yes" : "no")
+        .send(testCase.body)
+        .expect(testCase.status);
+
+      await new Promise((resolve) => setImmediate(resolve));
+      const output = chunks.join("");
+      expect(output).not.toContain(SECRET_MARKER);
+
+      const logs = output
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(logs.length).toBeGreaterThan(0);
+      const log = logs[logs.length - 1];
+
+      if (testCase.expectsBodyFields) {
+        expect(log.reqBody).toBeUndefined();
+        expect(log.reqBodyFields).toEqual([...testCase.expectsBodyFields].sort());
+      } else {
+        const reqBody = log.reqBody as { adapterConfig: { env: Record<string, unknown> } };
+        expect(reqBody.adapterConfig.env.API_TOKEN).toBe("[REDACTED]");
+        expect((reqBody.adapterConfig.env.PLAIN_ENTRY as Record<string, unknown>).value).toBe(
+          "[REDACTED]",
+        );
+      }
+    },
+  );
 });

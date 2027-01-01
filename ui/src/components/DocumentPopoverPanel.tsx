@@ -1,16 +1,43 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import type { CompanyArtifact } from "../api/artifacts";
 import { DocumentPanelFileTree } from "./DocumentPanelFileTree";
 import { DocumentPanelTabs } from "./DocumentPanelTabs";
-import { DocumentPanelEditor } from "./DocumentPanelEditor";
+import { DocumentPanelEditor, DocumentPanelNewDocument, type DocumentPanelSubject, type SavedPanelDocument } from "./DocumentPanelEditor";
+import type { MentionOption } from "./MarkdownEditor";
 import { ResizablePropertiesPanel } from "./PropertiesPanel";
 import { useOptionalPanel } from "../context/PanelContext";
 import { Button } from "@/components/ui/button";
 
+export interface DocumentPanelIssue { id: string; identifier?: string | null; title?: string | null }
+export interface DocumentPanelDocumentRef { id: string; key: string; title: string | null; updatedAt?: Date | string }
+
+/** A delivery from the task page: open a document row or a blank document in its own tab. */
+export type DocumentPanelRequest =
+  | { nonce: number; kind: "document"; document: DocumentPanelDocumentRef }
+  | { nonce: number; kind: "new-document" };
+
+/** Company artifact of a task document, with the file tree's id so both places share one tab. */
+export function documentPanelArtifact(document: DocumentPanelDocumentRef, issue: DocumentPanelIssue): CompanyArtifact {
+  const updatedAt = document.updatedAt instanceof Date ? document.updatedAt.toISOString() : document.updatedAt ?? "";
+  return { id: `document:${document.id}`, source: "document", mediaKind: "document", title: document.title ?? document.key, previewText: null, contentType: "text/markdown", contentPath: null, openPath: null, downloadPath: null, issue: { id: issue.id, identifier: issue.identifier ?? issue.id, title: issue.title ?? "" }, project: null, createdByAgent: null, updatedAt, href: "" };
+}
+
+type DocumentPanelTab =
+  | { kind: "artifact"; id: string; title: string; artifact: CompanyArtifact } | { kind: "new-document"; id: string; title: string };
+
 export interface DocumentPopoverPanelProps {
   documentKey: string | null;
+  /** Adds or selects a tab each time a new request arrives. */
+  request?: DocumentPanelRequest | null;
+  /** Task (or case) the panel shows; supplies the issue of documents opened from a row and of new documents. */
+  issue?: DocumentPanelIssue | null;
+  /** Document API of the page (task or case subject); defaults to the task documents API. */
+  subject?: DocumentPanelSubject | null;
+  mentions?: MentionOption[];
+  imageUploadHandler?: (file: File) => Promise<string>;
+  onDocumentSaved?: (document: SavedPanelDocument) => void;
   onClose: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
   companyId?: string | null;
@@ -26,7 +53,7 @@ const DISCARD_MESSAGE = "This document has unsaved changes. Close it and lose th
  * Right-side document workspace: a docked, resizable panel (no modal overlay,
  * no focus trap) so the task stays visible and usable; the file tree collapses.
  */
-export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, companyId, projectId, unsavedIds: externalUnsavedIds }: DocumentPopoverPanelProps) {
+export function DocumentPopoverPanel({ documentKey, request, issue, subject, mentions, imageUploadHandler, onDocumentSaved, onClose, returnFocusRef, companyId, projectId, unsavedIds: externalUnsavedIds }: DocumentPopoverPanelProps) {
   const open = documentKey !== null;
   const setDocumentPanelOpen = useOptionalPanel()?.setDocumentPanelOpen;
   useEffect(() => {
@@ -48,8 +75,34 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
     () => (externalUnsavedIds ? new Set([...externalUnsavedIds, ...editorDirtyIds]) : editorDirtyIds),
     [externalUnsavedIds, editorDirtyIds],
   );
-  const [openTabs, setOpenTabs] = useState<CompanyArtifact[]>([]);
+  const [openTabs, setOpenTabs] = useState<DocumentPanelTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const lastRequestNonceRef = useRef<number | null>(null);
+  const newDocumentCountRef = useRef(0);
+  useEffect(() => {
+    if (!request || lastRequestNonceRef.current === request.nonce) return;
+    lastRequestNonceRef.current = request.nonce;
+    if (request.kind === "new-document") {
+      const number = (newDocumentCountRef.current += 1);
+      const id = `new-document:${number}`;
+      setOpenTabs((tabs) => [...tabs, { kind: "new-document", id, title: number === 1 ? "New document" : `New document ${number}` }]);
+      setActiveId(id);
+      return;
+    }
+    const artifact = documentPanelArtifact(request.document, issue ?? { id: "" });
+    setOpenTabs((tabs) => (tabs.some((tab) => tab.id === artifact.id) ? tabs : [...tabs, { kind: "artifact", id: artifact.id, title: artifact.title, artifact }]));
+    setActiveId(artifact.id);
+  }, [issue, request]);
+  function handleNewDocumentCreated(tabId: string, saved: SavedPanelDocument) {
+    const artifact = documentPanelArtifact(saved, issue ?? { id: "" });
+    setOpenTabs((tabs) =>
+      tabs.some((tab) => tab.kind === "artifact" && tab.id === artifact.id)
+        ? tabs.filter((tab) => tab.id !== tabId)
+        : tabs.map((tab) => (tab.id === tabId ? { kind: "artifact" as const, id: artifact.id, title: artifact.title, artifact } : tab)),
+    );
+    setActiveId(artifact.id);
+    onDocumentSaved?.(saved);
+  }
   function closeTab(id: string): boolean {
     if (unsavedIds?.has(id) && !window.confirm(DISCARD_MESSAGE)) return false;
     const index = openTabs.findIndex((tab) => tab.id === id);
@@ -76,9 +129,10 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
     return () => { window.removeEventListener("beforeunload", onBeforeUnload); document.removeEventListener("click", onClick, true); };
   }, [open, hasDirtyTab]);
   if (!open) return null;
+  const activeTab = openTabs.find((tab) => tab.id === activeId);
   const header = (
     <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
-      <span className="truncate text-sm font-medium">{documentKey} document</span><div className="flex items-center gap-1">
+      <span className="truncate text-sm font-medium">{activeTab?.title ?? documentKey} document</span><div className="flex items-center gap-1">
         <Button variant="ghost" size="icon-xs" className="size-7" title={fileTreeOpen ? "Hide file tree" : "Show file tree"} aria-label={fileTreeOpen ? "Hide file tree" : "Show file tree"} aria-expanded={fileTreeOpen} onClick={() => setFileTreeOpen((open) => !open)}>{fileTreeOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}</Button>
         <Button variant="ghost" size="icon-xs" className="size-7" title="Close document panel" aria-label="Close document panel" onClick={handleClose}><X className="h-4 w-4" /></Button>
       </div>
@@ -89,11 +143,17 @@ export function DocumentPopoverPanel({ documentKey, onClose, returnFocusRef, com
       ariaLabel={`${documentKey} document panel`} panelTestId="document-popover-panel" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); handleClose(); } }}>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {fileTreeOpen ? <section aria-label="File tree" data-testid="document-panel-file-tree" className="max-h-48 min-h-0 min-w-0 shrink-0 overflow-auto border-b border-border p-3 text-sm text-muted-foreground md:max-h-none md:w-56 md:border-b-0 md:border-r">
-            <DocumentPanelFileTree companyId={companyId} projectId={projectId} selectedArtifactId={activeId} onOpenArtifact={(artifact) => { setOpenTabs((tabs) => (tabs.some((tab) => tab.id === artifact.id) ? tabs : [...tabs, artifact])); setActiveId(artifact.id); }} />
+            <DocumentPanelFileTree companyId={companyId} projectId={projectId} selectedArtifactId={activeId} onOpenArtifact={(artifact) => { setOpenTabs((tabs) => (tabs.some((tab) => tab.id === artifact.id) ? tabs : [...tabs, { kind: "artifact", id: artifact.id, title: artifact.title, artifact }])); setActiveId(artifact.id); }} />
           </section> : null}
         <section aria-label="Edit pane" data-testid="document-panel-edit" className="min-h-0 min-w-0 flex-1 overflow-auto p-3 text-sm text-muted-foreground">
           {openTabs.length > 0 ? <DocumentPanelTabs tabs={openTabs} activeId={activeId} unsavedIds={unsavedIds} onSelect={setActiveId} onClose={closeTab} /> : "Edit pane"}
-          {openTabs.map((tab) => <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground"><DocumentPanelEditor artifact={tab} companyId={companyId} onDirtyChange={onDirtyChange} /></div>)}
+          {openTabs.map((tab) => (
+            <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground">
+              {tab.kind === "artifact" ? <DocumentPanelEditor artifact={tab.artifact} companyId={companyId} subject={tab.artifact.issue.id === issue?.id ? subject : undefined} onDirtyChange={onDirtyChange} /> : (
+                <DocumentPanelNewDocument tabId={tab.id} issueId={issue?.id ?? ""} subject={subject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDirtyChange={onDirtyChange} onCancel={() => closeTab(tab.id)} onCreated={(saved) => handleNewDocumentCreated(tab.id, saved)} />
+              )}
+            </div>
+          ))}
         </section>
       </div>
     </ResizablePropertiesPanel>
