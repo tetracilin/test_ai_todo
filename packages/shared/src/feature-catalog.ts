@@ -120,6 +120,13 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     cloudDefault: false,
     selfHostedDefault: false,
   },
+  enableTaskEstimates: {
+    title: "Task Estimates",
+    description: "Allow manual task effort estimates and actual effort to be saved through the API.",
+    tier: "managed",
+    cloudDefault: false,
+    selfHostedDefault: false,
+  },
   enableTaskWatchdogs: {
     title: "Task Watchdogs",
     description:
