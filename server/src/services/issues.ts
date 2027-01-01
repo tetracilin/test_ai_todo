@@ -136,6 +136,7 @@ import {
   wpCloseExportService,
 } from "./wp-close-export.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
+import { finalizeEstimateGenerationsForStalledIssue } from "./estimate-generation-finalization.js";
 import { finalizeStatusCardsForStalledGeneration } from "./status-card-finalization.js";
 import { finalizeSummarySlotsForTerminalIssue } from "./summary-slot-finalization.js";
 import {
@@ -8142,6 +8143,7 @@ export function issueService(db: Db) {
             updated.status === "blocked"
           ) {
             await finalizeStatusCardsForStalledGeneration(tx, updated);
+            await finalizeEstimateGenerationsForStalledIssue(tx as unknown as Db, updated);
           }
         }
         if (nextLabelIds !== undefined) {

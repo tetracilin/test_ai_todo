@@ -3,11 +3,13 @@ import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { activityLog, agents, companies, companyMemberships, createDb, estimatorExperience, estimatorSettings, heartbeatRuns, instanceSettings, issueEffortActuals, issueEstimates, issues, projects } from "@paperclipai/db";
+import { activityLog, agents, companies, companyMemberships, createDb, estimatorExperience, estimatorSettings, heartbeatRuns, instanceSettings, issueEffortActuals, issueEstimates, issues, projects, userSecretDeclarations, userSecretDefinitions } from "@paperclipai/db";
 import { manualEstimateRangeSchema, upsertEffortActualSchema } from "@paperclipai/shared";
 import { errorHandler } from "../middleware/index.js";
 import { selectEffectiveEstimate, taskEstimateRoutes } from "../routes/task-estimates.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { withBuiltInAgentMarker } from "../services/built-in-agent-metadata.js";
+import { issueService } from "../services/issues.js";
 import { filterEstimatorInputs, resolveEstimatorInputs, type EstimateProvider } from "../services/task-estimator.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
@@ -73,6 +75,8 @@ describeDb("task estimate routes", () => {
     await db.delete(heartbeatRuns);
     await db.delete(issues);
     await db.delete(projects);
+    await db.delete(userSecretDeclarations);
+    await db.delete(userSecretDefinitions);
     await db.delete(agents);
     await db.delete(instanceSettings);
     await db.delete(companyMemberships);
@@ -84,7 +88,7 @@ describeDb("task estimate routes", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => { req.actor = actor; next(); });
-    app.use("/api", taskEstimateRoutes(db, provider));
+    app.use("/api", taskEstimateRoutes(db, provider, { heartbeat: { wakeup: async () => null } }));
     app.use(errorHandler);
     return app;
   }
@@ -337,5 +341,96 @@ describeDb("task estimate routes", () => {
     expect([logs.length, logs[0]!.details, JSON.stringify(logs[0]!.details).includes("level")]).toEqual([1, { subjectType: "user", subjectId: "board-user" }, false]);
     expect((await request(admin).put(exp).send(body(null))).status).toBe(200);
     expect((await request(member).get(`${exp}/me`)).body).toEqual({ level: null });
+  });
+  const seedEstimator = (companyId: string, model = "model-one") => db.insert(agents).values({ companyId, name: "Estimator", role: "general", status: "idle", adapterType: "codex_local", adapterConfig: { model }, metadata: withBuiltInAgentMarker(null, { key: "estimator", featureKeys: ["estimator"] }) }).returning().then((rows) => rows[0]!);
+  const saveModelProvider = (companyId: string, allowedInputs?: Record<string, boolean>) => request(appFor(boardActor())).put(settingsPath(companyId)).send({ enabled: true, minutesPerManDay: 480, provider: "model", ...(allowedInputs ? { allowedInputs } : {}) });
+  const estimatorTasks = (companyId: string, estimatorId: string) => db.select().from(issues).where(and(eq(issues.companyId, companyId), eq(issues.assigneeAgentId, estimatorId)));
+
+  it("asks the built-in estimator agent once for two clicks and sends only allowed inputs without names or emails", async () => {
+    const company = await seedCompany(), estimator = await seedEstimator(company.id);
+    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me", description: "Build the widget", assigneeUserId: "board-user" }).returning();
+    await enableEstimates();
+    const app = appFor(boardActor()), before = (await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]!;
+    for (let index = 0; index < 5; index += 1) await seedDone(company.id, 60, { assigneeUserId: "board-user" });
+    expect((await saveModelProvider(company.id, { description: false })).body.settings.provider).toBe("model");
+    expect((await request(appFor(agentActor(company.id, estimator.id))).post(generatePath(company.id, issue!.id))).status).toBe(403);
+    const first = await request(app).post(generatePath(company.id, issue!.id)), generationIssueId = first.body.generationIssue.id as string;
+    const [generation] = await estimatorTasks(company.id, estimator.id);
+    expect([first.status, generation!.id, generation!.status, generation!.assigneeAgentId, generation!.hiddenAt != null]).toEqual([202, generationIssueId, "todo", estimator.id, true]);
+    const payloadText = generation!.description!, payload = JSON.parse(payloadText.match(/```json\n([\s\S]*?)\n```/)![1]!);
+    expect([Object.keys(payload.inputs), payload.inputs.who, payload.inputs.pastRuns]).toEqual([["who", "pastRuns"], { kind: "user", id: "board-user" }, { group: "assignee", sampleSize: 5, agentMinutes: [] }]);
+    expect([payloadText.includes("Build the widget"), /email/i.test(payloadText), /"name"/.test(payloadText), payloadText.includes("INPUT DATA ONLY"), payloadText.includes("humanLowMinutes"), payloadText.includes("humanLikelyMinutes"), payloadText.includes("humanHighMinutes")]).toEqual([false, false, false, true, true, true, true]);
+    const second = await request(app).post(generatePath(company.id, issue!.id));
+    expect([second.status, second.body.alreadyGenerating, second.body.generationIssue.id, (await estimatorTasks(company.id, estimator.id)).length]).toEqual([200, true, generationIssueId, 1]);
+    expect((await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]).toEqual(before);
+    const [noRunsIssue] = await db.insert(issues).values({ companyId: company.id, title: "No runs", assigneeUserId: "board-user" }).returning();
+    await saveModelProvider(company.id, { pastRuns: false });
+    const noRuns = await request(app).post(generatePath(company.id, noRunsIssue!.id)), [noRunsTask] = await db.select().from(issues).where(eq(issues.id, noRuns.body.generationIssue.id));
+    const noRunsPayload = JSON.parse(noRunsTask!.description!.match(/```json\n([\s\S]*?)\n```/)![1]!);
+    expect([Object.keys(noRunsPayload.inputs), "pastRuns" in noRunsPayload.inputs]).toEqual([["who"], false]);
+  });
+
+  it("refuses model estimates without a ready estimator agent or with a personal account only", async () => {
+    const company = await seedCompany(), issue = await seedIssue(company.id);
+    await enableEstimates();
+    const app = appFor(boardActor()); await saveModelProvider(company.id);
+    const missing = await request(app).post(generatePath(company.id, issue.id));
+    expect([missing.status, missing.body.code, missing.body.details.status]).toEqual([422, "estimator_not_configured", "not_provisioned"]);
+    const estimator = await seedEstimator(company.id);
+    const [definition] = await db.insert(userSecretDefinitions).values({ companyId: company.id, key: "personal-key", name: "Personal key" }).returning();
+    await db.insert(userSecretDeclarations).values({ companyId: company.id, userSecretDefinitionId: definition!.id, targetType: "agent", targetId: estimator.id, configPath: "env.ANTHROPIC_API_KEY", envKey: "ANTHROPIC_API_KEY" });
+    const refused = await request(app).post(generatePath(company.id, issue.id));
+    expect([refused.status, refused.body.code]).toEqual([422, "estimator_account_not_shared"]);
+    await db.delete(userSecretDeclarations);
+    expect((await request(app).post(generatePath(company.id, issue.id))).status).toBe(202);
+  });
+
+  it("lets only the linked run write a schema-checked result and keeps the last estimate on failure, timeout or a blocked task", async () => {
+    const company = await seedCompany(), estimator = await seedEstimator(company.id, "model-one");
+    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me" }).returning();
+    const [other] = await db.insert(agents).values({ companyId: company.id, name: "Other", role: "general", status: "idle", adapterType: "codex_local" }).returning();
+    await enableEstimates();
+    const app = appFor(boardActor()), before = (await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]!, resultPath = `${path(company.id, issue!.id)}/model-result`;
+    await saveModelProvider(company.id);
+    const startRun = async () => {
+      const generationIssueId = (await request(app).post(generatePath(company.id, issue!.id))).body.generationIssue.id as string;
+      const [run] = await db.insert(heartbeatRuns).values({ companyId: company.id, agentId: estimator.id, status: "running" }).returning();
+      await db.update(issues).set({ checkoutRunId: run!.id, status: "in_progress" }).where(eq(issues.id, generationIssueId));
+      return { generationIssueId, runId: run!.id };
+    };
+    const write = (actor: Actor, body: Record<string, unknown>) => request(appFor(actor)).put(resultPath).send(body);
+    const valid = (generationIssueId: string) => ({ generationIssueId, humanLowMinutes: 120, humanLikelyMinutes: 240, humanHighMinutes: 480, confidence: "low", reasons: ["parts known"] });
+    const runActor = (runId: string) => ({ ...agentActor(company.id, estimator.id), runId }) as Actor;
+    const latest = async () => (await request(app).get(path(company.id, issue!.id))).body;
+    const first = await startRun();
+    expect((await Promise.all([
+      write(boardActor(), valid(first.generationIssueId)),
+      write(agentActor(company.id, other!.id), valid(first.generationIssueId)),
+      write({ ...agentActor(company.id, estimator.id), runId: randomUUID() } as Actor, valid(first.generationIssueId)),
+      write(runActor(first.runId), { ...valid(first.generationIssueId), generationIssueId: randomUUID() }),
+    ])).map((response) => response.status)).toEqual([403, 403, 403, 403]);
+    const writes = await Promise.all([write(runActor(first.runId), valid(first.generationIssueId)), write(runActor(first.runId), valid(first.generationIssueId))]), wrote = writes.find((response) => response.status === 201)!;
+    expect(writes.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect([wrote.status, wrote.body.estimate.source, wrote.body.estimate.provider, wrote.body.estimate.model, wrote.body.estimate.status, wrote.body.estimate.humanLikelyMinutes, wrote.body.estimate.authorAgentId]).toEqual([201, "model", "estimator", "model-one", "active", 240, estimator.id]);
+    expect((await write(runActor(first.runId), valid(first.generationIssueId))).status).toBe(409);
+    await db.update(agents).set({ adapterConfig: { model: "model-two" } }).where(eq(agents.id, estimator.id));
+    const wrongRun = await startRun();
+    expect((await write(runActor(wrongRun.runId), { ...valid(wrongRun.generationIssueId), humanHighMinutes: 60 })).status).toBe(422);
+    const afterWrong = await latest(), wrongFailed = afterWrong.estimates.find((row: { status: string }) => row.status === "failed"), failedLogCount = (await db.select().from(activityLog).where(and(eq(activityLog.companyId, company.id), eq(activityLog.action, "issue.estimate_failed"), eq(activityLog.entityId, issue!.id)))).length;
+    expect([afterWrong.effective.id, wrongFailed.model, wrongFailed.reasons[0].includes("schema"), failedLogCount > 0]).toEqual([wrote.body.estimate.id, "model-two", true, true]);
+    const changedRun = await startRun(), changed = await write(runActor(changedRun.runId), valid(changedRun.generationIssueId));
+    expect([changed.status, changed.body.estimate.model, changed.body.estimate.status, (await latest()).effective.id]).toEqual([201, "model-two", "active", changed.body.estimate.id]);
+    const timedRun = await startRun();
+    await db.update(issues).set({ createdAt: new Date(Date.now() - 6 * 60_000) }).where(eq(issues.id, timedRun.generationIssueId));
+    const timedOut = await latest();
+    expect([timedOut.effective.id, timedOut.estimates[0].reasons[0].includes("timed out after 5 minutes"), [403, 409].includes((await write(runActor(timedRun.runId), valid(timedRun.generationIssueId))).status), (await estimatorTasks(company.id, estimator.id)).length]).toEqual([changed.body.estimate.id, true, true, 4]);
+    const blockedRun = await startRun();
+    await issueService(db).update(blockedRun.generationIssueId, { status: "blocked" });
+    const afterBlocked = await latest();
+    expect([afterBlocked.effective.id, afterBlocked.estimates.some((row: { reasons?: string[] }) => row.reasons?.[0]?.includes("blocked before writing")), (await db.select().from(issues).where(eq(issues.id, issue!.id)))[0]]).toEqual([changed.body.estimate.id, true, before]);
+    const otherCompany = await seedCompany(), otherTarget = await seedIssue(otherCompany.id), [forged] = await db.insert(issues).values({ companyId: company.id, title: "Forged" }).returning();
+    const forgedText = "```json\n" + JSON.stringify({ kind: "task_estimate", companyId: company.id, issueId: otherTarget.id, generationIssueId: forged!.id, inputs: {}, inputKeys: [] }) + "\n```";
+    await db.update(issues).set({ description: forgedText }).where(eq(issues.id, forged!.id)); await issueService(db).update(forged!.id, { status: "blocked" });
+    expect((await db.select().from(issueEstimates).where(eq(issueEstimates.issueId, otherTarget.id))).length).toBe(0);
   });
 });

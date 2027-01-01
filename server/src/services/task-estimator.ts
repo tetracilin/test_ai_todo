@@ -171,6 +171,21 @@ export function historyEstimateProvider(db: Db): EstimateProvider {
     },
   };
 }
+/** Agent run minutes of the nearest finished similar tasks, as numbers only; null when history is too small. */
+export async function similarPastRunMinutes(db: Db, input: EstimatorInput, signal?: AbortSignal) {
+  const costs = costService(db), scoped = input.inputs && !("who" in input.inputs) ? { ...input, issue: { ...input.issue, assigneeAgentId: null, assigneeUserId: null } } : input;
+  for (const group of similarGroupOrder(scoped.issue)) {
+    const samples = await similarGroupSamples(db, group, scoped, signal), agentMinutes: number[] = [];
+    if (samples.length < MIN_SIMILAR_TASKS) continue;
+    for (const sample of samples) {
+      if (signal?.aborted) throw new Error("Estimate cancelled");
+      const minutes = Math.round((await costs.issueTreeSummary(input.companyId, sample.id)).runtimeMs / 60_000);
+      if (minutes > 0) agentMinutes.push(minutes);
+    }
+    return { group, sampleSize: samples.length, agentMinutes };
+  }
+  return null;
+}
 export interface QualitySample { humanMinutes: number; estimateLowMinutes: number; estimateLikelyMinutes: number; estimateHighMinutes: number; }
 export function computeEstimateQuality(samples: QualitySample[]) {
   if (samples.length === 0) return { error: null, coverage: null, sampleSize: 0 };

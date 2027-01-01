@@ -36,7 +36,26 @@ export const DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY = 480;
 export const DEFAULT_ESTIMATOR_ALLOWED_INPUTS: Record<EstimatorInputKey, boolean> = { who: true, experience: true, description: true, clarity: true, pastRuns: true };
 const estimatorAllowedInputsSchema = z.object({ who: z.boolean(), experience: z.boolean(), description: z.boolean(), clarity: z.boolean(), pastRuns: z.boolean() }).partial().strict();
 /** Per-company estimator settings (off by default) and an optional experience level (1-4; null clears it). */
-export const estimatorSettingsSchema = z.object({ enabled: z.boolean(), minutesPerManDay: z.number().int().min(1).max(1440), allowedInputs: estimatorAllowedInputsSchema.optional() }).strict();
+export const estimatorSettingsSchema = z.object({ enabled: z.boolean(), provider: z.enum(["history", "model"]).optional(), minutesPerManDay: z.number().int().min(1).max(1440), allowedInputs: estimatorAllowedInputsSchema.optional() }).strict();
+const optionalMinutes = z.number().int().min(0).max(MAX_TASK_EFFORT_MINUTES);
+/** Result the built-in estimator agent writes for one generation request. */
+export const modelEstimateResultSchema = z.object({
+  generationIssueId: z.string().uuid(),
+  humanLowMinutes: z.number().int().min(1).max(MAX_TASK_EFFORT_MINUTES),
+  humanLikelyMinutes: z.number().int().min(1).max(MAX_TASK_EFFORT_MINUTES),
+  humanHighMinutes: z.number().int().min(1).max(MAX_TASK_EFFORT_MINUTES),
+  agentLowMinutes: optionalMinutes.nullable().optional(),
+  agentHighMinutes: optionalMinutes.nullable().optional(),
+  clarity: z.number().int().min(1).max(5).nullable().optional(),
+  confidence: z.enum(["low", "medium"]).nullable().optional(),
+  reasons: z.array(z.string().trim().min(1).max(300)).max(3).optional(),
+}).strict().refine(
+  (v) => v.humanLowMinutes <= v.humanLikelyMinutes && v.humanLikelyMinutes <= v.humanHighMinutes,
+  { message: "humanLowMinutes must be <= humanLikelyMinutes <= humanHighMinutes" },
+).refine(
+  (v) => v.agentLowMinutes == null || v.agentHighMinutes == null || v.agentLowMinutes <= v.agentHighMinutes,
+  { message: "agentLowMinutes must be <= agentHighMinutes" },
+);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const estimatorExperienceSchema = z.object({ subjectType: z.enum(["user", "agent"]), subjectId: z.string().trim().min(1).max(255), level: z.number().int().min(1).max(4).nullable() }).strict()
   .refine((value) => value.subjectType !== "agent" || UUID_RE.test(value.subjectId), { message: "Agent subjectId must be a UUID", path: ["subjectId"] });
