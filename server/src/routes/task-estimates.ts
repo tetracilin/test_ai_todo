@@ -32,22 +32,78 @@ export function taskEstimateRoutes(db: Db) {
     next();
   };
 
-  async function assertCanWrite(req: Request, companyId: string) {
+  type IssueScope = {
+    id: string;
+    companyId: string;
+    projectId: string | null;
+    parentId: string | null;
+    assigneeAgentId: string | null;
+    assigneeUserId: string | null;
+    status: string;
+  };
+
+  async function loadIssueInCompany(companyId: string, issueId: string): Promise<IssueScope> {
+    const [issue] = await db
+      .select({
+        id: issues.id,
+        companyId: issues.companyId,
+        projectId: issues.projectId,
+        parentId: issues.parentId,
+        assigneeAgentId: issues.assigneeAgentId,
+        assigneeUserId: issues.assigneeUserId,
+        status: issues.status,
+      })
+      .from(issues)
+      .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
+    if (!issue) throw notFound("Issue not found");
+    return issue;
+  }
+
+  function scopeForIssue(issue: IssueScope) {
+    return {
+      issueId: issue.id,
+      projectId: issue.projectId,
+      parentIssueId: issue.parentId,
+      assigneeAgentId: issue.assigneeAgentId,
+      assigneeUserId: issue.assigneeUserId,
+    };
+  }
+
+  function resourceForIssue(issue: IssueScope) {
+    return {
+      type: "issue" as const,
+      companyId: issue.companyId,
+      issueId: issue.id,
+      projectId: issue.projectId,
+      parentIssueId: issue.parentId,
+      assigneeAgentId: issue.assigneeAgentId,
+      assigneeUserId: issue.assigneeUserId,
+      status: issue.status,
+    };
+  }
+
+  async function assertCanWrite(req: Request, companyId: string, issueId: string) {
     assertCompanyAccess(req, companyId);
+    const issue = await loadIssueInCompany(companyId, issueId);
     const decision = await access.decide({
       actor: req.actor,
       action: "tasks:assign",
-      resource: { type: "issue", companyId, issueId: null, projectId: null },
+      resource: resourceForIssue(issue),
+      scope: scopeForIssue(issue),
     });
     if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
   }
 
-  async function assertIssueInCompany(companyId: string, issueId: string) {
-    const [issue] = await db
-      .select({ id: issues.id })
-      .from(issues)
-      .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
-    if (!issue) throw notFound("Issue not found");
+  async function assertCanRead(req: Request, companyId: string, issueId: string) {
+    assertCompanyAccess(req, companyId);
+    const issue = await loadIssueInCompany(companyId, issueId);
+    const decision = await access.decide({
+      actor: req.actor,
+      action: "issue:read",
+      resource: resourceForIssue(issue),
+      scope: scopeForIssue(issue),
+    });
+    if (!decision.allowed) throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
   }
 
   function authorColumns(req: Request) {
@@ -88,8 +144,7 @@ export function taskEstimateRoutes(db: Db) {
   router.get("/companies/:companyId/issues/:issueId/estimates", requireEstimatesEnabled, async (req, res) => {
     const companyId = req.params.companyId as string;
     const issueId = req.params.issueId as string;
-    assertCompanyAccess(req, companyId);
-    await assertIssueInCompany(companyId, issueId);
+    await assertCanRead(req, companyId, issueId);
     const estimates = await db
       .select()
       .from(issueEstimates)
@@ -109,8 +164,7 @@ export function taskEstimateRoutes(db: Db) {
     async (req, res) => {
       const companyId = req.params.companyId as string;
       const issueId = req.params.issueId as string;
-      await assertCanWrite(req, companyId);
-      await assertIssueInCompany(companyId, issueId);
+      await assertCanWrite(req, companyId, issueId);
       const publications: ActivityPublication[] = [];
       // Append-only: a new estimate is a new row, never an update of an older one.
       const estimate = await db.transaction(async (tx) => {
@@ -156,8 +210,7 @@ export function taskEstimateRoutes(db: Db) {
     async (req, res) => {
       const companyId = req.params.companyId as string;
       const issueId = req.params.issueId as string;
-      await assertCanWrite(req, companyId);
-      await assertIssueInCompany(companyId, issueId);
+      await assertCanWrite(req, companyId, issueId);
       const publications: ActivityPublication[] = [];
       const actual = await db.transaction(async (tx) => {
         const txDb = tx as unknown as Db;

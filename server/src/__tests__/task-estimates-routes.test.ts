@@ -29,8 +29,13 @@ describe("task estimate validators", () => {
     expect(manualEstimateRangeSchema.safeParse({ ...range, humanLowMinutes: 130 }).success).toBe(false);
     expect(manualEstimateRangeSchema.safeParse({ ...range, humanHighMinutes: 100 }).success).toBe(false);
     expect(manualEstimateRangeSchema.safeParse({ ...range, humanLikelyMinutes: 1.5 }).success).toBe(false);
+    const max = 60 * 24 * 365;
+    expect(manualEstimateRangeSchema.safeParse({ humanLowMinutes: max, humanLikelyMinutes: max, humanHighMinutes: max }).success).toBe(true);
+    expect(manualEstimateRangeSchema.safeParse({ ...range, humanHighMinutes: max + 1 }).success).toBe(false);
+    expect(manualEstimateRangeSchema.safeParse({ humanLowMinutes: 1, humanLikelyMinutes: 2, humanHighMinutes: 2_147_483_648 }).success).toBe(false);
     expect(upsertEffortActualSchema.safeParse({ humanMinutes: 720 }).success).toBe(true);
     expect(upsertEffortActualSchema.safeParse({ humanMinutes: -1 }).success).toBe(false);
+    expect(upsertEffortActualSchema.safeParse({ humanMinutes: max + 1 }).success).toBe(false);
   });
 
   it("selects the manual estimate as effective and ignores a failed one", () => {
@@ -126,6 +131,10 @@ describeDb("task estimate routes", () => {
     expect((await request(appFor(boardActor(other.id))).get(path(company.id, issue.id))).status).toBe(403);
     expect((await request(appFor(agentActor(other.id, otherAgent.id))).post(path(company.id, issue.id)).send(range)).status).toBe(403);
     expect((await request(appFor(agentActor(company.id, ownAgent.id))).get(path(company.id, issue.id))).status).toBe(200);
+    const scopedAgent = await seedAgent(company.id);
+    const scopedActor = { ...agentActor(company.id, scopedAgent.id), keyScope: { kind: "skill_test" as const, issueId: randomUUID() } };
+    expect((await request(appFor(scopedActor)).get(path(company.id, issue.id))).status).toBe(403);
+    expect((await request(appFor(scopedActor)).post(path(company.id, issue.id)).send(range)).status).toBe(403);
   });
 
   it("logs every write as an activity and saves the effort actual", async () => {
