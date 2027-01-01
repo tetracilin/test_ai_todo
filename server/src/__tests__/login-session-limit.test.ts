@@ -5,6 +5,8 @@ import { buildBetterAuthSessionOptions, resolveBetterAuthSessionFromHeaders } fr
 
 const HOUR = 60 * 60 * 1000;
 
+type SessionOptions = NonNullable<Parameters<typeof betterAuth>[0]["session"]>;
+
 describe("login session limit", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T08:00:00.000Z") });
@@ -13,21 +15,26 @@ describe("login session limit", () => {
     vi.useRealTimers();
   });
 
-  it("ends 8 hours after sign-in, also when the person keeps working", async () => {
-    const auth = betterAuth({
+  const createAuth = (session: SessionOptions) =>
+    betterAuth({
       baseURL: "http://localhost:3100",
       secret: "a-test-secret-with-enough-characters",
       database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
       emailAndPassword: { enabled: true },
-      session: buildBetterAuthSessionOptions(),
+      session,
     });
+
+  const signInHeaders = async (auth: ReturnType<typeof createAuth>) => {
     const signedUp = await auth.api.signUpEmail({
       body: { name: "Test", email: "test@example.test", password: "a-test-password" },
       asResponse: true,
     });
-    const headers = new Headers({
+    return new Headers({
       cookie: signedUp.headers.getSetCookie().map((cookie) => cookie.split(";")[0]).join("; "),
     });
+  };
+
+  const expectLoginEndsAtEightHours = async (auth: ReturnType<typeof createAuth>, headers: Headers) => {
     const signedIn = async () => (await resolveBetterAuthSessionFromHeaders(auth, headers)) !== null;
 
     for (let hour = 0; hour < 8; hour += 1) {
@@ -36,5 +43,15 @@ describe("login session limit", () => {
     }
     vi.setSystemTime(Date.now() + 1000);
     expect(await signedIn()).toBe(false);
+  };
+
+  it("ends 8 hours after sign-in, also when the person keeps working", async () => {
+    const auth = createAuth(buildBetterAuthSessionOptions());
+    await expectLoginEndsAtEightHours(auth, await signInHeaders(auth));
+  });
+
+  it("never extends the login when use is older than updateAge", async () => {
+    const auth = createAuth({ ...buildBetterAuthSessionOptions(), updateAge: 60 });
+    await expectLoginEndsAtEightHours(auth, await signInHeaders(auth));
   });
 });

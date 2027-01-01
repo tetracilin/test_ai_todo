@@ -340,7 +340,7 @@ function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): 
   };
 }
 
-export function buildRecordedPromptForTest(input: {
+export function buildRecordedPrompt(input: {
   instructions: string;
   input: string;
   redactText?: TextRedactor;
@@ -906,7 +906,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     runHeaders["X-Hermes-Session-Key"],
   ]);
   const body = buildRunBody(ctx, sessionKey);
-  const { prompt, promptMetrics } = buildRecordedPromptForTest({
+  const { prompt, promptMetrics } = buildRecordedPrompt({
     instructions: body.instructions,
     input: body.input,
     redactText,
