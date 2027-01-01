@@ -1342,7 +1342,7 @@ export function IssueDocumentsSection({
         })}
       </div>
 
-      <DocumentPopoverPanel documentKey={panelRequest ? (panelRequest.kind === "document" ? panelRequest.document.key : "new") : null} request={panelRequest} issue={{ id: issue?.id ?? documentSubject.id, identifier: issue?.identifier ?? null, title: issue?.title ?? null }} createDocument={documentSubject.upsertDocument} onDocumentSaved={(saved) => { syncDocumentCaches(saved as IssueDocument); invalidateIssueDocuments(); }} onClose={() => setPanelRequest(null)} returnFocusRef={panelOpenerRef} companyId={issue?.companyId} projectId={issue?.projectId} />
+      <DocumentPopoverPanel documentKey={panelRequest ? (panelRequest.kind === "document" ? panelRequest.document.key : "new") : null} request={panelRequest} issue={{ id: issue?.id ?? documentSubject.id, identifier: issue?.identifier ?? null, title: issue?.title ?? null }} subject={documentSubject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDocumentSaved={(saved) => { syncDocumentCaches(saved as IssueDocument); invalidateIssueDocuments(); }} onClose={() => setPanelRequest(null)} returnFocusRef={panelOpenerRef} companyId={issue?.companyId} projectId={issue?.projectId} />
 
       {diffViewKey && (() => {
         const diffDoc = sortedDocuments.find((d) => d.key === diffViewKey);

@@ -178,26 +178,18 @@ describe("DocumentPopoverPanel file tree", () => {
 describe("DocumentPopoverPanel document requests", () => {
   it("selects an open document tab instead of adding one when a row opens a file the tree opened first", async () => {
     mockList.mockResolvedValue({ artifacts: [artifact("document:d1", "Plan"), artifact("document:d2", "Notes")], nextCursor: null });
-    const container = document.createElement("div");
-    document.body.appendChild(container);
+    const container = document.createElement("div"); document.body.appendChild(container);
     function Harness() {
-      const [request, setRequest] = useState<DocumentPanelRequest | null>(null);
-      const nonce = useRef(0);
-      return (<>
-        <button data-testid="row-open" onClick={() => setRequest({ kind: "document", document: { id: "d1", key: "plan", title: "Plan" }, nonce: (nonce.current += 1) })}>Open row</button>
-        <DocumentPopoverPanel documentKey="plan" request={request} issue={{ id: "i1", identifier: "T-1", title: "Task" }} onClose={() => {}} companyId="c1" projectId="p1" />
-      </>);
+      const [request, setRequest] = useState<DocumentPanelRequest | null>(null); const nonce = useRef(0);
+      return (<><button data-testid="row-open" onClick={() => setRequest({ kind: "document", document: { id: "d1", key: "plan", title: "Plan" }, nonce: (nonce.current += 1) })}>Open row</button>
+        <DocumentPopoverPanel documentKey="plan" request={request} issue={{ id: "i1", identifier: "T-1", title: "Task" }} onClose={() => {}} companyId="c1" projectId="p1" /></>);
     }
+    const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const click = async (selector: string) => { await act(async () => { (document.querySelector(selector) as HTMLElement).click(); }); await wait(); };
     await act(async () => { createRoot(container).render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Harness /></QueryClientProvider>); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    const click = async (selector: string) => {
-      await act(async () => { (document.querySelector(selector) as HTMLElement).click(); });
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    };
+    await wait();
     const tabs = () => [...document.querySelectorAll('[data-testid="document-panel-edit"] [role="tab"]')];
-    await click('[data-file-tree-path="T-1"]');
-    await click('[data-file-tree-path="T-1/Plan"]');
-    await click('[data-file-tree-path="T-1/Notes"]');
+    await click('[data-file-tree-path="T-1"]'); await click('[data-file-tree-path="T-1/Plan"]'); await click('[data-file-tree-path="T-1/Notes"]');
     expect(tabs().map((tab) => tab.textContent)).toEqual(["Plan", "Notes"]);
     expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
     await click('[data-testid="row-open"]');

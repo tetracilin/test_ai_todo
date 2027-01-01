@@ -7,9 +7,10 @@ import { DocumentPanelTabs } from "./DocumentPanelTabs";
 import {
   DocumentPanelEditor,
   DocumentPanelNewDocument,
-  type CreatePanelDocument,
+  type DocumentPanelSubject,
   type SavedPanelDocument,
 } from "./DocumentPanelEditor";
+import type { MentionOption } from "./MarkdownEditor";
 import { ResizablePropertiesPanel } from "./PropertiesPanel";
 import { useOptionalPanel } from "../context/PanelContext";
 import { Button } from "@/components/ui/button";
@@ -38,9 +39,10 @@ export interface DocumentPopoverPanelProps {
   request?: DocumentPanelRequest | null;
   /** Task (or case) the panel shows; supplies the issue of documents opened from a row and of new documents. */
   issue?: DocumentPanelIssue | null;
-  /** Saves a new document; defaults to the issue documents API. */
-  createDocument?: CreatePanelDocument;
-  /** Called after a new document is saved so the task page can refresh its list. */
+  /** Document API of the page (task or case subject); defaults to the task documents API. */
+  subject?: DocumentPanelSubject | null;
+  mentions?: MentionOption[];
+  imageUploadHandler?: (file: File) => Promise<string>;
   onDocumentSaved?: (document: SavedPanelDocument) => void;
   onClose: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
@@ -57,7 +59,7 @@ const DISCARD_MESSAGE = "This document has unsaved changes. Close it and lose th
  * Right-side document workspace: a docked, resizable panel (no modal overlay,
  * no focus trap) so the task stays visible and usable; the file tree collapses.
  */
-export function DocumentPopoverPanel({ documentKey, request, issue, createDocument, onDocumentSaved, onClose, returnFocusRef, companyId, projectId, unsavedIds: externalUnsavedIds }: DocumentPopoverPanelProps) {
+export function DocumentPopoverPanel({ documentKey, request, issue, subject, mentions, imageUploadHandler, onDocumentSaved, onClose, returnFocusRef, companyId, projectId, unsavedIds: externalUnsavedIds }: DocumentPopoverPanelProps) {
   const open = documentKey !== null;
   const setDocumentPanelOpen = useOptionalPanel()?.setDocumentPanelOpen;
   useEffect(() => {
@@ -153,8 +155,8 @@ export function DocumentPopoverPanel({ documentKey, request, issue, createDocume
           {openTabs.length > 0 ? <DocumentPanelTabs tabs={openTabs} activeId={activeId} unsavedIds={unsavedIds} onSelect={setActiveId} onClose={closeTab} /> : "Edit pane"}
           {openTabs.map((tab) => (
             <div key={tab.id} hidden={tab.id !== activeId} className="mt-3 text-foreground">
-              {tab.kind === "artifact" ? <DocumentPanelEditor artifact={tab.artifact} companyId={companyId} onDirtyChange={onDirtyChange} /> : (
-                <DocumentPanelNewDocument tabId={tab.id} issueId={issue?.id ?? ""} createDocument={createDocument} onDirtyChange={onDirtyChange} onCancel={() => closeTab(tab.id)} onCreated={(saved) => handleNewDocumentCreated(tab.id, saved)} />
+              {tab.kind === "artifact" ? <DocumentPanelEditor artifact={tab.artifact} companyId={companyId} subject={subject} onDirtyChange={onDirtyChange} /> : (
+                <DocumentPanelNewDocument tabId={tab.id} issueId={issue?.id ?? ""} subject={subject} mentions={mentions} imageUploadHandler={imageUploadHandler} onDirtyChange={onDirtyChange} onCancel={() => closeTab(tab.id)} onCreated={(saved) => handleNewDocumentCreated(tab.id, saved)} />
               )}
             </div>
           ))}

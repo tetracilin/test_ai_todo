@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { IssueDocument } from "@paperclipai/shared";
 import type { CompanyArtifact } from "../api/artifacts";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
-import { MarkdownEditor } from "./MarkdownEditor";
+import { MarkdownEditor, type MentionOption } from "./MarkdownEditor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DocumentPanelOfficeEditor, UnsupportedFile, panelEditorKind } from "./DocumentPanelOfficeEditor";
@@ -12,8 +13,19 @@ export interface DocumentPanelEditorProps {
   artifact: CompanyArtifact;
   /** Needed for Word and Excel files, which are edited through the company-scoped WOPI editor. */
   companyId?: string | null;
+  /** Document API of the page; defaults to the task documents API. */
+  subject?: DocumentPanelSubject | null;
   /** Called whenever the unsaved state of this document changes. */
   onDirtyChange: (id: string, dirty: boolean) => void;
+}
+
+export type DocumentPanelSubject = {
+  documentsQueryKey: readonly unknown[]; documentRevisionsQueryKey: (key: string) => readonly unknown[];
+  listDocuments: () => Promise<IssueDocument[]>; getDocument: (key: string) => Promise<IssueDocument>;
+  upsertDocument: (key: string, data: { title: string | null; format: "markdown"; body: string; baseRevisionId: string | null }) => Promise<IssueDocument>;
+};
+function panelSubject(subject: DocumentPanelSubject | null | undefined, issueId: string): DocumentPanelSubject {
+  return subject ?? { documentsQueryKey: queryKeys.issues.documents(issueId), documentRevisionsQueryKey: (key) => queryKeys.issues.documentRevisions(issueId, key), listDocuments: () => issuesApi.listDocuments(issueId), getDocument: (key) => issuesApi.getDocument(issueId, key), upsertDocument: (key, data) => issuesApi.upsertDocument(issueId, key, data) };
 }
 
 /** The task document an artifact stands for, or null when it is not a document. */
@@ -22,30 +34,30 @@ export function artifactDocumentId(artifact: CompanyArtifact): string | null {
 }
 
 /** Edit pane editor: the file type decides the editor (Markdown, WOPI for Word and Excel, or a message and download link). */
-export function DocumentPanelEditor({ artifact, companyId, onDirtyChange }: DocumentPanelEditorProps) {
+export function DocumentPanelEditor({ artifact, companyId, subject, onDirtyChange }: DocumentPanelEditorProps) {
   const kind = panelEditorKind(artifact);
   if (kind === "office") {
     return <DocumentPanelOfficeEditor artifact={artifact} companyId={companyId} onDirtyChange={onDirtyChange} />;
   }
   if (kind === "unsupported") return <UnsupportedFile artifact={artifact} />;
-  return <MarkdownPanelEditor artifact={artifact} onDirtyChange={onDirtyChange} />;
+  return <MarkdownPanelEditor artifact={artifact} subject={subject} onDirtyChange={onDirtyChange} />;
 }
 
 /** Editor for a Markdown task document: same MarkdownEditor and upsert (revisions) as the task page. */
-function MarkdownPanelEditor({ artifact, onDirtyChange }: Pick<DocumentPanelEditorProps, "artifact" | "onDirtyChange">) {
+function MarkdownPanelEditor({ artifact, subject, onDirtyChange }: Pick<DocumentPanelEditorProps, "artifact" | "subject" | "onDirtyChange">) {
   const queryClient = useQueryClient();
   const documentId = artifactDocumentId(artifact);
-  const issueId = artifact.issue.id;
+  const api = panelSubject(subject, artifact.issue.id);
   const listQuery = useQuery({
-    queryKey: queryKeys.issues.documents(issueId),
-    queryFn: () => issuesApi.listDocuments(issueId),
+    queryKey: api.documentsQueryKey,
+    queryFn: api.listDocuments,
     enabled: documentId !== null,
   });
   const summary = listQuery.data?.find((doc) => doc.id === documentId) ?? null;
-  const docKey = [...queryKeys.issues.documents(issueId), "panel", summary?.key ?? ""];
+  const docKey = [...api.documentsQueryKey, "panel", summary?.key ?? ""];
   const docQuery = useQuery({
     queryKey: docKey,
-    queryFn: () => issuesApi.getDocument(issueId, summary!.key),
+    queryFn: () => api.getDocument(summary!.key),
     enabled: summary !== null && summary.format === "markdown",
   });
   const doc = docQuery.data ?? null;
@@ -62,7 +74,7 @@ function MarkdownPanelEditor({ artifact, onDirtyChange }: Pick<DocumentPanelEdit
 
   const save = useMutation({
     mutationFn: (input: { body: string; baseRevisionId: string | null }) =>
-      issuesApi.upsertDocument(issueId, doc!.key, {
+      api.upsertDocument(doc!.key, {
         title: doc!.title ?? null,
         format: "markdown",
         body: input.body,
@@ -75,8 +87,8 @@ function MarkdownPanelEditor({ artifact, onDirtyChange }: Pick<DocumentPanelEdit
         current && current.body !== input.body ? { ...current, baseRevisionId: saved.latestRevisionId } : null,
       );
       queryClient.setQueryData(docKey, saved);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.documents(issueId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.documentRevisions(issueId, saved.key) });
+      void queryClient.invalidateQueries({ queryKey: api.documentsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: api.documentRevisionsQueryKey(saved.key) });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Could not save the document."),
   });
@@ -116,11 +128,12 @@ function MarkdownPanelEditor({ artifact, onDirtyChange }: Pick<DocumentPanelEdit
 }
 
 export interface SavedPanelDocument { id: string; key: string; title: string | null; updatedAt?: Date | string }
-export type CreatePanelDocument = (key: string, data: { title: string | null; format: "markdown"; body: string; baseRevisionId: string | null }) => Promise<SavedPanelDocument>;
 export interface DocumentPanelNewDocumentProps {
   tabId: string;
   issueId: string;
-  createDocument?: CreatePanelDocument;
+  subject?: DocumentPanelSubject | null;
+  mentions?: MentionOption[];
+  imageUploadHandler?: (file: File) => Promise<string>;
   onDirtyChange: (id: string, dirty: boolean) => void;
   onCancel: () => void;
   onCreated: (document: SavedPanelDocument) => void;
@@ -128,8 +141,9 @@ export interface DocumentPanelNewDocumentProps {
 const NEW_DOCUMENT_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** New document tab: the key, optional title and Markdown body the task page asks for. */
-export function DocumentPanelNewDocument({ tabId, issueId, createDocument, onDirtyChange, onCancel, onCreated }: DocumentPanelNewDocumentProps) {
+export function DocumentPanelNewDocument({ tabId, issueId, subject, mentions, imageUploadHandler, onDirtyChange, onCancel, onCreated }: DocumentPanelNewDocumentProps) {
   const queryClient = useQueryClient();
+  const api = panelSubject(subject, issueId);
   const [key, setKey] = useState("");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -147,11 +161,11 @@ export function DocumentPanelNewDocument({ tabId, issueId, createDocument, onDir
       if (!normalizedKey || !body.trim()) throw new Error("Document key and body are required");
       if (!NEW_DOCUMENT_KEY_PATTERN.test(normalizedKey)) throw new Error("Document key must start with a letter or number and use only lowercase letters, numbers, -, or _.");
       const data = { title: isPlan ? null : title.trim() || null, format: "markdown" as const, body, baseRevisionId: null };
-      return createDocument ? createDocument(normalizedKey, data) : issuesApi.upsertDocument(issueId, normalizedKey, data);
+      return api.upsertDocument(normalizedKey, data);
     },
     onSuccess: (saved) => {
       setError(null);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.documents(issueId) });
+      void queryClient.invalidateQueries({ queryKey: api.documentsQueryKey });
       onCreated(saved);
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Could not save the document."),
@@ -163,7 +177,7 @@ export function DocumentPanelNewDocument({ tabId, issueId, createDocument, onDir
       <Input autoFocus value={key} onChange={(event) => setKey(event.target.value.toLowerCase())} placeholder="Document key" />
       {keyError ? <p className="text-xs text-destructive">{keyError}</p> : null}
       {!isPlan ? <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional title" /> : null}
-      <MarkdownEditor value={body} onChange={setBody} placeholder="Markdown body" bordered={false} className="bg-transparent" contentClassName="min-h-(--sz-220px) text-sm leading-7" onSubmit={() => { if (!save.isPending) save.mutate(); }} />
+      <MarkdownEditor value={body} onChange={setBody} placeholder="Markdown body" bordered={false} className="bg-transparent" contentClassName="min-h-(--sz-220px) text-sm leading-7" mentions={mentions} imageUploadHandler={imageUploadHandler} onSubmit={() => { if (!save.isPending) save.mutate(); }} />
       <div className="flex items-center justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
         <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving..." : "Create document"}</Button>
