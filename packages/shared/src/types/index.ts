@@ -1002,3 +1002,4 @@ export type {
   PluginDatabaseNamespaceStatus,
 } from "./plugin.js";
 export * from "./app-definition.js";
+export type { AiAccountProvider, AiAccountAuthType, AiAccountScope, AiAccountState, AiAccountUnattendedUse, AiAccountOwner, AiAccountAgentRef, AiAccountRow, AiAccountsResponse } from "./ai-accounts.js";
