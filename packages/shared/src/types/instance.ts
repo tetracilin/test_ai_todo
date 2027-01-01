@@ -63,6 +63,7 @@ export interface InstanceExperimentalSettings {
    */
   enableTaskChatRedesign: boolean;
   enableClassicTaskInterface: boolean;
+  enableTaskEstimates: boolean;
   enableTaskWatchdogs: boolean;
   enableIssuePlanDecompositions: boolean;
   enableExperimentalFileViewer: boolean;
