@@ -285,8 +285,7 @@ describeDb("task estimate routes", () => {
   });
 
   it("keeps the company switch off by default, lets only an admin change it and gates estimates on it", async () => {
-    const company = await seedCompany(false), issue = await seedIssue(company.id);
-    await enableEstimates();
+    const company = await seedCompany(false), issue = await seedIssue(company.id); await enableEstimates();
     const defaults = await request(appFor(boardActor(company.id))).get(settingsPath(company.id));
     expect([defaults.status, defaults.body.settings]).toEqual([200, { companyId: company.id, enabled: false, provider: "history", minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: true, clarity: true, pastRuns: true } }]);
     expect((await request(appFor(boardActor())).post(generatePath(company.id, issue.id))).status).toBe(404);
@@ -298,8 +297,7 @@ describeDb("task estimate routes", () => {
     expect((await request(appFor(boardActor())).post(generatePath(company.id, issue.id))).status).toBe(201);
   });
   it("changing man-day hours never alters stored estimate minutes", async () => {
-    const company = await seedCompany(), issue = await seedIssue(company.id);
-    await enableEstimates();
+    const company = await seedCompany(), issue = await seedIssue(company.id); await enableEstimates();
     expect((await request(appFor(boardActor())).post(path(company.id, issue.id)).send({ humanLowMinutes: 480, humanLikelyMinutes: 720, humanHighMinutes: 960 })).status).toBe(201);
     const saved = await request(appFor(boardActor())).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 360 });
     expect(saved.body.settings.minutesPerManDay).toBe(360);
@@ -308,8 +306,7 @@ describeDb("task estimate routes", () => {
   });
   it("sends the provider only allowed inputs and leaves a switched-off input out", async () => {
     const company = await seedCompany();
-    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me", description: "Build the widget", assigneeUserId: "board-user" }).returning();
-    await enableEstimates();
+    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me", description: "Build the widget", assigneeUserId: "board-user" }).returning(); await enableEstimates();
     let captured: Parameters<EstimateProvider["estimate"]>[0] | null = null;
     const capture: EstimateProvider = {
       name: "capture", destination: "local",

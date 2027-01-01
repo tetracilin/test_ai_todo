@@ -224,7 +224,7 @@ export function IssueProperties({
   });
   const taskWatchdogsEnabled = experimentalSettings?.enableTaskWatchdogs === true;
   const taskEstimatesEnabled = experimentalSettings?.enableTaskEstimates === true;
-  const { data: estimatorSettings } = useQuery({
+  const { data: estimatorSettings, isError: estimatorSettingsError, refetch: refetchEstimatorSettings } = useQuery({
     queryKey: queryKeys.companies.estimatorSettings(companyId ?? ""),
     queryFn: () => taskEstimatesApi.getEstimatorSettings(companyId!),
     enabled: taskEstimatesEnabled && !!companyId,
@@ -2207,6 +2207,12 @@ export function IssueProperties({
           status={issue.status}
           enabled={taskEstimatesVisible}
         />
+        {taskEstimatesEnabled && estimatorSettingsError ? (
+          <PropertyRow label="Effort" wrap>
+            <span className="text-sm text-destructive" role="alert">Could not load effort settings.</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => void refetchEstimatorSettings()}>Retry</Button>
+          </PropertyRow>
+        ) : null}
 
         <IssueScheduleRow
           key={issue.id}

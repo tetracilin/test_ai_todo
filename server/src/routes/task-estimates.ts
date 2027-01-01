@@ -346,8 +346,7 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
   });
 
   router.put("/companies/:companyId/estimator-settings", validate(estimatorSettingsSchema), async (req, res) => {
-    const companyId = req.params.companyId as string;
-    await requireCompanyAdmin(req, companyId);
+    const companyId = req.params.companyId as string; await requireCompanyAdmin(req, companyId);
     const current = await loadEstimatorSettings(companyId);
     const allowedInputs = { ...current.allowedInputs, ...(req.body.allowedInputs ?? {}) }, values = { companyId, enabled: req.body.enabled, provider: current.provider, minutesPerManDay: req.body.minutesPerManDay, allowedInputs };
     const [saved] = await db.insert(estimatorSettings).values(values).onConflictDoUpdate({ target: estimatorSettings.companyId, set: { enabled: values.enabled, minutesPerManDay: values.minutesPerManDay, allowedInputs, updatedAt: new Date() } }).returning();
@@ -365,8 +364,7 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
   });
 
   router.put("/companies/:companyId/estimator-experience", validate(estimatorExperienceSchema), async (req, res) => {
-    const companyId = req.params.companyId as string;
-    await requireCompanyAdmin(req, companyId);
+    const companyId = req.params.companyId as string; await requireCompanyAdmin(req, companyId);
     const { subjectType, subjectId, level } = req.body as { subjectType: "user" | "agent"; subjectId: string; level: number | null };
     const exists = subjectType === "user"
       ? (await db.select({ id: companyMemberships.id }).from(companyMemberships).where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"), eq(companyMemberships.principalId, subjectId), eq(companyMemberships.status, "active")))).length > 0

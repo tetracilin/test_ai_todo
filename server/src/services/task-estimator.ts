@@ -146,9 +146,7 @@ export function historyEstimateProvider(db: Db): EstimateProvider {
       let selection: { group: SimilarGroup; samples: SampleRow[] } | null = null;
       let companyCount = 0;
       // A missing `who` input means the company switched the assignee off: never group by it.
-      const scoped = input.inputs && !("who" in input.inputs)
-        ? { ...input, issue: { ...input.issue, assigneeAgentId: null, assigneeUserId: null } }
-        : input;
+      const scoped = input.inputs && !("who" in input.inputs) ? { ...input, issue: { ...input.issue, assigneeAgentId: null, assigneeUserId: null } } : input;
       for (const group of similarGroupOrder(scoped.issue)) {
         const samples = await similarGroupSamples(db, group, scoped, signal);
         if (group === "company") companyCount = samples.length;
