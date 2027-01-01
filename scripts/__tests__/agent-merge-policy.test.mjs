@@ -693,6 +693,39 @@ test("sweep: with no auto-merge pull request behind, the oldest never-reviewed o
   assert.equal(plan(prs.slice(0, 5)).updateBranch, null);
 });
 
+const AUTO = { autoMergeRequest: { enabledAt: "x" } };
+const IN_CI = [{ name: "unit-core", conclusion: "pending" }, { name: "build", conclusion: "success" }];
+
+test("sweep: nothing is updated while an up-to-date auto-merge pull request is in CI", () => {
+  const behind = sweepPr(2, { ...AUTO, baseRefName: "beta", mergeStateStatus: "BEHIND" });
+  const inCi = sweepPr(5, { ...AUTO, baseRefName: "beta", mergeStateStatus: "BLOCKED", checks: IN_CI, agentReview: null });
+  assert.equal(plan([behind, inCi]).updateBranch, null);
+  // Green, and the review status that follows a green CI is still to come.
+  assert.equal(plan([behind, { ...inCi, checks: FOUR_OK }]).updateBranch, null);
+});
+
+test("sweep: a pull request that will not merge by itself does not hold the line", () => {
+  const behind = sweepPr(2, { ...AUTO, baseRefName: "beta", mergeStateStatus: "BEHIND" });
+  const front = (extra) => sweepPr(1, { ...AUTO, baseRefName: "beta", mergeStateStatus: "BLOCKED", agentReview: null, ...extra });
+  const red = [...FOUR_OK.slice(0, 3), { name: "server-tests", conclusion: "failure" }];
+  assert.equal(plan([front({ checks: red }), behind]).updateBranch, 2, "red CI");
+  assert.equal(plan([front({ checks: [] }), behind]).updateBranch, 2, "CI never started");
+  assert.equal(plan([front({ checks: FOUR_OK.slice(0, 3) }), behind]).updateBranch, 2, "finished run without a required check");
+  assert.equal(plan([front({ agentReview: { state: "failure", description: "FAIL" } }), behind]).updateBranch, 2, "rejected");
+  assert.equal(plan([front({ agentReview: { state: "pending", description: "daily review cap reached; the sweep retries" } }), behind]).updateBranch, 2, "capped");
+  assert.equal(plan([front({ checks: IN_CI, autoMergeRequest: null }), behind]).updateBranch, 2, "no auto-merge");
+  assert.equal(plan([front({ checks: IN_CI, isDraft: true }), behind]).updateBranch, 2, "draft");
+});
+
+test("sweep: beta and develop do not hold each other", () => {
+  const prs = [
+    sweepPr(1, { ...AUTO, baseRefName: "beta", mergeStateStatus: "BLOCKED", checks: IN_CI, agentReview: null }),
+    sweepPr(2, { ...AUTO, baseRefName: "beta", mergeStateStatus: "BEHIND" }),
+    sweepPr(3, { ...AUTO, baseRefName: "develop", mergeStateStatus: "BEHIND" }),
+  ];
+  assert.equal(plan(prs).updateBranch, 3);
+});
+
 test("sweep: UNKNOWN causes nothing", () => {
   const prs = [sweepPr(1, { mergeStateStatus: "UNKNOWN", autoMergeRequest: { enabledAt: "x" }, agentReview: null })];
   const result = plan(prs);
