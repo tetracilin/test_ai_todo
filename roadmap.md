@@ -80,7 +80,8 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
   and model. Built on the data the fork already records (invocation meta, transcript
   entries, run log), then extended to the factory's runs. It ranks **ahead of NEXT** and
   runs alongside the recorder loop: the pilot cannot be debugged or trusted without it.
-  Run detail and the Runs page shipped 2026-12-30 to 2027-01-01; factory runs are open (S2 rest #416).
+  Run detail and the Runs page shipped 2026-12-30 to 2027-01-01; remaining S2 work is tracked in #416; S3 factory runs are designed
+  (`technical-spec/designs/pc-017-s3-factory-run-observability.md`) and filed as #429–#433.
 
 ### NEXT
 

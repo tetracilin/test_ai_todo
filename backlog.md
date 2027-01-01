@@ -476,7 +476,9 @@ secret values are removed **on read**, by `redactForRun` in the run routes
    builder/reviewer/designer, Hermes kanban workers, `claude-coder`) link to the same view
    or to a stored transcript, keyed by Issue and branch. Pairs with the Org-chart
    routing/cost view (owner request 2026-12-27).
-7. **Read-only by default**: no re-run, edit, or approve controls in the first slice.
+7. **Read-only by default**: this story adds no re-run, edit, or approve controls. The
+   existing Retry on failed and timed-out runs (`AgentDetail.tsx`, `canRetryRun`) predates it
+   and is out of scope.
 - Binding: `heartbeat_runs` + run log, `AdapterInvocationMeta`, `TranscriptEntry`
   (`packages/adapter-utils`), `ui/src/pages/AgentDetail.tsx`, `ui/src/pages/Runs.tsx`,
   `RunTranscriptView`, `IssueRunLedger`, `Costs.tsx`
@@ -485,15 +487,16 @@ secret values are removed **on read**, by `redactForRun` in the run routes
   inside Paperclip — default: inside Paperclip first; (c) who may see prompts that contain
   engineer chat content (access rule).
 - Slicing and status (2027-01-01):
-  - **S1 run detail (AC 1, 4, 5, 7) — done.** Prompt or "not captured" #342, #361; Hermes
+  - **S1 run detail (AC 1, 4, 5) — done; AC 7 holds (nothing added).** Prompt or "not captured" #342, #361; Hermes
     prompt recorded #343; final output, tokens and cost #349, #352; tool-call duration and
     size, truncation with full size and "Show all" #344; redaction test #341; adapter
     capture list #360; repeated failing tool call warning #374.
   - **S2 run list + live (AC 2, 3) — partly done.** Runs page with agent, Issue, status,
     error-only and date filters #351, #362, #404; the run detail page already streams live
     runs. Open: adapter/model filter, sort by cost and duration, open runs from `Costs`.
-  - **S3 factory runs (AC 6) — not started**; needs a design note first (where factory
-    transcripts are stored).
+  - **S3 factory runs (AC 6) — designed, not started.** Design:
+    `technical-spec/designs/pc-017-s3-factory-run-observability.md` (accepted 2027-01-01).
+    Issues: S3a #429, S3b #430, S3c #431, S3d #432, S3e #433.
 
 ### Bridge to process [Slice 2]
 
@@ -762,7 +765,7 @@ Record issue numbers here as they are filed.
 | PC-001 | [#41](https://github.com/tetracilin/test_ai_todo/issues/41) | 2026-09-02 |
 | PC-013 | [#358](https://github.com/tetracilin/test_ai_todo/issues/358) (use-case collection; slices not yet filed) | 2026-12-31 |
 | PC-014 | [#356](https://github.com/tetracilin/test_ai_todo/issues/356) (slices not yet filed) | 2026-12-31 |
-| PC-017 | S1 [#340](https://github.com/tetracilin/test_ai_todo/issues/340) (closed: shipped by the S1 pull requests listed in the story); S2 rest [#416](https://github.com/tetracilin/test_ai_todo/issues/416); S3 not yet filed | 2026-12-28 |
+| PC-017 | S1 [#340](https://github.com/tetracilin/test_ai_todo/issues/340) (closed: shipped by the S1 pull requests listed in the story); S2 rest [#416](https://github.com/tetracilin/test_ai_todo/issues/416); S3a–S3e [#429](https://github.com/tetracilin/test_ai_todo/issues/429)–[#433](https://github.com/tetracilin/test_ai_todo/issues/433) | 2026-12-28 |
 
 ---
 
