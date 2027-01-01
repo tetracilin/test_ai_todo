@@ -7,7 +7,9 @@ import { alreadyTested } from "../already-tested.mjs";
 const SCRIPT = fileURLToPath(new URL("../already-tested.mjs", import.meta.url));
 const ok = (name, conclusion = "success", appId = 15368) => ({ name, conclusion, appId });
 const SHARDS = [ok("server-tests-shard (general-server 0)"), ok("server-tests-shard (serialized 0)")];
-const GREEN = [ok("unit"), ok("build"), ok("build-image"), ok("server-tests"), ...SHARDS];
+const UNIT = [ok("unit"), ok("unit-core"), ok("unit-ui")];
+const GATES = [...UNIT, ok("build"), ok("build-image"), ok("server-tests")];
+const GREEN = [...GATES, ...SHARDS];
 const NOTHING = { unit: false, build: false, server: false };
 const decide = (checkRuns, extra = {}) => alreadyTested({ tree: "a", headTree: "a", checkRuns, ...extra });
 
@@ -20,14 +22,22 @@ test("a green server gate without shards does not count (pull request without se
     ok("server-tests-shard (general-server ${{ matrix.shard }})", "skipped"),
     ok("server-tests-shard (serialized ${{ matrix.shard }})", "skipped"),
   ];
-  const gates = GREEN.slice(0, 4);
-  assert.deepEqual(decide([...gates, ...skipped]), { unit: true, build: true, server: false });
-  assert.deepEqual(decide(gates), { unit: true, build: true, server: false });
+  assert.deepEqual(decide([...GATES, ...skipped]), { unit: true, build: true, server: false });
+  assert.deepEqual(decide(GATES), { unit: true, build: true, server: false });
 });
 
 test("a build that was skipped for docs does not count", () => {
-  const docs = [ok("unit"), ok("build", "skipped"), ok("build-image", "skipped"), ok("server-tests")];
+  const docs = [...UNIT, ok("build", "skipped"), ok("build-image", "skipped"), ok("server-tests")];
   assert.deepEqual(decide(docs), { unit: true, build: false, server: false });
+});
+
+test("a green unit gate without the unit jobs does not count (documentation change)", () => {
+  const docs = [
+    ok("unit"), ok("docs-checks"), ok("unit-core", "skipped"), ok("unit-ui", "skipped"),
+    ok("build", "skipped"), ok("build-image", "skipped"), ok("server-tests"),
+  ];
+  assert.deepEqual(decide(docs), NOTHING);
+  assert.equal(decide([ok("unit"), ok("unit-core")]).unit, false);
 });
 
 test("a failed, cancelled or unfinished check does not count", () => {
