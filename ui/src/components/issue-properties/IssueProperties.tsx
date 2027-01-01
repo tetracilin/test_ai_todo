@@ -2188,6 +2188,7 @@ export function IssueProperties({
         </PropertyPicker>
 
         <IssueEffortRow
+          key={issue.id}
           companyId={companyId ?? null}
           issueId={issue.id}
           status={issue.status}

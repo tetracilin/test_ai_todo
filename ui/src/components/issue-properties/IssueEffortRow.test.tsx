@@ -63,13 +63,13 @@ describe("IssueEffortRow", () => {
     container.remove();
   });
 
-  async function render(props: { status?: string; enabled?: boolean } = {}) {
+  async function render(props: { status?: string; enabled?: boolean; issueId?: string } = {}) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    root = createRoot(container);
+    root ??= createRoot(container);
     const current = root;
     await act(async () => current.render(
       <QueryClientProvider client={queryClient}>
-        <IssueEffortRow companyId="company-1" issueId="issue-1" status={props.status ?? "in_progress"} enabled={props.enabled ?? true} />
+        <IssueEffortRow companyId="company-1" issueId={props.issueId ?? "issue-1"} status={props.status ?? "in_progress"} enabled={props.enabled ?? true} />
       </QueryClientProvider>,
     ));
   }
@@ -132,6 +132,39 @@ describe("IssueEffortRow", () => {
     await act(async () => setInput(actualInput, "1.5"));
     await act(async () => button("Save actual effort")!.click());
     await waitFor(() => expect(mockApi.saveActual).toHaveBeenCalledWith("company-1", "issue-1", { humanMinutes: 720 }));
+  });
+
+  it("does not save actual effort until the number is edited", async () => {
+    mockApi.get.mockResolvedValue(response({ actual: { id: "actual-1", humanMinutes: 30 } }));
+    await render({ status: "done" });
+    const input = () => container.querySelector('input[aria-label="Actual effort"]') as HTMLInputElement;
+    await waitFor(() => expect(input().value).toBe("0.06"));
+    expect(button("Save actual effort")!.disabled).toBe(true);
+    await act(async () => button("Save actual effort")!.click());
+    expect(mockApi.saveActual).not.toHaveBeenCalled();
+  });
+
+  it("clears drafts when the task changes so Save targets the new task", async () => {
+    mockApi.get.mockResolvedValue(response());
+    await render({ issueId: "issue-1", status: "done" });
+    await waitFor(() => expect(container.textContent).toContain("No estimate yet"));
+    await act(async () => button("Set my own")!.click());
+    const low = container.querySelector('input[aria-label="Low"]') as HTMLInputElement;
+    const actual = container.querySelector('input[aria-label="Actual effort"]') as HTMLInputElement;
+    await act(async () => { setInput(low, "3"); setInput(actual, "2"); });
+    await render({ issueId: "issue-2", status: "done" });
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith("company-1", "issue-2"));
+    expect(container.querySelector('input[aria-label="Low"]')).toBeNull();
+    expect(actual.value).toBe("");
+  });
+
+  it("shows a load error instead of an empty estimate and retries", async () => {
+    mockApi.get.mockRejectedValueOnce(new Error("boom")).mockResolvedValue(response());
+    await render();
+    await waitFor(() => expect(container.textContent).toContain("Could not load effort."));
+    expect(container.textContent).not.toContain("No estimate yet");
+    await act(async () => button("Retry")!.click());
+    await waitFor(() => expect(container.textContent).toContain("No estimate yet"));
   });
 
   it("shows nothing and makes no request while the flag is off", async () => {

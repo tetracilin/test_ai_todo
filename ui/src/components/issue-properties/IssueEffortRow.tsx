@@ -26,6 +26,7 @@ function parseManDays(raw: string, allowZero: boolean): number | null {
 
 const RANGE_FIELDS = ["low", "likely", "high"] as const;
 type RangeField = (typeof RANGE_FIELDS)[number];
+const EMPTY_RANGE: Record<RangeField, string> = { low: "", likely: "", high: "" };
 const INVALID_RANGE_MESSAGE =
   "Enter man-days where low is not more than likely, and likely is not more than high.";
 
@@ -40,17 +41,27 @@ interface IssueEffortRowProps {
 export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEffortRowProps) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.issues.taskEstimates(issueId);
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey,
     queryFn: () => taskEstimatesApi.get(companyId!, issueId),
     enabled: enabled && !!companyId,
   });
 
+  const [draftIssueId, setDraftIssueId] = useState(issueId);
   const [editing, setEditing] = useState(false);
-  const [range, setRange] = useState<Record<RangeField, string>>({ low: "", likely: "", high: "" });
+  const [range, setRange] = useState<Record<RangeField, string>>(EMPTY_RANGE);
   const [actual, setActual] = useState("");
   const [actualDirty, setActualDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  if (draftIssueId !== issueId) {
+    setDraftIssueId(issueId);
+    setEditing(false);
+    setRange(EMPTY_RANGE);
+    setActual("");
+    setActualDirty(false);
+    setError(null);
+  }
 
   const savedActualMinutes = data?.actual?.humanMinutes ?? null;
   useEffect(() => {
@@ -59,35 +70,22 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
   }, [savedActualMinutes, actualDirty]);
 
   const saveManual = useMutation({
-    mutationFn: (minutes: { humanLowMinutes: number; humanLikelyMinutes: number; humanHighMinutes: number }) =>
-      taskEstimatesApi.saveManual(companyId!, issueId, minutes),
-    onSuccess: async () => {
-      setError(null);
-      setEditing(false);
-      setRange({ low: "", likely: "", high: "" });
-      await queryClient.invalidateQueries({ queryKey });
-    },
+    mutationFn: (data: { humanLowMinutes: number; humanLikelyMinutes: number; humanHighMinutes: number }) =>
+      taskEstimatesApi.saveManual(companyId!, issueId, data),
+    onSuccess: async () => { setError(null); setEditing(false); setRange(EMPTY_RANGE); await queryClient.invalidateQueries({ queryKey }); },
     onError: (err) => setError(err instanceof Error && err.message ? err.message : "Could not save effort."),
   });
 
   const saveActual = useMutation({
     mutationFn: (humanMinutes: number) => taskEstimatesApi.saveActual(companyId!, issueId, { humanMinutes }),
-    onSuccess: async () => {
-      setError(null);
-      setActualDirty(false);
-      await queryClient.invalidateQueries({ queryKey });
-    },
+    onSuccess: async () => { setError(null); setActualDirty(false); await queryClient.invalidateQueries({ queryKey }); },
     onError: (err) => setError(err instanceof Error && err.message ? err.message : "Could not save actual effort."),
   });
 
   if (!enabled || !companyId) return null;
 
   const effective = data?.effective ?? null;
-  const hasRange =
-    effective != null &&
-    effective.humanLowMinutes != null &&
-    effective.humanLikelyMinutes != null &&
-    effective.humanHighMinutes != null;
+  const hasRange = effective != null && effective.humanLowMinutes != null && effective.humanLikelyMinutes != null && effective.humanHighMinutes != null;
   const actualMinutes = parseManDays(actual, true);
 
   const handleSaveManual = () => {
@@ -105,18 +103,25 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
     <PropertyRow label="Effort" wrap>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-sm">
-            {hasRange ? (
-              <>
-                {formatManDays(effective.humanLowMinutes!)}–{formatManDays(effective.humanHighMinutes!)} man-days,
-                likely {formatManDays(effective.humanLikelyMinutes!)}
-                {effective.confidence ? ` · Confidence: ${effective.confidence}` : ""}
-                {" · Experimental"}
-              </>
-            ) : (
-              "No estimate yet"
-            )}
-          </span>
+          {isError ? (
+            <>
+              <span className="text-sm text-destructive" role="alert">Could not load effort.</span>
+              <Button type="button" variant="outline" size="xs" onClick={() => void refetch()}>Retry</Button>
+            </>
+          ) : (
+            <span className="text-sm">
+              {hasRange ? (
+                <>
+                  {formatManDays(effective.humanLowMinutes!)}–{formatManDays(effective.humanHighMinutes!)} man-days,
+                  likely {formatManDays(effective.humanLikelyMinutes!)}
+                  {effective.confidence ? ` · Confidence: ${effective.confidence}` : ""}
+                  {" · Experimental"}
+                </>
+              ) : (
+                "No estimate yet"
+              )}
+            </span>
+          )}
           <Button type="button" variant="outline" size="xs"
             onClick={() => { setError(null); setEditing((value) => !value); }}>
             Set my own
@@ -124,9 +129,7 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
         </div>
 
         {effective && effective.agentLowMinutes != null && effective.agentHighMinutes != null ? (
-          <span className="text-xs text-muted-foreground">
-            Agent run time: {formatHours(effective.agentLowMinutes)}–{formatHours(effective.agentHighMinutes)} h
-          </span>
+          <span className="text-xs text-muted-foreground">Agent run time: {formatHours(effective.agentLowMinutes)}–{formatHours(effective.agentHighMinutes)} h</span>
         ) : null}
 
         {editing ? (
@@ -134,20 +137,13 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
             {RANGE_FIELDS.map((field) => (
               <label key={field} className="flex flex-col gap-0.5 text-xs text-muted-foreground">
                 {field[0].toUpperCase() + field.slice(1)}
-                <Input
-                  aria-label={field[0].toUpperCase() + field.slice(1)} className="h-7 w-16" inputMode="decimal"
-                  value={range[field]}
-                  onChange={(event) => setRange((current) => ({ ...current, [field]: event.target.value }))}
-                />
+                <Input aria-label={field[0].toUpperCase() + field.slice(1)} className="h-7 w-16" inputMode="decimal"
+                  value={range[field]} onChange={(event) => setRange((current) => ({ ...current, [field]: event.target.value }))} />
               </label>
             ))}
             <span className="pb-1.5 text-xs text-muted-foreground">man-days</span>
-            <Button type="button" size="xs" onClick={handleSaveManual} disabled={saveManual.isPending}>
-              Save
-            </Button>
-            <Button type="button" size="xs" variant="ghost" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
+            <Button type="button" size="xs" onClick={handleSaveManual} disabled={saveManual.isPending}>Save</Button>
+            <Button type="button" size="xs" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
           </div>
         ) : null}
 
@@ -155,13 +151,11 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
           <div className="flex flex-wrap items-center gap-1.5">
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               Actual effort
-              <Input
-                aria-label="Actual effort" className="h-7 w-16" inputMode="decimal" placeholder="0" value={actual}
-                onChange={(event) => { setActualDirty(true); setActual(event.target.value); }}
-              />
+              <Input aria-label="Actual effort" className="h-7 w-16" inputMode="decimal" placeholder="0" value={actual}
+                onChange={(event) => { setActualDirty(true); setActual(event.target.value); }} />
             </label>
             <span className="text-xs text-muted-foreground">man-days</span>
-            <Button type="button" size="xs" disabled={actualMinutes == null || saveActual.isPending}
+            <Button type="button" size="xs" disabled={!actualDirty || actualMinutes == null || saveActual.isPending}
               onClick={() => { if (actualMinutes != null) saveActual.mutate(actualMinutes); }}>
               Save actual effort
             </Button>
