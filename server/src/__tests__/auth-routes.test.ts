@@ -1,15 +1,21 @@
 import express from "express";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { authSessions } from "@paperclipai/db";
 import { errorHandler } from "../middleware/index.js";
 import { authRoutes } from "../routes/auth.js";
 
-function createSelectChain(rows: unknown[]) {
+type DbOptions = { loginExpiresAt?: Date | null; onUpdate?: () => void };
+
+function createSelectChain(rows: unknown[], options: DbOptions = {}) {
   return {
-    from() {
+    from(table: unknown) {
+      const tableRows = table === authSessions
+        ? (options.loginExpiresAt ? [{ expiresAt: options.loginExpiresAt }] : [])
+        : rows;
       return {
         where() {
-          return Promise.resolve(rows);
+          return Promise.resolve(tableRows);
         },
       };
     },
@@ -34,21 +40,28 @@ function createUpdateChain(row: unknown) {
   };
 }
 
-function createDb(row: Record<string, unknown> | null) {
+function createDb(row: Record<string, unknown> | null, options: DbOptions = {}) {
   return {
-    select: () => createSelectChain(row ? [row] : []),
-    update: () => (row ? createUpdateChain(row) : createUpdateChain(null)),
+    select: () => createSelectChain(row ? [row] : [], options),
+    update: () => {
+      options.onUpdate?.();
+      return row ? createUpdateChain(row) : createUpdateChain(null);
+    },
   } as any;
 }
 
-function createApp(actor: Express.Request["actor"], row: Record<string, unknown> | null) {
+function createApp(
+  actor: Express.Request["actor"],
+  row: Record<string, unknown> | null,
+  options: DbOptions = {},
+) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
     req.actor = actor;
     next();
   });
-  app.use("/api/auth", authRoutes(createDb(row)));
+  app.use("/api/auth", authRoutes(createDb(row, options)));
   app.use(errorHandler);
   return app;
 }
@@ -81,6 +94,47 @@ describe.sequential("auth routes", () => {
       },
       user: baseUser,
     });
+  });
+
+  it("adds the login end time without exposing a token or the real session id", async () => {
+    const loginExpiresAt = new Date("2027-01-01T08:00:00.000Z");
+    const onUpdate = vi.fn();
+    const app = createApp(
+      {
+        type: "board",
+        userId: "user-1",
+        source: "session",
+        sessionId: "real-login-session-id",
+      },
+      baseUser,
+      { loginExpiresAt, onUpdate },
+    );
+
+    const res = await request(app).get("/api/auth/get-session");
+
+    expect(res.status).toBe(200);
+    expect(res.body.session).toEqual({
+      id: "paperclip:session:user-1",
+      userId: "user-1",
+      expiresAt: loginExpiresAt.toISOString(),
+    });
+    expect(JSON.stringify(res.body)).not.toContain("real-login-session-id");
+    expect(JSON.stringify(res.body)).not.toContain("token");
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: "local mode", actor: { type: "board", userId: "user-1", source: "local_implicit" } },
+    { label: "an API key", actor: { type: "board", userId: "user-1", source: "board_key" } },
+  ] as const)("leaves the login end time out for $label", async ({ actor }) => {
+    const app = createApp(actor as unknown as Express.Request["actor"], baseUser, {
+      loginExpiresAt: new Date("2027-01-01T08:00:00.000Z"),
+    });
+
+    const res = await request(app).get("/api/auth/get-session");
+
+    expect(res.status).toBe(200);
+    expect("expiresAt" in res.body.session).toBe(false);
   });
 
   it("updates the signed-in profile", async () => {
