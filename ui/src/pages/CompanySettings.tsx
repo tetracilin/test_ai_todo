@@ -94,6 +94,17 @@ export function CompanySettings() {
     }
   });
 
+  const evidenceGateMutation = useMutation({
+    mutationFn: (enabled: boolean) =>
+      companiesApi.update(selectedCompanyId!, { evidenceGateEnabled: enabled }),
+    onSuccess: () => {
+      // Invalidates the company list and the company detail query that
+      // IssueEvidenceLinkManager reads, so the evidence panel updates without
+      // a page reload.
+      queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
+    }
+  });
+
   const governanceMutation = useMutation({
     mutationFn: (next: InteractionResolverGovernance) =>
       companiesApi.update(selectedCompanyId!, { interactionResolverGovernance: next }),
@@ -388,6 +399,32 @@ export function CompanySettings() {
             onChange={(v) => settingsMutation.mutate(v)}
             toggleTestId="company-settings-team-approval-toggle"
           />
+        </div>
+      </div>
+
+      {/* Evidence gate */}
+      <div className="max-w-2xl space-y-4" data-testid="company-settings-evidence-gate-section">
+        <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+          Task completion
+        </div>
+        <div className="space-y-2">
+          <ToggleField
+            label="Require evidence before Done"
+            checked={!!selectedCompany.evidenceGateEnabled}
+            onChange={(v) => evidenceGateMutation.mutate(v)}
+            disabled={evidenceGateMutation.isPending}
+            toggleTestId="company-settings-evidence-gate-toggle"
+          />
+          <p className="text-xs text-muted-foreground">
+            A task can only be marked Done with at least one piece of evidence. Cancelled stays possible.
+          </p>
+          {evidenceGateMutation.isError && (
+            <span className="text-xs text-destructive">
+              {evidenceGateMutation.error instanceof Error
+                ? evidenceGateMutation.error.message
+                : "Failed to save evidence gate"}
+            </span>
+          )}
         </div>
       </div>
 
