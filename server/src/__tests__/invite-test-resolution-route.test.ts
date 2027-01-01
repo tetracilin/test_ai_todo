@@ -34,7 +34,7 @@ function createInvite(overrides: Record<string, unknown> = {}) {
     allowedJoinTypes: "agent",
     tokenHash: "hash",
     defaultsPayload: null,
-    expiresAt: new Date("2027-03-07T00:10:00.000Z"),
+    expiresAt: new Date("2099-03-07T00:10:00.000Z"),
     invitedByUserId: null,
     revokedAt: null,
     acceptedAt: null,
