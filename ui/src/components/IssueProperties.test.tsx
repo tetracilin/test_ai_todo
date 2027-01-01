@@ -3532,8 +3532,7 @@ describe("IssueProperties", () => {
 
   it("shows the effort row only when the instance flag and the company estimator switch are both on", async () => {
     const settings = (enabled: boolean) => ({ settings: { companyId: "company-1", enabled, provider: "history", minutesPerManDay: 480, allowedInputs: {} } });
-    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue(settings(false));
-    mockTaskEstimatesApi.get.mockResolvedValue({ estimates: [], effective: null, actual: null });
+    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue(settings(false)); mockTaskEstimatesApi.get.mockResolvedValue({ estimates: [], effective: null, actual: null });
     const props = { issue: createIssue(), childIssues: [], onUpdate: vi.fn(), inline: true };
     const first = renderPropertiesWithQueryClient(container, props, { enableTaskEstimates: true });
     await waitForAssertion(() => { expect(first.queryClient.getQueryData(queryKeys.companies.estimatorSettings("company-1"))).toEqual(settings(false)); });

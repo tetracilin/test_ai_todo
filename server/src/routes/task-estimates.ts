@@ -46,17 +46,11 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
     const membership = req.actor.userId ? await access.getMembership(companyId, "user", req.actor.userId) : null;
     return membership?.status === "active" && (membership.membershipRole === "owner" || membership.membershipRole === "admin");
   }
-
-  function assertBoardCompany(req: Request, companyId: string) {
-    assertBoard(req);
-    assertCompanyAccess(req, companyId);
-  }
-
+  function assertBoardCompany(req: Request, companyId: string) { assertBoard(req); assertCompanyAccess(req, companyId); }
   async function requireCompanyAdmin(req: Request, companyId: string) {
     assertBoardCompany(req, companyId);
     if (!(await isCompanyAdmin(req, companyId))) throw forbidden("Only company admins can change estimator settings");
   }
-
   async function logCompanyActivity(req: Request, companyId: string, action: string, details: Record<string, unknown>) {
     const actor = getActorInfo(req);
     await logActivity(db, { companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId, runId: actor.runId, agentApiKeyId: actor.agentApiKeyId, action, entityType: "company", entityId: companyId, details });
@@ -293,6 +287,7 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
       companyId,
       issue: providerIssue,
       inputs,
+      pastRuns: allowed.pastRuns,
       canRead: async (candidate) =>
         (
           await access.decide({ actor: req.actor, action: "issue:read", resource: resourceForIssue(candidate), scope: scopeForIssue(candidate) })
@@ -341,8 +336,8 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
 
   // Settings stay editable while the instance flag is off, so a company can configure ahead.
   router.get("/companies/:companyId/estimator-settings", async (req, res) => {
-    assertBoardCompany(req, req.params.companyId as string);
-    res.json({ settings: await loadEstimatorSettings(req.params.companyId as string) });
+    const companyId = req.params.companyId as string; assertBoardCompany(req, companyId);
+    res.json({ settings: await loadEstimatorSettings(companyId), canEdit: await isCompanyAdmin(req, companyId) });
   });
 
   router.put("/companies/:companyId/estimator-settings", validate(estimatorSettingsSchema), async (req, res) => {
@@ -354,7 +349,6 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
     await logCompanyActivity(req, companyId, "company.estimator_settings_updated", { enabled: view.enabled, minutesPerManDay: view.minutesPerManDay, allowedInputs: view.allowedInputs });
     res.json({ settings: view });
   });
-
   router.get("/companies/:companyId/estimator-experience/me", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertBoardCompany(req, companyId);
@@ -362,7 +356,6 @@ export function taskEstimateRoutes(db: Db, estimateProvider: (db: Db) => Estimat
     const [row] = userId ? await db.select({ level: estimatorExperience.level }).from(estimatorExperience).where(and(eq(estimatorExperience.companyId, companyId), eq(estimatorExperience.userId, userId))) : [];
     res.json({ level: row?.level ?? null });
   });
-
   router.put("/companies/:companyId/estimator-experience", validate(estimatorExperienceSchema), async (req, res) => {
     const companyId = req.params.companyId as string; await requireCompanyAdmin(req, companyId);
     const { subjectType, subjectId, level } = req.body as { subjectType: "user" | "agent"; subjectId: string; level: number | null };

@@ -37,7 +37,7 @@ export const taskEstimatesApi = {
     ),
   saveActual: (companyId: string, issueId: string, data: UpsertEffortActual) =>
     api.put<{ actual: TaskEffortActual }>(`/companies/${companyId}/issues/${issueId}/effort-actual`, data),
-  getEstimatorSettings: (companyId: string) => api.get<{ settings: EstimatorSettings }>(`/companies/${companyId}/estimator-settings`),
+  getEstimatorSettings: (companyId: string) => api.get<{ settings: EstimatorSettings; canEdit: boolean }>(`/companies/${companyId}/estimator-settings`),
   saveEstimatorSettings: (companyId: string, data: EstimatorSettingsUpdate) => api.put<{ settings: EstimatorSettings }>(`/companies/${companyId}/estimator-settings`, data),
   getMyExperience: (companyId: string) => api.get<{ level: number | null }>(`/companies/${companyId}/estimator-experience/me`),
 };

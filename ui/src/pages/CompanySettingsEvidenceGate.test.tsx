@@ -157,7 +157,7 @@ describe("CompanySettings evidence gate toggle", () => {
     };
     mockCompaniesApi.update.mockResolvedValue({ ...mockState.selectedCompany, evidenceGateEnabled: true });
     const settings = { companyId: "company-1", enabled: false, provider: "history", minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: true, clarity: true, pastRuns: true } };
-    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue({ settings });
+    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue({ settings, canEdit: true });
     mockTaskEstimatesApi.getMyExperience.mockResolvedValue({ level: 2 });
     mockTaskEstimatesApi.saveEstimatorSettings.mockImplementation(async (_companyId: string, data: object) => ({ settings: { ...settings, ...data } }));
   });
@@ -296,6 +296,18 @@ describe("CompanySettings evidence gate toggle", () => {
     const save = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Save estimator settings"));
     await act(async () => { click(save!); });
     await waitForAssertion(() => { expect(mockTaskEstimatesApi.saveEstimatorSettings).toHaveBeenCalledWith("company-1", { enabled: false, minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: false, clarity: true, pastRuns: true } }); });
+    await act(() => { root.unmount(); });
+  });
+
+  it("makes the estimator settings read-only for a non-admin", async () => {
+    mockTaskEstimatesApi.getEstimatorSettings.mockResolvedValue({ settings: { companyId: "company-1", enabled: false, provider: "history", minutesPerManDay: 480, allowedInputs: {} }, canEdit: false });
+    const { container, root } = renderSettings(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    const section = container.querySelector("[data-testid='company-settings-estimator-section']")!;
+    await waitForAssertion(() => { expect(section.textContent).toContain("Only company admins can change these settings."); });
+    const controls = Array.from(section.querySelectorAll<HTMLInputElement>("input[type='number'], input[type='checkbox']"));
+    const toggle = section.querySelector<HTMLButtonElement>("[data-testid='company-settings-estimator-enabled-toggle']")!;
+    const save = Array.from(section.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.includes("Save estimator settings"))!;
+    expect([controls.length, controls.every((el) => el.disabled), toggle.disabled, save.disabled]).toEqual([6, true, true, true]);
     await act(() => { root.unmount(); });
   });
 });

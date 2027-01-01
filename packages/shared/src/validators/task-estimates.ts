@@ -37,4 +37,6 @@ export const DEFAULT_ESTIMATOR_ALLOWED_INPUTS: Record<EstimatorInputKey, boolean
 const estimatorAllowedInputsSchema = z.object({ who: z.boolean(), experience: z.boolean(), description: z.boolean(), clarity: z.boolean(), pastRuns: z.boolean() }).partial().strict();
 /** Per-company estimator settings (off by default) and an optional experience level (1-4; null clears it). */
 export const estimatorSettingsSchema = z.object({ enabled: z.boolean(), minutesPerManDay: z.number().int().min(1).max(1440), allowedInputs: estimatorAllowedInputsSchema.optional() }).strict();
-export const estimatorExperienceSchema = z.object({ subjectType: z.enum(["user", "agent"]), subjectId: z.string().trim().min(1).max(255), level: z.number().int().min(1).max(4).nullable() }).strict();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const estimatorExperienceSchema = z.object({ subjectType: z.enum(["user", "agent"]), subjectId: z.string().trim().min(1).max(255), level: z.number().int().min(1).max(4).nullable() }).strict()
+  .refine((value) => value.subjectType !== "agent" || UUID_RE.test(value.subjectId), { message: "Agent subjectId must be a UUID", path: ["subjectId"] });

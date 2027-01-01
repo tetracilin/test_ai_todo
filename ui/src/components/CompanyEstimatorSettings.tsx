@@ -12,7 +12,7 @@ export function CompanyEstimatorSettings({ companyId }: { companyId: string }) {
   const settingsKey = queryKeys.companies.estimatorSettings(companyId);
   const settingsQuery = useQuery({ queryKey: settingsKey, queryFn: () => taskEstimatesApi.getEstimatorSettings(companyId), retry: false });
   const experienceQuery = useQuery({ queryKey: ["companies", companyId, "estimator-experience-me"], queryFn: () => taskEstimatesApi.getMyExperience(companyId), retry: false });
-  const saved = settingsQuery.data?.settings, loaded = saved?.companyId === companyId;
+  const saved = settingsQuery.data?.settings, loaded = saved?.companyId === companyId, canEdit = settingsQuery.data?.canEdit === true;
   const [enabled, setEnabled] = useState(false);
   const [hours, setHours] = useState(String(DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY / 60));
   const [allowedInputs, setAllowedInputs] = useState<Record<EstimatorInputKey, boolean>>({ ...DEFAULT_ESTIMATOR_ALLOWED_INPUTS });
@@ -36,10 +36,10 @@ export function CompanyEstimatorSettings({ companyId }: { companyId: string }) {
         <p className="text-xs text-destructive">Could not load estimator settings.</p>
       ) : (
         <div className="space-y-3">
-          <ToggleField label="Task estimator" hint="Off by default. Estimates work only while the instance flag is also on." checked={enabled} onChange={setEnabled} disabled={saveMutation.isPending} toggleTestId="company-settings-estimator-enabled-toggle" />
+          <ToggleField label="Task estimator" hint="Off by default. Estimates work only while the instance flag is also on." checked={enabled} onChange={setEnabled} disabled={saveMutation.isPending || !canEdit} toggleTestId="company-settings-estimator-enabled-toggle" />
           <Field label="Hours of a man-day" hint="Human work only. Agent run time is shown beside it, never added.">
             <div className="flex items-center gap-2">
-              <input type="number" min={1} max={24} step={0.5} value={hours} onChange={(e) => setHours(e.target.value)} className="w-28 rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none" />
+              <input type="number" min={1} max={24} step={0.5} value={hours} disabled={!canEdit} onChange={(e) => setHours(e.target.value)} className="w-28 rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none" />
               <span className="text-xs text-muted-foreground">hours</span>
             </div>
             {!hoursValid && <span className="text-xs text-destructive">Enter hours from 1 to 24.</span>}
@@ -49,15 +49,15 @@ export function CompanyEstimatorSettings({ companyId }: { companyId: string }) {
             <div className="flex flex-wrap gap-x-4 gap-y-1.5">
               {ESTIMATOR_INPUT_KEYS.map((key) => (
                 <label key={key} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <input type="checkbox" className="h-4 w-4" checked={allowedInputs[key]} onChange={(e) => setAllowedInputs((current) => ({ ...current, [key]: e.target.checked }))} />
+                  <input type="checkbox" className="h-4 w-4" checked={allowedInputs[key]} disabled={!canEdit} onChange={(e) => setAllowedInputs((current) => ({ ...current, [key]: e.target.checked }))} />
                   {INPUT_LABELS[key]}
                 </label>
               ))}
             </div>
           </div>
-          <div className="text-xs text-muted-foreground">{experienceText}</div>
+          <div className="text-xs text-muted-foreground">{experienceText}{!canEdit && " Only company admins can change these settings."}</div>
           <div className="flex items-center gap-2">
-            <Button size="sm" onClick={() => saveMutation.mutate(Math.round(hoursValue * 60))} disabled={saveMutation.isPending || !hoursValid || !loaded}>{saveMutation.isPending ? "Saving..." : "Save estimator settings"}</Button>
+            <Button size="sm" onClick={() => saveMutation.mutate(Math.round(hoursValue * 60))} disabled={saveMutation.isPending || !hoursValid || !loaded || !canEdit}>{saveMutation.isPending ? "Saving..." : "Save estimator settings"}</Button>
             {saveMutation.isError && <span className="text-xs text-destructive">{saveMutation.error instanceof Error ? saveMutation.error.message : "Failed to save estimator settings"}</span>}
           </div>
         </div>

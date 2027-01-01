@@ -39,6 +39,8 @@ export interface EstimatorInput {
   companyId: string; issue: EstimatorIssue;
   /** Only the inputs the company allows; a switched-off input is absent. */
   inputs?: EstimatorProviderInputs;
+  /** False when the company switched off past run times: no run data is read or returned. */
+  pastRuns?: boolean;
   /** Returns false for a candidate task the actor may not see; such tasks never count. */
   canRead?: (issue: EstimatorSourceIssue) => Promise<boolean>;
 }
@@ -155,7 +157,7 @@ export function historyEstimateProvider(db: Db): EstimateProvider {
       if (!selection) return { ...EMPTY_RESULT, reasons: [insufficientHistoryReason(companyCount)], sampleSize: companyCount };
       const human = summarizeMinutes(selection.samples.map((sample) => sample.humanMinutes))!;
       const agentMinutes: number[] = [];
-      for (const sample of selection.samples) {
+      for (const sample of input.pastRuns === false ? [] : selection.samples) {
         if (signal?.aborted) throw new Error("Estimate cancelled");
         const minutes = Math.round((await costs.issueTreeSummary(input.companyId, sample.id)).runtimeMs / 60_000);
         if (minutes > 0) agentMinutes.push(minutes);

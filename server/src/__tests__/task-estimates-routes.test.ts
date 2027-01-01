@@ -54,8 +54,7 @@ describe("estimator input filter", () => {
     expect(resolveEstimatorInputs({ description: false, who: "no" })).toMatchObject({ who: true, description: false, pastRuns: true });
     expect(filterEstimatorInputs(all, facts)).toEqual(facts);
     for (const key of ["who", "experience", "description", "clarity", "pastRuns"] as const) {
-      const kept = filterEstimatorInputs({ ...all, [key]: false }, facts);
-      expect([key in kept, Object.keys(kept).length]).toEqual([false, 4]);
+      const kept = filterEstimatorInputs({ ...all, [key]: false }, facts); expect([key in kept, Object.keys(kept).length]).toEqual([false, 4]);
     }
     expect(filterEstimatorInputs(all, { description: null, experience: undefined })).toEqual({});
   });
@@ -93,11 +92,7 @@ describeDb("task estimate routes", () => {
     app.use(errorHandler);
     return app;
   }
-  const seedCompany = async (estimatorEnabled = true) => {
-    const company = (await db.insert(companies).values({ name: "Estimates Co", issuePrefix: `ES${randomUUID().slice(0, 6).toUpperCase()}` }).returning())[0]!;
-    if (estimatorEnabled) await db.insert(estimatorSettings).values({ companyId: company.id, enabled: true });
-    return company;
-  };
+  const seedCompany = async (estimatorEnabled = true) => { const company = (await db.insert(companies).values({ name: "Estimates Co", issuePrefix: `ES${randomUUID().slice(0, 6).toUpperCase()}` }).returning())[0]!; if (estimatorEnabled) await db.insert(estimatorSettings).values({ companyId: company.id, enabled: true }); return company; };
   const seedIssue = (companyId: string) => db.insert(issues).values({ companyId, title: "Estimate me" }).returning().then((r) => r[0]!);
   const seedAgent = (companyId: string) => db.insert(agents).values({ companyId, name: "Estimator", role: "general", status: "idle", adapterType: "codex_local" }).returning().then((r) => r[0]!);
   const enableEstimates = () => instanceSettingsService(db).updateExperimental({ enableTaskEstimates: true });
@@ -218,6 +213,9 @@ describeDb("task estimate routes", () => {
     expect(generated.body.estimate).toMatchObject({ source: "history", status: "active", confidence: "low", humanLowMinutes: 180, humanLikelyMinutes: 180, humanHighMinutes: 180, agentLowMinutes: 90, agentHighMinutes: 90 });
     const manual = await request(app).post(path(company.id, target!.id)).send(range);
     expect((await request(app).post(generatePath(company.id, target!.id))).body.effective.id).toBe(manual.body.estimate.id);
+    await request(app).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 480, allowedInputs: { pastRuns: false } });
+    const withoutRuns = await request(app).post(generatePath(company.id, target!.id));
+    expect(withoutRuns.body.estimate).toMatchObject({ status: "active", humanLikelyMinutes: 180, agentLowMinutes: null, agentHighMinutes: null });
   });
 
   it("never counts hidden tasks or tasks of another company", async () => {
@@ -288,6 +286,7 @@ describeDb("task estimate routes", () => {
     const company = await seedCompany(false), issue = await seedIssue(company.id); await enableEstimates();
     const defaults = await request(appFor(boardActor(company.id))).get(settingsPath(company.id));
     expect([defaults.status, defaults.body.settings]).toEqual([200, { companyId: company.id, enabled: false, provider: "history", minutesPerManDay: 480, allowedInputs: { who: true, experience: true, description: true, clarity: true, pastRuns: true } }]);
+    expect([(await request(appFor(boardActor())).get(settingsPath(company.id))).body.canEdit, defaults.body.canEdit]).toEqual([true, false]);
     expect((await request(appFor(boardActor())).post(generatePath(company.id, issue.id))).status).toBe(404);
     const body = { enabled: true, minutesPerManDay: 480, allowedInputs: { description: false } };
     expect((await request(appFor(boardActor(company.id))).put(settingsPath(company.id)).send(body)).status).toBe(403);
@@ -299,19 +298,14 @@ describeDb("task estimate routes", () => {
   it("changing man-day hours never alters stored estimate minutes", async () => {
     const company = await seedCompany(), issue = await seedIssue(company.id); await enableEstimates();
     expect((await request(appFor(boardActor())).post(path(company.id, issue.id)).send({ humanLowMinutes: 480, humanLikelyMinutes: 720, humanHighMinutes: 960 })).status).toBe(201);
-    const saved = await request(appFor(boardActor())).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 360 });
-    expect(saved.body.settings.minutesPerManDay).toBe(360);
+    expect((await request(appFor(boardActor())).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 360 })).body.settings.minutesPerManDay).toBe(360);
     const rows = await db.select().from(issueEstimates).where(eq(issueEstimates.issueId, issue.id));
     expect(rows[0]).toMatchObject({ humanLowMinutes: 480, humanLikelyMinutes: 720, humanHighMinutes: 960 });
   });
   it("sends the provider only allowed inputs and leaves a switched-off input out", async () => {
-    const company = await seedCompany();
-    const [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me", description: "Build the widget", assigneeUserId: "board-user" }).returning(); await enableEstimates();
+    const company = await seedCompany(), [issue] = await db.insert(issues).values({ companyId: company.id, title: "Estimate me", description: "Build the widget", assigneeUserId: "board-user" }).returning(); await enableEstimates();
     let captured: Parameters<EstimateProvider["estimate"]>[0] | null = null;
-    const capture: EstimateProvider = {
-      name: "capture", destination: "local",
-      estimate: async (input) => { captured = input; return { provider: "capture", destination: "local", humanLowMinutes: 60, humanLikelyMinutes: 120, humanHighMinutes: 180, agentLowMinutes: null, agentHighMinutes: null, clarity: null, confidence: "low", reasons: ["fake"], openQuestions: [], sampleSize: 5, group: "company" }; },
-    };
+    const capture: EstimateProvider = { name: "capture", destination: "local", estimate: async (input) => { captured = input; return { provider: "capture", destination: "local", humanLowMinutes: 60, humanLikelyMinutes: 120, humanHighMinutes: 180, agentLowMinutes: null, agentHighMinutes: null, clarity: null, confidence: "low", reasons: ["fake"], openQuestions: [], sampleSize: 5, group: "company" }; } };
     const app = appFor(boardActor(), () => capture);
     const save = (allowedInputs: Record<string, boolean>) => request(appFor(boardActor())).put(settingsPath(company.id)).send({ enabled: true, minutesPerManDay: 480, allowedInputs });
     await save({ description: false, who: false });
@@ -331,6 +325,7 @@ describeDb("task estimate routes", () => {
     await db.insert(companyMemberships).values({ companyId: company.id, principalType: "user", principalId: "board-user", status: "active", membershipRole: "operator" });
     const admin = appFor(boardActor()), member = appFor(boardActor(company.id)), exp = experiencePath(company.id), body = (level: number | null) => ({ subjectType: "user", subjectId: "board-user", level });
     expect((await request(admin).put(exp).send(body(5))).status).toBe(400);
+    expect((await request(admin).put(exp).send({ subjectType: "agent", subjectId: "not-a-uuid", level: 2 })).status).toBe(400);
     expect((await request(member).put(exp).send(body(3))).status).toBe(403);
     expect((await request(admin).put(exp).send(body(3))).status).toBe(200);
     expect((await request(member).get(`${exp}/me`)).body).toEqual({ level: 3 });
