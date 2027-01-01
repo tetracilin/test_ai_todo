@@ -52,6 +52,8 @@ describe("logger translateTime respects TZ environment variable", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.unstubAllEnvs();
+    // The test runner sets a quieter level. These cases check the default.
+    vi.stubEnv("PAPERCLIP_LOG_LEVEL", undefined);
     vi.clearAllMocks();
   });
 
