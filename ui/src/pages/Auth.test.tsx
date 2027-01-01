@@ -10,6 +10,7 @@ import { AuthPage } from "./Auth";
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const verifyEmailCodeMock = vi.hoisted(() => vi.fn());
 const healthGetMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/auth", () => ({
@@ -17,6 +18,7 @@ vi.mock("../api/auth", () => ({
     getSession: () => getSessionMock(),
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
+    verifyEmailCode: (input: unknown) => verifyEmailCodeMock(input),
   },
 }));
 
@@ -222,6 +224,31 @@ describe("AuthPage", () => {
       signUpCode: "a-shared-code",
     });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("sign-up code is not correct");
+    await act(async () => root.unmount());
+  });
+
+  it("asks for the code from the email before it opens the app", async () => {
+    signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
+    signInEmailMock.mockResolvedValue({ needsEmailCode: true });
+    const { root } = await openSignUp();
+    await submit({ name: "Jane", email: "jane@example.com", password: "supersecret" });
+    expect(container.textContent).toContain("We sent an email to jane@example.com");
+    expect(healthGetMock).toHaveBeenCalledTimes(1);
+
+    verifyEmailCodeMock.mockRejectedValueOnce(Object.assign(new Error("Invalid OTP"), { code: "INVALID_OTP" }));
+    await submit({ otp: "000000" });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("This code is not correct");
+
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Send a new code")!.click();
+    });
+    await flushReact();
+    expect(signInEmailMock).toHaveBeenCalledWith({ email: "jane@example.com", password: "supersecret" });
+    expect(container.textContent).toContain("We sent a new code");
+
+    await submit({ otp: " 123456 " });
+    expect(verifyEmailCodeMock).toHaveBeenLastCalledWith({ email: "jane@example.com", password: "supersecret", otp: "123456" });
+    expect(healthGetMock).toHaveBeenCalledTimes(2);
     await act(async () => root.unmount());
   });
 

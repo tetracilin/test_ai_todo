@@ -6,6 +6,7 @@ import { healthApi } from "../api/health";
 import { queryKeys } from "../lib/queryKeys";
 import { getRememberedInvitePath } from "../lib/invite-memory";
 import { Button } from "@/components/ui/button";
+import { EmailCodeForm } from "@/components/EmailCodeForm";
 import { AsciiArtAnimation } from "@/components/AsciiArtAnimation";
 import { PaperclipLoading } from "@/components/AnimatedPaperclipIcon";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -22,6 +23,7 @@ export function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
+  const [needsEmailCode, setNeedsEmailCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorId = "auth-error";
 
@@ -48,29 +50,32 @@ export function AuthPage() {
     }
   }, [session, navigate, nextPath]);
 
+  const finishSignIn = async () => {
+    setError(null);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
+    await queryClient.invalidateQueries({ queryKey: queryKeys.health });
+    // Reset rather than invalidate: the `["companies"]` entry is shared app-wide and
+    // is not account-scoped, so invalidating leaves the previous account's list
+    // readable (and any fetch for that session in flight) until the refetch lands.
+    // Sign-in can change accounts, so drop the list outright.
+    await queryClient.resetQueries({ queryKey: queryKeys.companies.all });
+    navigate(nextPath, { replace: true });
+  };
+
   const mutation = useMutation({
     mutationFn: async () => {
-      if (mode === "sign_in") {
-        await authApi.signInEmail({ email: email.trim(), password });
-        return;
-      }
-      await authApi.signUpEmail({
+      if (mode === "sign_in") return authApi.signInEmail({ email: email.trim(), password });
+      return authApi.signUpEmail({
         name: name.trim(),
         email: email.trim(),
         password,
         ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      if (!result?.needsEmailCode) return finishSignIn();
       setError(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      // Reset rather than invalidate: the `["companies"]` entry is shared app-wide and
-      // is not account-scoped, so invalidating leaves the previous account's list
-      // readable (and any fetch for that session in flight) until the refetch lands.
-      // Sign-in can change accounts, so drop the list outright.
-      await queryClient.resetQueries({ queryKey: queryKeys.companies.all });
-      navigate(nextPath, { replace: true });
+      setNeedsEmailCode(true);
     },
     onError: (err) => {
       setError(err instanceof Error ? err.message : "Authentication failed");
@@ -105,12 +110,26 @@ export function AuthPage() {
           </div>
 
           <h1 className="text-xl font-semibold">
-            {mode === "sign_in" ? "Sign in to Paperclip" : "Create your Paperclip account"}
+            {needsEmailCode
+              ? "Confirm your email address"
+              : mode === "sign_in"
+                ? "Sign in to Paperclip"
+                : "Create your Paperclip account"}
           </h1>
+          {needsEmailCode ? (
+            <EmailCodeForm
+              email={email.trim()}
+              password={password}
+              inputClassName="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+              onVerified={() => void finishSignIn()}
+              onBack={() => setNeedsEmailCode(false)}
+            />
+          ) : (
+          <>
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "sign_in"
               ? "Use your email and password to access this instance."
-              : "Create an account for this instance. Email confirmation is not required in v1."}
+              : "Create an account for this instance."}
           </p>
 
           <form
@@ -227,6 +246,8 @@ export function AuthPage() {
               {mode === "sign_in" ? "Create one" : "Sign in"}
             </button>
           </div>
+          </>
+          )}
         </div>
       </div>
 

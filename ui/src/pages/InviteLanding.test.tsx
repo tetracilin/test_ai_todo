@@ -13,6 +13,7 @@ const acceptInviteMock = vi.hoisted(() => vi.fn());
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const verifyEmailCodeMock = vi.hoisted(() => vi.fn());
 const healthGetMock = vi.hoisted(() => vi.fn());
 const listCompaniesMock = vi.hoisted(() => vi.fn());
 const setSelectedCompanyIdMock = vi.hoisted(() => vi.fn());
@@ -29,6 +30,7 @@ vi.mock("../api/auth", () => ({
     getSession: () => getSessionMock(),
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
+    verifyEmailCode: (input: unknown) => verifyEmailCodeMock(input),
   },
 }));
 
@@ -275,8 +277,9 @@ describe("InviteLandingPage", () => {
     });
   });
 
-  it("asks for the sign-up code when the server needs one and sends it", async () => {
+  it("asks for the sign-up code and then for the code from the email", async () => {
     healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", signUpCodeRequired: true });
+    signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
     const root = createRoot(container);
     await act(async () => {
       root.render(
@@ -308,6 +311,20 @@ describe("InviteLandingPage", () => {
     });
     await flushReact();
     expect(signUpEmailMock).toHaveBeenCalledWith(values);
+
+    await flushReact();
+    const otp = container.querySelector('input[name="otp"]') as HTMLInputElement;
+    await act(async () => {
+      setValue.call(otp, "123456");
+      otp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      container
+        .querySelector('[data-testid="email-code-form"]')!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushReact();
+    expect(verifyEmailCodeMock).toHaveBeenCalledWith({ email: values.email, password: values.password, otp: "123456" });
 
     await act(async () => {
       root.unmount();
