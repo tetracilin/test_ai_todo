@@ -199,6 +199,9 @@ export function discordIntegrationRoutes(db: Db) {
     const byEvent = new Map(preferences.map((row) => [row.eventType, row]));
     return {
       link: { status: link ? "linked" : "unlinked", discordUserId: link?.discordUserId ?? null },
+      // Whether the bridge token is set, so the UI does not offer a link code
+      // that no bot can consume. The token value itself is never returned.
+      bridgeConfigured: Boolean(process.env.PAPERCLIP_DISCORD_BRIDGE_TOKEN?.trim()),
       preferences: DISCORD_NOTIFICATION_EVENTS.map((name) => {
         const row = byEvent.get(name);
         return { eventType: name, enabled: row?.enabled ?? false, deliveryMode: row?.deliveryMode ?? "dm", channelId: row?.channelId ?? null };

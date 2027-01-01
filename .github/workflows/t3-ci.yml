@@ -14,17 +14,21 @@
 # branch protection then waits forever for a context that never reports — the same
 # deadlock the deleted pr.yml's `verify`/`e2e` left on main.
 #
-# Docs-only pull requests skip `build` and `build-image` (see the `changes` job). They
-# still report: a job skipped by its `if:` counts as passed for a required check, while a
-# workflow-level `paths-ignore` would never report and the PR would wait forever. `unit`
-# always runs, so the SSoT guards still gate every docs change.
+# Documentation: a change that touches only `docs/`, `technical-spec/` and Markdown files in
+# the repo root (roadmap.md, backlog.md, ...) runs the `docs-checks` job (repo guards and the
+# few tests that read documentation) and no unit, build, image or server job. The changed
+# files decide, not the branch name. Other Markdown-only changes skip `build` and
+# `build-image` but still run the unit jobs. Every required check still reports: a job
+# skipped by its `if:` counts as passed for a required check, while a workflow-level
+# `paths-ignore` would never report and the PR would wait forever.
 #
 # `unit` and `server-tests` are gates over parallel jobs: the work is in `unit-core`,
 # `unit-ui` and the `server-tests-shard` jobs, which are not required checks themselves.
 #
-# A push to beta does not repeat the tests when its files are exactly the files that were
-# green in the merged pull request (see `already_tested`). beta requires up-to-date
-# branches, so that is the normal case. Anything unclear runs everything.
+# A push to beta does not repeat a test group that ran and passed in the merged pull request
+# on exactly the same files (see scripts/already-tested.mjs). beta requires up-to-date
+# branches, so the files are normally the same. A group the pull request did not run, such as
+# the server tests of a ui change, runs here. Anything unclear runs everything.
 #
 # Hard fork of paperclipai/paperclip: upstream's pr.yml is gone. Its FAST code-behaviour
 # jobs live here; its SLOW jobs (sharded vitest, e2e) moved to t3-nightly.yml.
@@ -46,9 +50,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides whether a pull request changes only documentation. Fails safe: pushes,
-  # an empty diff, or any error in this job all mean "build everything", because
-  # the downstream `if:` only skips on an explicit docs_only == 'true'.
+  # Decides whether a change is only documentation. Fails safe: an empty diff or any error
+  # in this job means "run everything", because the downstream `if:` only skips on an
+  # explicit 'true'.
+  #   docs_only   - pull request with only Markdown, docs/ or technical-spec/: no build.
+  #   docs_change - only docs/, technical-spec/ and root Markdown: `docs-checks` and nothing
+  #                 else. Also set on a push to beta, but only when the CI run of the commit
+  #                 before it was green. Otherwise a docs merge could cancel or hide a code
+  #                 run that has not passed.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -57,40 +66,69 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
+      actions: read
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
-      already_tested: ${{ steps.tested.outputs.already_tested }}
+      docs_change: ${{ steps.detect.outputs.docs_change }}
+      unit_tested: ${{ steps.tested.outputs.unit_tested }}
+      build_tested: ${{ steps.tested.outputs.build_tested }}
+      server_tested: ${{ steps.tested.outputs.server_tested }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/beta'
         with:
-          # The PR merge commit and its first parent (the base branch tip).
+          # The PR merge commit and its first parent (the base branch tip), or the commit
+          # pushed to beta and the one before it.
           fetch-depth: 2
       - id: detect
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
         run: |
           docs_only=false
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            files=$(git diff --name-only HEAD^1 HEAD)
+          docs_change=false
+          files=""
+          # --no-renames: a code file moved into a docs folder must show its old path too.
+          # quotePath=false: names with accents must not get a leading quote.
+          if [ "$EVENT" = "pull_request" ] || [ "$REF" = "refs/heads/beta" ]; then
+            files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
+          fi
+          if [ -n "$files" ] && ! grep -qvE '^((docs|technical-spec)/|[^/]+\.md$)' <<< "$files"; then
+            docs_change=true
+          fi
+          if [ "$docs_change" = "true" ] && [ "$EVENT" != "pull_request" ]; then
+            before=$(git rev-parse HEAD^1)
+            state=$(gh api "repos/$REPO/actions/workflows/t3-ci.yml/runs?head_sha=$before&event=push&branch=beta&per_page=1" \
+              --jq '.workflow_runs[0].conclusion // "not finished"') || state="unknown"
+            echo "before=$before run=$state"
+            if [ "$before" != "$BEFORE" ] || [ "$state" != "success" ]; then docs_change=false; fi
+          fi
+          if [ "$EVENT" = "pull_request" ]; then
             if [ -n "$files" ]; then
               docs_only=true
               while IFS= read -r f; do
                 case "$f" in
                   # Markdown here can be runtime data (SKILL.md, TEAM.md, ...).
                   packages/*|server/*|cli/*|skills/*|ui/src/*) docs_only=false ;;
-                  technical-spec/*|*.md) ;;
+                  docs/*|technical-spec/*|*.md) ;;
                   *) docs_only=false ;;
                 esac
               done <<< "$files"
             fi
-            echo "Changed files:"
-            echo "$files"
           fi
-          echo "docs_only=$docs_only"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "Changed files:"
+          echo "$files"
+          {
+            echo "docs_only=$docs_only"
+            echo "docs_change=$docs_change"
+          } | tee -a "$GITHUB_OUTPUT"
 
       # Only for beta. develop is what staging and releases are built from, so it is
-      # always tested again. Every doubt or error leaves already_tested at false.
+      # always tested again. Every doubt or error means that the tests run.
       - id: tested
         if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
         shell: bash
@@ -99,7 +137,6 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          already_tested=false
           head=""
           # GitHub links the merge commit to its pull request a moment after the push.
           for _ in 1 2 3 4; do
@@ -108,23 +145,16 @@ jobs:
             [ -n "$head" ] && break
             sleep 5
           done
+          tree=""; head_tree=""; runs="[]"
           if [ -n "$head" ]; then
             tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || tree=""
             head_tree=$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha) || head_tree=""
-            # 15368 is GitHub Actions. `skipped` is what a docs-only pull request reports.
-            green=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" --jq '
-              [.check_runs[]
-                | select(.app.id == 15368)
-                | select(.name | IN("unit", "build", "build-image", "server-tests"))]
-              | (map(.name) | unique | length) == 4
-                and all(.[]; .conclusion == "success" or .conclusion == "skipped")') || green=""
-            echo "head=$head tree=$tree head_tree=$head_tree green=$green"
-            if [ -n "$tree" ] && [ "$tree" = "$head_tree" ] && [ "$green" = "true" ]; then
-              already_tested=true
-            fi
+            runs=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" \
+              --jq '[.check_runs[] | {name, conclusion, appId: .app.id}]') || runs="[]"
           fi
-          echo "already_tested=$already_tested"
-          echo "already_tested=$already_tested" >> "$GITHUB_OUTPUT"
+          echo "head=$head tree=$tree head_tree=$head_tree"
+          jq -n --arg tree "$tree" --arg headTree "$head_tree" --argjson checkRuns "$runs" \
+            '{$tree, $headTree, $checkRuns}' | node ./scripts/already-tested.mjs | tee -a "$GITHUB_OUTPUT"
 
   # Salvaged from pr.yml `policy` (fork guards only — the release-manifest and
   # lockfile-bot steps were deleted) plus the typecheck half of
@@ -132,7 +162,7 @@ jobs:
   unit_core:
     name: unit-core
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tested != 'true' && needs.changes.outputs.docs_change != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -165,6 +195,8 @@ jobs:
         run: node --test ./scripts/__tests__/run-vitest-stable-shard.test.mjs
       - name: Test e2e shard partition
         run: node --test ./scripts/__tests__/e2e-shard.test.mjs
+      - name: Test which groups a beta push may skip
+        run: node --test ./scripts/__tests__/already-tested.test.mjs
       - name: Test standalone package build concurrency
         run: node --test ./scripts/__tests__/build-standalone-concurrency.test.mjs
       - name: Test agent loop guard and state scripts
@@ -214,7 +246,7 @@ jobs:
   unit_ui:
     name: unit-ui
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tested != 'true' && needs.changes.outputs.docs_change != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -231,24 +263,63 @@ jobs:
       - name: Unit tests (ui, cli)
         run: pnpm run test:run:general --group general-workspaces-a
 
+  # All that a documentation change (docs_change) needs: the repo guards, and the tests
+  # that read documentation. Without those tests, a bad edit here would turn the next
+  # unrelated server pull request red. New tests are found by their path reference.
+  docs_checks:
+    name: docs-checks
+    needs: changes
+    if: needs.changes.outputs.docs_change == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.4
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Enforce SSoT guards
+        run: node ./scripts/check-ssot-guards.mjs
+      - name: Enforce forbidden runtime gate
+        run: pnpm check:no-google-runtime
+      - run: pnpm install --frozen-lockfile
+      - name: Tests that read documentation
+        shell: bash
+        run: |
+          mapfile -t tests < <(git grep -l "technical-spec/" -- '*.test.ts' '*.test.tsx')
+          printf '%s\n' "${tests[@]}"
+          [ "${#tests[@]}" -gt 0 ]
+          pnpm exec vitest run "${tests[@]}"
+
   # The required check `unit` - use the EXACT name. It passes only when both jobs passed,
-  # or when this exact tree was already green in its pull request.
+  # or when they already passed on exactly these files in the merged pull request.
   unit:
     name: unit
-    needs: [changes, unit_core, unit_ui]
+    needs: [changes, unit_core, unit_ui, docs_checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Gate on the unit jobs
         env:
-          TESTED: ${{ needs.changes.outputs.already_tested }}
+          TESTED: ${{ needs.changes.outputs.unit_tested }}
           CORE: ${{ needs.unit_core.result }}
           UI: ${{ needs.unit_ui.result }}
+          DOCS_CHANGE: ${{ needs.changes.outputs.docs_change }}
+          DOCS: ${{ needs.docs_checks.result }}
         run: |
-          echo "already_tested=$TESTED core=$CORE ui=$UI"
+          echo "unit_tested=$TESTED core=$CORE ui=$UI docs_change=$DOCS_CHANGE docs=$DOCS"
+          if [ "$DOCS_CHANGE" = "true" ]; then
+            echo "only documentation changed; docs-checks decides"
+            [ "$DOCS" = "success" ]
+            exit
+          fi
           if [ "$TESTED" = "true" ]; then
-            echo "this tree was green in its pull request; nothing to run"
+            echo "these files passed the unit jobs in their pull request; nothing to run"
             exit 0
           fi
           [ "$CORE" = "success" ] && [ "$UI" = "success" ]
@@ -259,7 +330,7 @@ jobs:
   build:
     name: build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.build_tested != 'true' && needs.changes.outputs.docs_change != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -292,7 +363,7 @@ jobs:
   build-image:
     name: build-image
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.docs_change != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -336,7 +407,7 @@ jobs:
           # Fails safe: a push, an empty diff, or any error here means "run".
           relevant=true
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            changed=$(git diff --name-only HEAD^1 HEAD)
+            changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
             if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qE '^(server/|packages/db/|packages/shared/|packages/adapters/|packages/adapter-utils/|packages/plugins/sdk/|packages/skills-catalog/|packages/teams-catalog/|pnpm-lock\.yaml$|vitest\.config\.ts$|scripts/run-vitest-stable\.mjs$|scripts/general-server-shard\.mjs$|scripts/(general-server|serialized)-shard-durations\.json$|\.github/workflows/t3-ci\.yml$)'; then
               relevant=false
             fi
@@ -349,7 +420,7 @@ jobs:
   server_tests_general:
     name: server-tests-shard (general-server ${{ matrix.shard }})
     needs: [changes, server_changes]
-    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.already_tested != 'true'
+    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.server_tested != 'true' && needs.changes.outputs.docs_change != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -373,7 +444,7 @@ jobs:
   server_tests_serialized:
     name: server-tests-shard (serialized ${{ matrix.shard }})
     needs: [changes, server_changes]
-    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.already_tested != 'true'
+    if: needs.server_changes.outputs.relevant == 'true' && needs.changes.outputs.server_tested != 'true' && needs.changes.outputs.docs_change != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -403,15 +474,20 @@ jobs:
     steps:
       - name: Gate on the shards
         env:
-          TESTED: ${{ needs.changes.outputs.already_tested }}
+          TESTED: ${{ needs.changes.outputs.server_tested }}
           CHANGES: ${{ needs.server_changes.result }}
           RELEVANT: ${{ needs.server_changes.outputs.relevant }}
           GENERAL: ${{ needs.server_tests_general.result }}
           SERIALIZED: ${{ needs.server_tests_serialized.result }}
+          DOCS_CHANGE: ${{ needs.changes.outputs.docs_change }}
         run: |
-          echo "already_tested=$TESTED changes=$CHANGES relevant=$RELEVANT general=$GENERAL serialized=$SERIALIZED"
+          echo "server_tested=$TESTED changes=$CHANGES relevant=$RELEVANT general=$GENERAL serialized=$SERIALIZED"
           if [ "$TESTED" = "true" ]; then
-            echo "this tree was green in its pull request; nothing to run"
+            echo "these files passed the server shards in their pull request; nothing to run"
+            exit 0
+          fi
+          if [ "$DOCS_CHANGE" = "true" ]; then
+            echo "only documentation changed; nothing to run"
             exit 0
           fi
           if [ "$CHANGES" != "success" ]; then

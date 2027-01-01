@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
 import {
@@ -16,6 +17,7 @@ import {
   formatSummary,
   normalizeExitStatus,
 } from "../vitest-run-summary.mjs";
+import { NAMESPACE_MARKER, needsUserNamespace } from "../vitest-host.mjs";
 import { applySuiteFilter, validateSuiteFilter } from "../vitest-suite-filter.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -433,3 +435,114 @@ test("--skip-suite in a full run drops the serialized invocation but the general
     "the general-server lane must keep excluding the skipped suite, or it would run there instead",
   );
 });
+
+test("a serialized shard is one vitest invocation that names every suite, one file at a time", () => {
+  const args = ["--mode", "serialized", "--shard-index", "0", "--shard-count", "5"];
+  const expected = suiteDryRun(args).json.selectedSerializedSuites;
+  const { result, calls, output } = runWithFakePnpm(args, "^$never-matches");
+  assert.equal(result.status, 0, output);
+  assert.equal(calls.length, 1, output);
+  const words = calls[0].split(" ");
+  assert.deepEqual(words.filter((word) => word.endsWith(".test.ts")), expected);
+  for (const flag of ["--no-file-parallelism", "--maxWorkers=1", "--pool=forks", "--isolate"]) {
+    assert.ok(words.includes(flag), `${flag} keeps the suites apart: ${calls[0]}`);
+  }
+});
+
+test("a failing serialized shard fails the run", () => {
+  const { result, output } = runWithFakePnpm(
+    ["--mode", "serialized", "--shard-index", "0", "--shard-count", "5"],
+    "serialized|routes",
+  );
+  assert.equal(result.status, 1, output);
+  assert.match(result.stdout, /FAIL \(exit 1\) serialized shard 1\/5/);
+});
+
+test("the runner removes its temporary folders", () => {
+  // The same parent folder as in run-vitest-stable.mjs.
+  const parent = process.platform === "win32" ? os.tmpdir() : "/tmp";
+  const before = new Set(readdirSync(parent).filter((name) => name.startsWith("pcvt-")));
+  const { result, output } = runWithFakePnpm(["--mode", "general", "--group", "general-workspaces-b"], "^$never-matches");
+  assert.equal(result.status, 0, output);
+  const pid = /pcvt-(\d+)-/;
+  const left = readdirSync(parent).filter((name) => name.startsWith("pcvt-") && !before.has(name));
+  // Another run on the same host may be active; only this runner's folders count.
+  assert.deepEqual(left.filter((name) => pid.exec(name)?.[1] === String(result.pid)), []);
+});
+
+test("only a vitest command line that runs as root on Linux is moved into a user namespace", () => {
+  const root = { platform: "linux", uid: 0, env: {}, entry: "/repo/node_modules/vitest/vitest.mjs" };
+  assert.equal(needsUserNamespace(root), true);
+  assert.equal(needsUserNamespace({ ...root, uid: 1001 }), false);
+  assert.equal(needsUserNamespace({ ...root, platform: "darwin" }), false);
+  assert.equal(needsUserNamespace({ ...root, entry: "/repo/node_modules/eslint/bin/eslint.js" }), false);
+  assert.equal(needsUserNamespace({ ...root, env: { [NAMESPACE_MARKER]: "1" } }), false, "no endless restart");
+});
+
+// Runs prepareVitestHost() in a child whose entry file is called vitest.mjs, as in a real
+// run. The child claims to be root, so the test also works for a normal user.
+function writeHostEntry(dir, body) {
+  const entry = path.join(dir, "vitest.mjs");
+  const host = pathToFileURL(path.join(repoRoot, "scripts", "vitest-host.mjs")).href;
+  writeFileSync(
+    entry,
+    `import { prepareVitestHost } from ${JSON.stringify(host)};\n` +
+      `if (!process.env.${NAMESPACE_MARKER}) process.getuid = () => 0;\n` +
+      `prepareVitestHost();\n${body}\n`,
+  );
+  return entry;
+}
+
+function hostEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env[NAMESPACE_MARKER];
+  return env;
+}
+
+const onLinux = { skip: process.platform === "linux" ? false : "Linux only" };
+
+test("a root run restarts the same command in the namespace and passes on its exit code", onLinux, () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "vitest-host-"));
+  const log = path.join(dir, "calls.log");
+  // Each stand-in logs its arguments, drops its own options and runs the rest.
+  writeFileSync(path.join(dir, "unshare"), `#!/bin/sh\necho "unshare $*" >> "${log}"\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`, { mode: 0o755 });
+  writeFileSync(path.join(dir, "setpriv"), `#!/bin/sh\necho "setpriv $1 $2" >> "${log}"\nshift 2\nexec "$@"\n`, { mode: 0o755 });
+  const entry = writeHostEntry(
+    dir,
+    `console.log(JSON.stringify({ marker: process.env.${NAMESPACE_MARKER}, args: process.argv.slice(2) })); process.exit(3);`,
+  );
+  const result = spawnSync(process.execPath, [entry, "run", "a file.test.ts"], {
+    encoding: "utf8",
+    env: hostEnv({ PATH: `${dir}:${process.env.PATH}` }),
+  });
+  assert.equal(result.status, 3, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { marker: "1", args: ["run", "a file.test.ts"] });
+  const calls = readFileSync(log, "utf8");
+  assert.match(calls, /^unshare --user --map-user=1000 --map-group=1000 -- true$/m);
+  assert.match(calls, /^setpriv --pdeathsig TERM$/m);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const namespaceWorks =
+  process.platform === "linux" &&
+  spawnSync("unshare", ["--user", "--map-user=1000", "--map-group=1000", "--", "setpriv", "--pdeathsig", "TERM", "true"]).status === 0;
+
+test(
+  "in a real namespace the tests are not root, and end when the parent is killed",
+  { skip: namespaceWorks ? false : "this host does not allow user namespaces", timeout: 30_000 },
+  async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "vitest-host-"));
+    const entry = writeHostEntry(dir, "console.log(`${process.getuid()} ${process.pid}`); setInterval(() => {}, 1000);");
+    const parent = spawn(process.execPath, [entry], { env: hostEnv(), stdio: ["ignore", "pipe", "inherit"] });
+    const [line] = await once(parent.stdout, "data");
+    const [uid, pid] = String(line).trim().split(" ").map(Number);
+    assert.equal(uid, 1000);
+    assert.notEqual(pid, parent.pid);
+    // The pipe closes only when every process that holds it is gone, the child included.
+    const closed = once(parent, "close");
+    parent.kill("SIGKILL");
+    await closed;
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    rmSync(dir, { recursive: true, force: true });
+  },
+);

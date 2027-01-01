@@ -25,6 +25,7 @@ import {
 } from "@paperclipai/db";
 import { validate } from "../middleware/validate.js";
 import { badRequest, conflict, forbidden, HttpError, notFound, unauthorized, unprocessable } from "../errors.js";
+import { isUniqueViolation } from "../db-errors.js";
 import {
   PIPELINE_CASE_EVENTS_DEFAULT_LIMIT,
   PIPELINE_CASE_EVENTS_MAX_LIMIT,
@@ -351,12 +352,8 @@ function extractIntakeFormFields(stage: typeof pipelineStages.$inferSelect | nul
   ];
 }
 
-function isPgUniqueViolation(error: unknown) {
-  return (error as { code?: unknown })?.code === "23505";
-}
-
 function codedConflictForUnique(error: unknown): never {
-  if (isPgUniqueViolation(error)) {
+  if (isUniqueViolation(error)) {
     throw conflict("Duplicate pipeline resource key", { code: "duplicate_key" });
   }
   throw error;
