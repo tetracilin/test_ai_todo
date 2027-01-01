@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { applyPendingMigrations, ensurePostgresDatabase } from "./client.js";
 import {
   createEmbeddedPostgresLogBuffer,
@@ -22,6 +24,7 @@ type EmbeddedPostgresCtor = new (opts: {
   port: number;
   persistent: boolean;
   initdbFlags?: string[];
+  postgresFlags?: string[];
   onLog?: (message: unknown) => void;
   onError?: (message: unknown) => void;
 }) => EmbeddedPostgresInstance;
@@ -36,7 +39,12 @@ export type EmbeddedPostgresTestDatabase = {
   cleanup(): Promise<void>;
 };
 
-let embeddedPostgresSupportPromise: Promise<EmbeddedPostgresTestSupport> | null = null;
+// These clusters are thrown away, so they never need to survive a power cut. Without the
+// disk syncs a shutdown takes milliseconds instead of seconds.
+const THROWAWAY_CLUSTER_FLAGS = ["fsync=off", "synchronous_commit=off", "full_page_writes=off"].flatMap(
+  (setting) => ["-c", setting],
+);
+const INITDB_FLAGS = ["--encoding=UTF8", "--locale=C", "--lc-messages=C", "--no-sync"];
 
 const DEFAULT_PAPERCLIP_EMBEDDED_POSTGRES_PORT = 54329;
 
@@ -120,7 +128,8 @@ async function createEmbeddedPostgresTestInstance(tempDirPrefix: string) {
     password: "paperclip",
     port,
     persistent: true,
-    initdbFlags: ["--encoding=UTF8", "--locale=C", "--lc-messages=C"],
+    initdbFlags: INITDB_FLAGS,
+    postgresFlags: THROWAWAY_CLUSTER_FLAGS,
     onLog: (message) => logBuffer.append(message),
     onError: (message) => logBuffer.append(message),
   });
@@ -198,7 +207,13 @@ const EMBEDDED_POSTGRES_START_MAX_ATTEMPTS = 5;
 // fresh port and a fresh data directory. On a failed attempt we stop the cluster
 // and remove its data directory before the next attempt. After the last attempt
 // we throw with the real Postgres output so the failure is loud and diagnosable.
-async function startEmbeddedPostgresWithRetry(tempDirPrefix: string): Promise<{
+//
+// With `templateDir` the cluster starts from a copy of that stopped cluster instead of an
+// empty one.
+async function startEmbeddedPostgresWithRetry(
+  tempDirPrefix: string,
+  templateDir?: string | null,
+): Promise<{
   port: number;
   dataDir: string;
   instance: EmbeddedPostgresInstance;
@@ -208,7 +223,11 @@ async function startEmbeddedPostgresWithRetry(tempDirPrefix: string): Promise<{
   for (let attempt = 1; attempt <= EMBEDDED_POSTGRES_START_MAX_ATTEMPTS; attempt += 1) {
     const created = await createEmbeddedPostgresTestInstance(tempDirPrefix);
     try {
-      await created.instance.initialise();
+      if (templateDir) {
+        fs.cpSync(templateDir, created.dataDir, { recursive: true });
+      } else {
+        await created.instance.initialise();
+      }
       await created.instance.start();
       return { port: created.port, dataDir: created.dataDir, instance: created.instance };
     } catch (error) {
@@ -235,49 +254,88 @@ async function startEmbeddedPostgresWithRetry(tempDirPrefix: string): Promise<{
 export const __startEmbeddedPostgresWithRetryForTests = startEmbeddedPostgresWithRetry;
 export const __embeddedPostgresStartMaxAttemptsForTests = EMBEDDED_POSTGRES_START_MAX_ATTEMPTS;
 
-async function probeEmbeddedPostgresSupport(): Promise<EmbeddedPostgresTestSupport> {
-  let started: { dataDir: string; instance: EmbeddedPostgresInstance } | null = null;
-
-  try {
-    started = await startEmbeddedPostgresWithRetry("paperclip-embedded-postgres-probe-");
-    return { supported: true };
-  } catch (error) {
-    return {
-      supported: false,
-      reason: formatEmbeddedPostgresError(error, {
-        fallbackMessage: "embedded Postgres startup failed",
-      }).message,
-    };
-  } finally {
-    if (started) {
-      const { dataDir, instance } = started;
-      await stopEmbeddedPostgresBounded(instance, () => cleanupEmbeddedPostgresTestDirs(dataDir));
-    }
-  }
-}
+// Database tests never skip by themselves. A host that cannot start PostgreSQL used to
+// report these files as "skipped" with exit code 0, which reads as a pass. Now the start
+// error fails the file. Skipping is an explicit choice of the person who runs the tests,
+// and CI ignores it.
+export const SKIP_DATABASE_TESTS_ENV = "PAPERCLIP_SKIP_DB_TESTS";
 
 export async function getEmbeddedPostgresTestSupport(): Promise<EmbeddedPostgresTestSupport> {
-  if (!embeddedPostgresSupportPromise) {
-    embeddedPostgresSupportPromise = probeEmbeddedPostgresSupport();
+  if (process.env[SKIP_DATABASE_TESTS_ENV] === "1" && !process.env.CI) {
+    return { supported: false, reason: `${SKIP_DATABASE_TESTS_ENV}=1` };
   }
-  return await embeddedPostgresSupportPromise;
+  return { supported: true };
+}
+
+const TEST_DATABASE = "paperclip";
+
+function testDatabaseUrl(port: number, database: string): string {
+  return `postgres://paperclip:paperclip@127.0.0.1:${port}/${database}`;
+}
+
+async function createMigratedDatabase(port: number): Promise<void> {
+  await ensurePostgresDatabase(testDatabaseUrl(port, "postgres"), TEST_DATABASE);
+  await applyPendingMigrations(testDatabaseUrl(port, TEST_DATABASE));
+}
+
+// The template is only valid for the exact migrations it was built from.
+function migrationsFingerprint(): string {
+  const root = fileURLToPath(new URL("./migrations", import.meta.url));
+  const hash = createHash("sha256");
+  for (const entry of fs.readdirSync(root, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    hash.update(path.relative(root, file)).update("\0").update(fs.readFileSync(file)).update("\0");
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+// Returns the stopped, fully migrated cluster that test files copy, and builds it on first
+// use. Replaying every migration for every test file was most of the database test time.
+// `scripts/vitest-host.mjs` and `scripts/run-vitest-stable.mjs` provide the folder and
+// remove it. Null means "start from an empty cluster": there is no folder, or another test
+// process is building the template right now.
+async function migratedTemplateDir(): Promise<string | null> {
+  const root = process.env.PAPERCLIP_TEST_PG_TEMPLATE_DIR;
+  if (!root) return null;
+  const templateDir = path.join(root, migrationsFingerprint());
+  if (fs.existsSync(templateDir)) return templateDir;
+
+  const lockDir = `${templateDir}.lock`;
+  try {
+    fs.mkdirSync(lockDir, { recursive: false });
+  } catch {
+    return null;
+  }
+
+  const { port, dataDir, instance } = await startEmbeddedPostgresWithRetry("paperclip-pg-template-build-");
+  try {
+    await createMigratedDatabase(port);
+    // Not bounded: only a cleanly stopped cluster may be copied.
+    await instance.stop();
+    const stagingDir = `${templateDir}.building`;
+    fs.cpSync(dataDir, stagingDir, { recursive: true });
+    // The rename makes the template visible only once it is complete.
+    fs.renameSync(stagingDir, templateDir);
+    return templateDir;
+  } finally {
+    await stopEmbeddedPostgresBounded(instance, () => cleanupEmbeddedPostgresTestDirs(dataDir));
+  }
 }
 
 export async function startEmbeddedPostgresTestDatabase(
   tempDirPrefix: string,
 ): Promise<EmbeddedPostgresTestDatabase> {
+  const templateDir = await migratedTemplateDir();
   // The bounded retry hardens the cluster start against the port race. It throws
   // with the real Postgres output if every attempt fails.
-  const { port, dataDir, instance } = await startEmbeddedPostgresWithRetry(tempDirPrefix);
+  const { port, dataDir, instance } = await startEmbeddedPostgresWithRetry(tempDirPrefix, templateDir);
 
   try {
-    const adminConnectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/postgres`;
-    await ensurePostgresDatabase(adminConnectionString, "paperclip");
-    const connectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/paperclip`;
-    await applyPendingMigrations(connectionString);
+    if (!templateDir) await createMigratedDatabase(port);
 
     return {
-      connectionString,
+      connectionString: testDatabaseUrl(port, TEST_DATABASE),
       cleanup: async () => {
         await stopEmbeddedPostgresBounded(instance, () => cleanupEmbeddedPostgresTestDirs(dataDir));
       },

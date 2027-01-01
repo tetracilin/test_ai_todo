@@ -7,6 +7,7 @@ import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { artifactService, type ArtifactActor } from "../services/artifacts.js";
 import {
   WOPI_STAGING_CALLBACK_ORIGIN,
+  isOfficeEditorEnabled,
   trustedPostMessageOrigin,
   type WopiSession,
   type WopiSessionStore,
@@ -14,6 +15,9 @@ import {
 } from "../services/wopi.js";
 import { activeLoginExpiry, editorAccessStillValid } from "../services/wopi-access.js";
 import { logActivity } from "../services/index.js";
+
+export const OFFICE_EDITOR_DISABLED_CODE = "office_editor_disabled";
+export const OFFICE_EDITOR_DISABLED_MESSAGE = "The Word and Excel editor is not turned on on this server.";
 
 const WOPI_LOCK = "X-WOPI-Lock";
 const WOPI_OLD_LOCK = "X-WOPI-OldLock";
@@ -61,6 +65,30 @@ async function sessionForRequest(db: Db, store: WopiSessionStore, req: Request, 
     return null;
   }
   return session;
+}
+
+/**
+ * What the editor routes answer when the deployment has not turned the editor on.
+ * Only the session request is handled, so file callbacks keep their usual 404 and
+ * nobody learns a file name or a token from this server.
+ */
+export function officeEditorDisabledRoutes() {
+  const router = Router();
+  router.post("/companies/:companyId/artifacts/:artifactId/editor-sessions", (req, res) => {
+    assertCompanyAccess(req, req.params.companyId as string);
+    res.status(503).json({ error: OFFICE_EDITOR_DISABLED_MESSAGE, code: OFFICE_EDITOR_DISABLED_CODE });
+  });
+  return router;
+}
+
+export function officeEditorRoutes(
+  db: Db,
+  storage: StorageService,
+  sessions: WopiSessionStore,
+  options?: { trustedOrigins?: readonly string[]; enabled?: boolean },
+) {
+  const enabled = options?.enabled ?? isOfficeEditorEnabled();
+  return enabled ? wopiRoutes(db, storage, sessions, { trustedOrigins: options?.trustedOrigins }) : officeEditorDisabledRoutes();
 }
 
 export function wopiRoutes(

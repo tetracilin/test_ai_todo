@@ -307,6 +307,8 @@ describe("POST /integrations/discord/dm/inbound", () => {
         { id: "a-2", filename: "setup.exe", contentType: "application/x-msdownload", size: 512 },
         { id: "a-3", filename: "big.png", contentType: "image/png", size: 2048 },
         { id: "a-4", filename: "unknown.bin", contentType: null, size: 10 },
+        { id: "a-5", filename: "note.ogg", contentType: "audio/ogg", size: 512 },
+        { id: "a-6", filename: "voice.mp3", contentType: "application/octet-stream", size: 2048 },
       ],
     }).expect(200);
 
@@ -315,6 +317,8 @@ describe("POST /integrations/discord/dm/inbound", () => {
       { id: "a-2", accepted: false, reason: "content_type_not_allowed" },
       { id: "a-3", accepted: false, reason: "too_large" },
       { id: "a-4", accepted: false, reason: "content_type_not_allowed" },
+      { id: "a-5", accepted: true },
+      { id: "a-6", accepted: false, reason: "too_large" },
     ]);
     expect(response.body.reply).toBe(renderWp0Message("media_rejected", { item: "tệp setup.exe" }));
   });
@@ -590,6 +594,22 @@ describe("Discord integration browser contracts", () => {
       channels: [],
     });
     expect(response.body.preferences).toHaveLength(9);
+    expect(response.body.bridgeConfigured).toBe(true);
+    expect(JSON.stringify(response.body)).not.toContain(bridgeToken);
+  });
+
+  it("reports the bridge as not configured when the bridge token is missing", async () => {
+    for (const value of [undefined, "", "   "]) {
+      if (value === undefined) delete process.env.PAPERCLIP_DISCORD_BRIDGE_TOKEN;
+      else process.env.PAPERCLIP_DISCORD_BRIDGE_TOKEN = value;
+      const app = await buildApp(fakeDb({ selectRows: [[], [], [], []] }));
+
+      const response = await request(app)
+        .get(`/api/integrations/discord/settings?companyId=${COMPANY_ID}`)
+        .expect(200);
+
+      expect(response.body.bridgeConfigured).toBe(false);
+    }
   });
 
   it("accepts the exact preferences envelope", async () => {
