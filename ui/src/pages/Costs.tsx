@@ -36,10 +36,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const NO_COMPANY = "__none__";
 
+function localDateInput(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 function agentRunsPath(agentId: string, from: string, to: string): string {
   const params = new URLSearchParams({ agentId });
-  if (from) params.set("from", from);
-  if (to) params.set("to", to);
+  const fromDate = localDateInput(from);
+  const toDate = localDateInput(to);
+  if (fromDate) params.set("from", fromDate);
+  if (toDate) params.set("to", toDate);
   return `/runs?${params.toString()}`;
 }
 

@@ -34,6 +34,7 @@ type IssueRunLedgerProps = {
 };
 
 type IssueRunLedgerContentProps = {
+  issueId: string;
   runs: RunForIssue[];
   liveRuns?: LiveRunForIssue[];
   activeRun?: ActiveRunForIssue | null;
@@ -482,6 +483,7 @@ export function IssueRunLedger({
 
   return (
     <IssueRunLedgerContent
+      issueId={issueId}
       runs={runs ?? []}
       liveRuns={liveRuns}
       activeRun={activeRun}
@@ -500,6 +502,7 @@ export function IssueRunLedger({
 }
 
 export function IssueRunLedgerContent({
+  issueId,
   runs,
   liveRuns,
   activeRun,
@@ -570,14 +573,22 @@ export function IssueRunLedgerContent({
                 : "No runs linked yet."}
           </p>
         </div>
-        {latestRun ? (
+        <div className="flex shrink-0 items-center gap-2">
           <Link
-            to={`/agents/${latestRun.agentId}/runs/${latestRun.runId}`}
+            to={`/runs?issueId=${encodeURIComponent(issueId)}`}
             className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
           >
-            Latest run
+            All runs
           </Link>
-        ) : null}
+          {latestRun ? (
+            <Link
+              to={`/agents/${latestRun.agentId}/runs/${latestRun.runId}`}
+              className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              Latest run
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {children.total > 0 ? (

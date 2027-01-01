@@ -245,9 +245,9 @@ describe("probeClaudeAcpSandboxLogin", () => {
     expect(checkText).not.toContain("SECRETQUERYmarker");
     expect(checkText).not.toContain("SECRETFRAGmarker");
     expect(checkText).not.toContain("evil.example.com");
-    // The hint falls back to the fixed `claude login` text.
+    // The hint falls back to the fixed `claude auth login` text.
     const authRequired = checks.find((check) => check.code === "claude_hello_probe_auth_required");
-    expect(authRequired?.hint).toBe("Run `claude login` in this environment, then retry the probe.");
+    expect(authRequired?.hint).toBe("Run `claude auth login` in this environment, then retry the probe.");
   });
 
   it("emits no checks when the sandbox probe reports a healthy login", async () => {
