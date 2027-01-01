@@ -1660,6 +1660,13 @@
       "when": 1798797771765,
       "tag": "0238_dashing_havok",
       "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1798812465369,
+      "tag": "0239_numerous_vermin",
+      "breakpoints": true
     }
   ]
 }
