@@ -1653,6 +1653,13 @@
       "when": 1798780968732,
       "tag": "0237_task_estimates",
       "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1798799610669,
+      "tag": "0238_right_lady_mastermind",
+      "breakpoints": true
     }
   ]
 }
