@@ -22,6 +22,7 @@ import {
 } from "../services/database-backup-health.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { isManagedWorkspaceInstance, resolveWorkspaceReadiness } from "../services/workspace-readiness.js";
+import { isOfficeEditorEnabled } from "../services/wopi.js";
 import {
   resolveWorkspaceReadinessLocalToken,
   WORKSPACE_READINESS_TOKEN_HEADER,
@@ -338,6 +339,7 @@ export function healthRoutes(
       features: {
         companyDeletionEnabled: opts.companyDeletionEnabled,
         ...(isMemberCompanyCreationEnabled(runtimeEnv) ? { memberCompanyCreationEnabled: true } : {}),
+        ...(isOfficeEditorEnabled(runtimeEnv) ? { officeEditorEnabled: true } : {}),
       },
       serverInfo,
       ...(databaseBackup ? { databaseBackup } : {}),

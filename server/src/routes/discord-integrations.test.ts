@@ -307,6 +307,8 @@ describe("POST /integrations/discord/dm/inbound", () => {
         { id: "a-2", filename: "setup.exe", contentType: "application/x-msdownload", size: 512 },
         { id: "a-3", filename: "big.png", contentType: "image/png", size: 2048 },
         { id: "a-4", filename: "unknown.bin", contentType: null, size: 10 },
+        { id: "a-5", filename: "note.ogg", contentType: "audio/ogg", size: 512 },
+        { id: "a-6", filename: "voice.mp3", contentType: "application/octet-stream", size: 2048 },
       ],
     }).expect(200);
 
@@ -315,6 +317,8 @@ describe("POST /integrations/discord/dm/inbound", () => {
       { id: "a-2", accepted: false, reason: "content_type_not_allowed" },
       { id: "a-3", accepted: false, reason: "too_large" },
       { id: "a-4", accepted: false, reason: "content_type_not_allowed" },
+      { id: "a-5", accepted: true },
+      { id: "a-6", accepted: false, reason: "too_large" },
     ]);
     expect(response.body.reply).toBe(renderWp0Message("media_rejected", { item: "tệp setup.exe" }));
   });
