@@ -275,9 +275,12 @@ describe("plugin worker manager duplex channel route", () => {
       const session = await handle.openDuplexChannel(
         duplexOpenInput({
           batchWithOpenReply: batched,
+          deferDataUntilTrigger: !batched,
           data: [{ chunk: "a" }, { chunk: "b" }, { chunk: "c" }],
         }),
       );
+      // The route is open now. Must match EMIT_TRIGGER in the fixture.
+      if (!batched) session.write("__test_emit_deferred_frames__");
       // No listener attaches, so the data buffers. The third frame passes the
       // frame-count bound and the route ends.
       await expect(session.wait()).resolves.toEqual({ exitCode: null });
