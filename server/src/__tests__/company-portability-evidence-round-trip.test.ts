@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import {
   assets,
   companies,
@@ -10,6 +10,7 @@ import {
   issueAttachments,
   issueDocuments,
   issueEvidenceLinks,
+  issueEvidenceRequirements,
   issues,
 } from "@paperclipai/db";
 
@@ -146,6 +147,14 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
       sourceTrust: null,
     }]);
 
+    // The evidence list of the card: an attachment fills one item, a link another.
+    const reportItemId = randomUUID();
+    const sheetItemId = randomUUID();
+    await db.insert(issueEvidenceRequirements).values([
+      { id: reportItemId, companyId: sourceCompanyId, issueId: sourceIssueId, key: "test_report", label: "Biên bản thử nghiệm", position: 0, templateKey: "commissioning", templateVersion: 2 },
+      { id: sheetItemId, companyId: sourceCompanyId, issueId: sourceIssueId, key: "brief", label: "Yêu cầu công việc", position: 1, minCount: 2, required: false, phase: "before_start" },
+    ]);
+
     const stored = await storage.putFile({
       companyId: sourceCompanyId,
       namespace: `issues/${sourceIssueId}`,
@@ -170,6 +179,7 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
       assetId: sourceAssetId,
       // Filed by the WP-0 chat bot: the value the pilot metric is computed from.
       source: "bot",
+      requirementId: reportItemId,
     });
 
     // One evidence link per provider. The `nas` row is the confidentiality
@@ -210,7 +220,7 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     ]);
     await db.insert(issueEvidenceLinks).values([
       { companyId: sourceCompanyId, issueId: sourceIssueId, externalObjectId: teableObjectId, source: "bot" },
-      { companyId: sourceCompanyId, issueId: sourceIssueId, externalObjectId: gitObjectId, source: "manual" },
+      { companyId: sourceCompanyId, issueId: sourceIssueId, externalObjectId: gitObjectId, source: "manual", requirementId: sheetItemId },
       { companyId: sourceCompanyId, issueId: sourceIssueId, externalObjectId: nasObjectId, source: "bot" },
     ]);
 
@@ -220,6 +230,14 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     });
 
     expect(exported.manifest.company?.evidenceGateEnabled).toBe(true);
+    // A board that would drop the evidence list must refuse the bundle.
+    expect(exported.manifest.schemaVersion).toBe(9);
+    // Deselect that card, and the same company exports the older version again.
+    const withoutTheCard = await portability.exportBundle(sourceCompanyId, {
+      include: { company: true, agents: false, projects: false, issues: true },
+      selectedFiles: ["COMPANY.md", ".paperclip.yaml"],
+    });
+    expect(withoutTheCard.manifest.schemaVersion).toBe(8);
 
     const exportedTask = exported.manifest.issues.find((issue) => issue.title === "Commission the flow rig");
     expect(exportedTask).toBeDefined();
@@ -299,6 +317,7 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     const importedLinks = await db
       .select({
         source: issueEvidenceLinks.source,
+        requirementId: issueEvidenceLinks.requirementId,
         linkCompanyId: issueEvidenceLinks.companyId,
         objectCompanyId: externalObjects.companyId,
         providerKey: externalObjects.providerKey,
@@ -327,9 +346,24 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     expect(byProvider.get("nas")?.sanitizedCanonicalUrl).toBe(NAS_PATH_REFERENCE);
     expect(byProvider.get("nas")?.data).toEqual({});
 
+    // --- evidence list, and what fills each item ----------------------------
+    const importedItems = await db
+      .select()
+      .from(issueEvidenceRequirements)
+      .where(eq(issueEvidenceRequirements.issueId, importedIssue!.id))
+      .orderBy(asc(issueEvidenceRequirements.position));
+    expect(importedItems).toMatchObject([
+      { companyId: targetCompanyId, key: "test_report", label: "Biên bản thử nghiệm", minCount: 1, required: true, phase: "before_done", templateKey: "commissioning", templateVersion: 2 },
+      { companyId: targetCompanyId, key: "brief", label: "Yêu cầu công việc", minCount: 2, required: false, phase: "before_start", templateKey: null, templateVersion: null },
+    ]);
+    const [importedReportItem, importedBriefItem] = importedItems;
+    expect(importedReportItem!.id).not.toBe(reportItemId);
+    expect(byProvider.get("git")?.requirementId).toBe(importedBriefItem!.id);
+    expect(byProvider.get("teable")?.requirementId).toBeNull();
+
     // --- attachment provenance ---------------------------------------------
     const importedAttachments = await db
-      .select({ source: issueAttachments.source, sha256: assets.sha256 })
+      .select({ source: issueAttachments.source, requirementId: issueAttachments.requirementId, sha256: assets.sha256 })
       .from(issueAttachments)
       .innerJoin(assets, eq(issueAttachments.assetId, assets.id))
       .where(and(eq(issueAttachments.companyId, targetCompanyId), eq(issueAttachments.issueId, importedIssue!.id)));
@@ -338,6 +372,7 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     // PC-011: `source` is the column the pilot's pass/abort metric is computed
     // from, so a reset to the "manual" default would silently move the band.
     expect(importedAttachments[0]?.source).toBe("bot");
+    expect(importedAttachments[0]?.requirementId).toBe(importedReportItem!.id);
   }, 120_000);
 
   it("dedupes an external object when the same bundle is imported into a company that already holds it", async () => {
@@ -381,6 +416,9 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     const exported = await portability.exportBundle(sourceCompanyId, {
       include: { company: true, agents: false, projects: false, issues: true },
     });
+
+    // No evidence list on any card: the bundle stays readable by boards that know 8.
+    expect(exported.manifest.schemaVersion).toBe(8);
 
     const first = await portability.importBundle(
       {

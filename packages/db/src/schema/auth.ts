@@ -1,4 +1,5 @@
-import { pgTable, text, timestamp, boolean } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { pgTable, text, timestamp, boolean, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const authUsers = pgTable("user", {
   id: text("id").primaryKey(),
@@ -8,7 +9,10 @@ export const authUsers = pgTable("user", {
   image: text("image"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-});
+}, (table) => ({
+  // Two sign-ups at the same moment must not make two accounts for one address.
+  emailUniqueIdx: uniqueIndex("user_email_lower_uq").on(sql`lower(${table.email})`),
+}));
 
 export const authSessions = pgTable("session", {
   id: text("id").primaryKey(),

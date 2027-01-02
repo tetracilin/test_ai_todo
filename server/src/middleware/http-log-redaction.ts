@@ -25,6 +25,11 @@ export function isSecretRouteRequest(req: Pick<LoggedRequest, "route" | "origina
   );
 }
 
+/** True for the chat bot's DM endpoints: their bodies are what people wrote to it, which no log may keep. */
+function isDirectMessageRequest(req: Pick<LoggedRequest, "originalUrl" | "url">): boolean {
+  return [req.originalUrl, req.url].some((path) => path?.split("?")[0]!.toLowerCase().includes("/integrations/discord/dm/"));
+}
+
 type LoggedResponse = {
   statusCode: number;
   __errorContext?: {
@@ -42,14 +47,14 @@ type LoggedResponse = {
  */
 export function buildFailedRequestLogProps(req: LoggedRequest, res: LoggedResponse): Record<string, unknown> {
   if (res.statusCode < 400) return {};
-  const secretRoute = isSecretRouteRequest(req);
-  // Secret routes log only the field names, never a body value. Everywhere else
+  const fieldNamesOnly = isSecretRouteRequest(req) || isDirectMessageRequest(req);
+  // Secret and direct-message routes log only the field names, never a body value. Everywhere else
   // the body goes through the redactor so env maps are masked in place.
   const bodyProps = (body: unknown): Record<string, unknown> => {
     if (!body || typeof body !== "object" || Array.isArray(body)) return {};
     const keys = Object.keys(body);
     if (keys.length === 0) return {};
-    if (secretRoute) return { reqBodyFields: keys.sort() };
+    if (fieldNamesOnly) return { reqBodyFields: keys.sort() };
     return { reqBody: redactSensitive(body) };
   };
   const ctx = res.__errorContext;

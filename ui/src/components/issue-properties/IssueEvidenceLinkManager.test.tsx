@@ -43,6 +43,9 @@ const links = [
   },
 ] as const;
 
+const photoLink = { ...links[0], id: "link-3", externalObjectId: "object-3", providerKey: "minio", objectType: "file", externalId: "sha-photo", displayTitle: "photo.jpg", sanitizedCanonicalUrl: null, contentPath: "/api/issues/issue-1/evidence-links/link-3/content", contentType: "image/png" };
+const pdfLink = { ...photoLink, id: "link-4", externalObjectId: "object-4", externalId: "sha-pdf", displayTitle: "report.pdf", contentType: "application/pdf", contentPath: "/api/issues/issue-1/evidence-links/link-4/content" };
+
 async function flush() {
   await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -203,6 +206,52 @@ describe("IssueEvidenceLinkManager", () => {
     expect(remove).toBeDefined();
     flushSync(() => remove!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await waitForAssertion(() => expect(api.unlinkEvidence).toHaveBeenCalledWith("issue-1", "link-1"));
+    flushSync(() => root.unmount());
+  });
+
+  it("keeps a git commit row as an external link", async () => {
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    const open = container.querySelector('a[aria-label="Open commit a1b2c3d4e5f6"]');
+    expect(open?.getAttribute("href")).toBe("https://github.com/org/repo/commit/a1b2c3d4e5f6");
+    flushSync(() => root.unmount());
+  });
+
+  it("shows a stored image as a picture that opens the gallery", async () => {
+    api.listEvidenceLinks.mockResolvedValue([photoLink]);
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.querySelector(`img[src="${photoLink.contentPath}"]`)).not.toBeNull());
+    const enlarge = container.querySelector('button[aria-label="Enlarge photo.jpg"]');
+    expect(enlarge).not.toBeNull();
+    flushSync(() => enlarge!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await waitForAssertion(() => expect(document.body.textContent).toContain("1 / 1"));
+    expect(document.body.querySelectorAll(`img[src="${photoLink.contentPath}"]`).length).toBeGreaterThanOrEqual(2);
+    flushSync(() => root.unmount());
+  });
+
+  it("shows Open and Download for a stored PDF instead of a picture", async () => {
+    api.listEvidenceLinks.mockResolvedValue([pdfLink]);
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("report.pdf"));
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector('a[aria-label="Open report.pdf"]')?.getAttribute("href")).toBe(pdfLink.contentPath);
+    expect(container.querySelector('a[aria-label="Download report.pdf"]')?.getAttribute("href")).toBe(
+      `${pdfLink.contentPath}?download=1`,
+    );
+    flushSync(() => root.unmount());
+  });
+
+  it("falls back to the file links when an image fails to load", async () => {
+    api.listEvidenceLinks.mockResolvedValue([photoLink]);
+    const root = renderManager(container);
+    let img: HTMLImageElement | null = null;
+    await waitForAssertion(() => {
+      img = container.querySelector(`img[src="${photoLink.contentPath}"]`);
+      expect(img).not.toBeNull();
+    });
+    flushSync(() => img!.dispatchEvent(new Event("error")));
+    await waitForAssertion(() => expect(container.querySelector("img")).toBeNull());
+    expect(container.querySelector('a[aria-label="Download photo.jpg"]')).not.toBeNull();
     flushSync(() => root.unmount());
   });
 });

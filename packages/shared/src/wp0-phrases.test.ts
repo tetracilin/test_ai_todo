@@ -392,6 +392,15 @@ describe("renderWp0HelpMessage", () => {
     expect(help).not.toContain("Gửi ảnh hoặc chuyển tiếp tin nhắn thì mình tự hiểu");
     expect(WP0_VERB_PHRASES.capture.help).not.toContain("gửi ảnh");
   });
+
+  it("offers photos and the evidence verb where photos are stored", () => {
+    const help = renderWp0HelpMessage({ photosStored: true });
+    const comingSoon = help.split("\n").find((line) => line.startsWith(COMING_SOON))!;
+    expect(help).toContain(`- "nộp bằng chứng" — ${WP0_VERB_PHRASES.evidence.help}`);
+    expect(help).toContain("Gửi ảnh hoặc tệp, kèm vài chữ mô tả");
+    expect(help).not.toContain("chưa lưu được");
+    expect(comingSoon).toBe(`${COMING_SOON} "tóm tắt", "báo cáo ngày".`);
+  });
 });
 
 describe("messages the DM route sends today", () => {
@@ -399,10 +408,16 @@ describe("messages the DM route sends today", () => {
   const SENT_TODAY = [
     "unknown_phrase",
     "media_rejected",
+    "media_fetch_failed",
+    "media_not_stored",
+    "capture_stored",
+    "capture_stored_triage",
     "intake_created",
     "intake_created_triage",
     "intake_duplicate",
     "intake_needs_text",
+    "confidential_refused",
+    "confidential_refused_no_path",
     "agent_downtime",
     "agent_recovered",
   ] as const;
@@ -412,6 +427,12 @@ describe("messages the DM route sends today", () => {
       for (const verb of wp0MessagePlaceholders(id).phrases) {
         expect(WP0_VERB_PHRASES[verb as Wp0VerbId].shipped, `${id} names "${verb}"`).toBe(true);
       }
+    }
+  });
+
+  it("never ask for the card-number reply that nothing acts on yet (F-CAP-5)", () => {
+    for (const id of SENT_TODAY) {
+      expect(renderWp0Message(id, sampleVars(id)), id).not.toContain(WP0_CARD_REPLY_INSTRUCTION);
     }
   });
 });

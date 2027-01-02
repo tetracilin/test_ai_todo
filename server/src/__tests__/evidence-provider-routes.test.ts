@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -7,9 +8,10 @@ import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
+  agents,
   companies,
   createDb,
   externalObjects,
@@ -18,11 +20,13 @@ import {
   projectWorkspaces,
   projects,
 } from "@paperclipai/db";
+import { LOW_TRUST_REVIEW_PRESET } from "@paperclipai/shared";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
+import { notFound } from "../errors.js";
 import { issueRoutes } from "../routes/issues.js";
 import { createEvidenceStorageReaper } from "../services/evidence-storage-reaper.js";
 import { uploadMinioEvidenceFile } from "../services/evidence-provider-minio.js";
@@ -54,7 +58,7 @@ function createFakeStorageProvider(): StorageProvider & { objects: Map<string, B
     },
     async getObject(input: GetObjectInput): Promise<GetObjectResult> {
       const body = objects.get(input.objectKey);
-      if (!body) throw new Error("not found");
+      if (!body) throw notFound("Object not found");
       const { Readable } = await import("node:stream");
       return { stream: Readable.from(body), contentLength: body.length };
     },
@@ -78,6 +82,14 @@ async function collectStream(stream: NodeJS.ReadableStream): Promise<Buffer[]> {
 }
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5]);
+const PDF_BYTES = Buffer.from("%PDF-1.4 evidence");
+
+function parseBinaryResponse(res: IncomingMessage, callback: (error: Error | null, body?: Buffer) => void) {
+  const chunks: Buffer[] = [];
+  res.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+  res.on("end", () => callback(null, Buffer.concat(chunks)));
+  res.on("error", callback);
+}
 
 describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
@@ -107,6 +119,7 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
     await db.delete(projectWorkspaces);
     await db.delete(projects);
     await db.delete(externalObjects);
+    await db.delete(agents);
     await db.delete(companies);
   });
 
@@ -160,11 +173,14 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
     return workspaceId;
   }
 
-  function createApp(externalStorage: StorageProvider | null) {
+  function createApp(
+    externalStorage: StorageProvider | null,
+    actor: any = { type: "board", source: "local_implicit" },
+  ) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      (req as any).actor = { type: "board", source: "local_implicit" };
+      (req as any).actor = actor;
       next();
     });
     app.use("/api", issueRoutes(db, {} as any, { externalStorage }));
@@ -319,6 +335,156 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
     expect(await db.select().from(issueEvidenceLinks)).toHaveLength(0);
   });
 
+  // -- PC-007 stories 11-12: stored evidence is listed with a content path and served.
+
+  async function seedStoredEvidence(bytes = PNG_BYTES, filename = "a.png", contentType = "image/png") {
+    const { companyId, prefix } = await seedCompany();
+    const issueId = await seedIssue(companyId, prefix);
+    const provider = createFakeStorageProvider();
+    const app = createApp(provider);
+    const uploaded = await request(app)
+      .post(`/api/companies/${companyId}/issues/${issueId}/evidence-links/upload`)
+      .attach("file", bytes, { filename, contentType });
+    expect(uploaded.status).toBe(201);
+    return { companyId, prefix, issueId, provider, app, linkId: uploaded.body.id as string, objectId: uploaded.body.externalObjectId as string };
+  }
+
+  it("lists a stored file with contentPath and type, never its object key, and streams it inline", async () => {
+    const { issueId, app, linkId, objectId } = await seedStoredEvidence();
+    const [object] = await db.select().from(externalObjects).where(eq(externalObjects.id, objectId));
+
+    const list = await request(app).get(`/api/issues/${issueId}/evidence-links`);
+    expect(list.status).toBe(200);
+    expect(list.body[0]).toMatchObject({
+      providerKey: "minio",
+      contentType: "image/png",
+      contentPath: `/api/issues/${issueId}/evidence-links/${linkId}/content`,
+    });
+    expect(list.body[0].objectKey).toBeUndefined();
+    expect(JSON.stringify(list.body)).not.toContain(String(object!.data.objectKey));
+
+    const res = await request(app)
+      .get(`/api/issues/${issueId}/evidence-links/${linkId}/content`)
+      .buffer(true)
+      .parse(parseBinaryResponse);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/png");
+    expect(res.headers["cache-control"]).toBe("private, max-age=60");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["content-disposition"]).toBe('inline; filename="a.png"');
+    expect(res.body).toEqual(PNG_BYTES);
+  });
+
+  it("serves a stored PDF inline and forces a download when asked", async () => {
+    const { issueId, app, linkId } = await seedStoredEvidence(PDF_BYTES, "report.pdf", "application/pdf");
+    const base = `/api/issues/${issueId}/evidence-links/${linkId}/content`;
+    const inline = await request(app).get(base);
+    const download = await request(app).get(`${base}?download=1`);
+    expect(inline.status).toBe(200);
+    expect(inline.headers["content-disposition"]).toBe('inline; filename="report.pdf"');
+    expect(download.headers["content-disposition"]).toBe('attachment; filename="report.pdf"');
+  });
+
+  it("sandboxes a stored SVG", async () => {
+    const { companyId, prefix } = await seedCompany();
+    const issueId = await seedIssue(companyId, prefix);
+    const provider = createFakeStorageProvider();
+    const objectKey = `${companyId}/evidence/2027/01/02/logo.svg`;
+    provider.objects.set(objectKey, Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"));
+    const [object] = await db.insert(externalObjects).values({
+      companyId, providerKey: "minio", objectType: "file", externalId: randomUUID(), displayTitle: "logo.svg",
+      data: { objectKey, contentType: "image/svg+xml" },
+    }).returning();
+    const { link } = await issueEvidenceLinkService(db).link(issueId, { externalObjectId: object!.id }, "manual", async () => {});
+    const res = await request(createApp(provider)).get(`/api/issues/${issueId}/evidence-links/${link.id}/content`);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-security-policy"]).toBe("sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+  });
+
+  it("serves a stored file whose display name is not Latin-1", async () => {
+    const { companyId, prefix } = await seedCompany();
+    const issueId = await seedIssue(companyId, prefix);
+    const provider = createFakeStorageProvider();
+    const objectKey = `${companyId}/evidence/2027/01/02/anh.png`;
+    provider.objects.set(objectKey, PNG_BYTES);
+    const [object] = await db.insert(externalObjects).values({
+      companyId, providerKey: "minio", objectType: "file", externalId: randomUUID(), displayTitle: "ảnh.png",
+      data: { objectKey, contentType: "image/png" },
+    }).returning();
+    const { link } = await issueEvidenceLinkService(db).link(issueId, { externalObjectId: object!.id }, "manual", async () => {});
+    const res = await request(createApp(provider))
+      .get(`/api/issues/${issueId}/evidence-links/${link.id}/content`)
+      .buffer(true)
+      .parse(parseBinaryResponse);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(PNG_BYTES);
+    expect(res.headers["content-disposition"]).toContain('filename="_nh.png"');
+    expect(res.headers["content-disposition"]).toContain("filename*=UTF-8''%E1%BA%A3nh.png");
+  });
+
+  it("answers 404 for a missing stored object and 503 when storage fails", async () => {
+    const { issueId, provider, app, linkId, objectId } = await seedStoredEvidence();
+    const [object] = await db.select().from(externalObjects).where(eq(externalObjects.id, objectId));
+    const url = `/api/issues/${issueId}/evidence-links/${linkId}/content`;
+
+    provider.objects.delete(String(object!.data.objectKey));
+    const missing = await request(app).get(url);
+    expect(missing.status).toBe(404);
+
+    provider.getObject = async () => {
+      throw new Error("AccessDenied");
+    };
+    const failed = await request(app).get(url);
+    expect(failed.status).toBe(503);
+    expect(failed.body.code).toBe("evidence_storage_unavailable");
+  });
+
+  it("answers 404 for a link not on the issue, not its company or not a stored file", async () => {
+    const { companyId, prefix, issueId, app, linkId } = await seedStoredEvidence();
+    const otherIssueId = await seedIssue(companyId, prefix);
+    const wrongIssue = await request(app).get(`/api/issues/${otherIssueId}/evidence-links/${linkId}/content`);
+
+    const other = await seedCompany();
+    const foreignIssueId = await seedIssue(companyId, prefix);
+    const [foreignObject] = await db.insert(externalObjects).values({
+      companyId: other.companyId, providerKey: "minio", objectType: "file", externalId: randomUUID(),
+      data: { objectKey: `${other.companyId}/evidence/x.png`, contentType: "image/png" },
+    }).returning();
+    const [foreignLink] = await db.insert(issueEvidenceLinks)
+      .values({ companyId: other.companyId, issueId: foreignIssueId, externalObjectId: foreignObject!.id }).returning();
+    const foreignCompany = await request(app).get(`/api/issues/${foreignIssueId}/evidence-links/${foreignLink!.id}/content`);
+
+    const [gitObject] = await db.insert(externalObjects)
+      .values({ companyId, providerKey: "git", objectType: "commit", externalId: randomUUID() }).returning();
+    const { link: gitLink } = await issueEvidenceLinkService(db).link(issueId, { externalObjectId: gitObject!.id }, "manual", async () => {});
+    const notStored = await request(app).get(`/api/issues/${issueId}/evidence-links/${gitLink.id}/content`);
+
+    expect([wrongIssue.status, foreignCompany.status, notStored.status]).toEqual([404, 404, 404]);
+  });
+
+  it("answers 503 with a code when no evidence store is configured", async () => {
+    const { issueId, linkId } = await seedStoredEvidence();
+    const res = await request(createApp(null)).get(`/api/issues/${issueId}/evidence-links/${linkId}/content`);
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("evidence_storage_unavailable");
+  });
+
+  it("denies the content read to a caller outside the issue's read boundary", async () => {
+    const { companyId, issueId, provider, linkId } = await seedStoredEvidence();
+    const agentId = randomUUID();
+    await db.insert(agents).values({
+      id: agentId, companyId, name: "Restricted reviewer", role: "engineer", status: "idle",
+      adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {},
+      permissions: {
+        trustPreset: LOW_TRUST_REVIEW_PRESET,
+        authorizationPolicy: { trustBoundary: { mode: LOW_TRUST_REVIEW_PRESET, projectIds: [randomUUID()], rootIssueId: randomUUID() } },
+      },
+    });
+    const res = await request(createApp(provider, { type: "agent", agentId, companyId, runId: null, source: "agent_jwt" }))
+      .get(`/api/issues/${issueId}/evidence-links/${linkId}/content`);
+    expect(res.status).toBe(403);
+  });
+
   it("dedupes identical bytes on the same company: one object, no second storage write", async () => {
     const { companyId, prefix } = await seedCompany();
     const firstIssueId = await seedIssue(companyId, prefix);
@@ -364,11 +530,9 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
   });
 
   it("concurrent uploads of identical bytes never leak a second stored blob", async () => {
-    // A plain "SELECT for dedupe, then putFile if missing" both misses under
-    // concurrency, so both would store a blob and the loser's would be
-    // referenced by nothing at all -- not even an unlinked row the reaper
-    // could find. The atomic claim in `claimEvidenceObjectIdentity` gives
-    // exactly one winner, so only one blob is ever stored.
+    // Both may write a blob, because neither may trust a row whose bytes are
+    // not stored yet. The upsert has one winner and the other removes its own
+    // blob, so exactly one is left: the one the row names.
     const { companyId } = await seedCompany();
     const provider = createFakeStorageProvider();
     const storage = createStorageService(provider);
@@ -392,9 +556,47 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
 
     expect(a.externalObjectId).toBe(b.externalObjectId);
     expect([a.created, b.created].filter(Boolean)).toHaveLength(1);
-    expect(provider.puts).toBe(1);
+    const rows = await db.select().from(externalObjects).where(eq(externalObjects.companyId, companyId));
+    expect(rows).toHaveLength(1);
+    expect([...provider.objects.keys()]).toEqual([rows[0]!.data.objectKey]);
+  });
+
+  const pngUpload = (companyId: string) => ({ companyId, originalFilename: "a.png", declaredContentType: "image/png", body: PNG_BYTES, maxBytes: 10_000_000 });
+
+  it("stores the bytes again when an earlier upload died before it stored them", async () => {
+    const { companyId } = await seedCompany();
+    const provider = createFakeStorageProvider();
+    const [dead] = await db.insert(externalObjects)
+      .values({ companyId, providerKey: "minio", objectType: "file", externalId: createHash("sha256").update(PNG_BYTES).digest("hex"), data: {} })
+      .returning({ id: externalObjects.id });
+
+    const result = await uploadMinioEvidenceFile(db, createStorageService(provider), pngUpload(companyId));
+
+    expect(result).toMatchObject({ externalObjectId: dead!.id, created: true });
+    const [row] = await db.select().from(externalObjects).where(eq(externalObjects.id, dead!.id));
+    expect(provider.objects.get(String(row!.data.objectKey))).toEqual(PNG_BYTES);
+  });
+
+  it("keeps evidence that is already linked when another upload of the same bytes fails", async () => {
+    const { companyId, prefix } = await seedCompany();
+    const issueId = await seedIssue(companyId, prefix);
+    const provider = createFakeStorageProvider();
+    const failing = createFakeStorageProvider();
+    let failUpload!: (error: Error) => void;
+    failing.putObject = () => new Promise((_resolve, reject) => { failUpload = reject; });
+    const slow = uploadMinioEvidenceFile(db, createStorageService(failing), pngUpload(companyId));
+    const slowFailed = expect(slow).rejects.toThrow("NAS went away");
+    await vi.waitFor(() => expect(failUpload).toBeTypeOf("function"));
+
+    const filed = await request(createApp(provider))
+      .post(`/api/companies/${companyId}/issues/${issueId}/evidence-links/upload`)
+      .attach("file", PNG_BYTES, { filename: "a.png", contentType: "image/png" });
+    expect(filed.status).toBe(201);
+    failUpload(new Error("NAS went away"));
+    await slowFailed;
+
+    expect(await db.select().from(issueEvidenceLinks).where(eq(issueEvidenceLinks.issueId, issueId))).toHaveLength(1);
     expect(provider.objects.size).toBe(1);
-    expect(await db.select().from(externalObjects).where(eq(externalObjects.companyId, companyId))).toHaveLength(1);
   });
 
   // -- F-007-2's GC backstop.

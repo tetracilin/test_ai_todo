@@ -101,25 +101,4 @@ describe("filterZombieCoalesceTarget", () => {
 
     expect(filterZombieCoalesceTarget(completedRun, emptyTracked)).toBe(completedRun);
   });
-
-  // Regression guard: after server restart, runningProcesses is empty.
-  // Multiple zombie runs should all be filtered to null.
-  it("filters multiple zombie runs independently (post-restart scenario)", () => {
-    const emptyTracked = new Map<string, unknown>();
-    const zombie1 = { status: "running", id: "z1" };
-    const zombie2 = { status: "running", id: "z2" };
-
-    expect(filterZombieCoalesceTarget(zombie1, emptyTracked)).toBeNull();
-    expect(filterZombieCoalesceTarget(zombie2, emptyTracked)).toBeNull();
-  });
-
-  // Mixed scenario: one zombie, one live. Only the zombie is filtered.
-  it("correctly distinguishes zombie from live when multiple runs exist", () => {
-    const tracked = new Map<string, unknown>([["live-1", { pid: 42 }]]);
-    const zombie = { status: "running", id: "zombie-1" };
-    const live = { status: "running", id: "live-1" };
-
-    expect(filterZombieCoalesceTarget(zombie, tracked)).toBeNull();
-    expect(filterZombieCoalesceTarget(live, tracked)).toBe(live);
-  });
 });

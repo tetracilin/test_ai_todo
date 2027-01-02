@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { externalObjects } from "@paperclipai/db";
 import { unprocessable, conflict } from "../errors.js";
@@ -140,44 +140,9 @@ const objectIdentityColumns = [
   externalObjects.externalId,
 ] as const;
 
-/**
- * Atomically claims the `(company_id, sha256)` identity for a minio evidence
- * object, telling the caller whether IT is the one that must now store the
- * bytes.
- *
- * Two concurrent uploads of the same bytes racing a plain "SELECT, then
- * putFile if missing" both miss the SELECT before either commits, so both
- * would store a blob -- and the loser's blob is referenced by nothing at all
- * (not even an unlinked row the GC reaper could find), a permanent leak. An
- * `INSERT ... ON CONFLICT DO NOTHING` on the same unique index the row
- * already carries has exactly one winner under concurrency, deterministically,
- * with no manual locking: the winner gets a row back and must store the
- * bytes; every loser gets nothing back, reads the winner's row, and never
- * touches storage. The row is created "thin" (`data: {}`) and the winner
- * backfills `data` once the bytes are actually stored -- see
- * `uploadMinioEvidenceFile`.
- */
-async function claimEvidenceObjectIdentity(
-  db: Db,
-  companyId: string,
-  sha256: string,
-): Promise<{ id: string; won: boolean }> {
-  const claimed = await db
-    .insert(externalObjects)
-    .values({
-      companyId,
-      providerKey: MINIO_PROVIDER_KEY,
-      objectType: MINIO_OBJECT_TYPE,
-      externalId: sha256,
-      displayTitle: sha256,
-      data: {},
-      nextRefreshAt: null,
-    })
-    .onConflictDoNothing({ target: [...objectIdentityColumns] })
-    .returning({ id: externalObjects.id });
-  if (claimed[0]) return { id: claimed[0].id, won: true };
-
-  const existing = await db
+/** The object that already holds these bytes, or null. A row without an `objectKey` holds none (an upload that died). */
+async function findStoredEvidenceObject(db: Db, companyId: string, sha256: string): Promise<{ id: string } | null> {
+  const [row] = await db
     .select({ id: externalObjects.id })
     .from(externalObjects)
     .where(
@@ -186,18 +151,10 @@ async function claimEvidenceObjectIdentity(
         eq(externalObjects.providerKey, MINIO_PROVIDER_KEY),
         eq(externalObjects.objectType, MINIO_OBJECT_TYPE),
         eq(externalObjects.externalId, sha256),
+        sql`${externalObjects.data} ->> 'objectKey' is not null`,
       ),
-    )
-    .then((rows) => rows[0] ?? null);
-  if (!existing) {
-    // The row that won the conflict was deleted between our INSERT and this
-    // SELECT -- only `uploadMinioEvidenceFile`'s own storage-failure cleanup
-    // deletes a thin row, so this is a narrow, self-resolving race. The
-    // identity is free again; ask the caller to retry rather than loop here
-    // indefinitely.
-    throw conflict("Evidence upload identity is being claimed concurrently -- retry");
-  }
-  return { id: existing.id, won: false };
+    );
+  return row ?? null;
 }
 
 /**
@@ -206,13 +163,15 @@ async function claimEvidenceObjectIdentity(
  * would let one company confirm another company holds a given file (review
  * 3.2).
  *
- * Only the caller that WINS `claimEvidenceObjectIdentity`'s race stores
- * anything; every other concurrent upload of the same bytes reuses the
- * winner's row and never touches storage, so no losing blob can ever be
- * orphaned. If the winner's own storage write then fails, its thin claim row
- * is deleted so the identity is not left permanently unclaimable -- a retry
- * (by this caller or a concurrent one that lost the original race) gets a
- * fresh chance to win it.
+ * The bytes are stored BEFORE the row says so, and an existing row is reused
+ * only when it names a stored blob. So an id this function returns always has
+ * its file behind it, whatever another upload of the same bytes does: that one
+ * may still be running, fail, or have died with its server.
+ *
+ * Two concurrent uploads of the same bytes may therefore both write a blob.
+ * The upsert has exactly one winner; the other removes its own blob and returns
+ * the winner's row. No database connection is held during the storage write, so
+ * a slow NAS cannot use up the pool.
  */
 export async function uploadMinioEvidenceFile(
   db: Db,
@@ -228,41 +187,50 @@ export async function uploadMinioEvidenceFile(
   const contentType = sniffAndValidateContentType(input.body, input.declaredContentType);
   const sha256 = createHash("sha256").update(input.body).digest("hex");
 
-  const claim = await claimEvidenceObjectIdentity(db, input.companyId, sha256);
-  if (!claim.won) {
-    return { externalObjectId: claim.id, created: false, sha256 };
-  }
+  const existing = await findStoredEvidenceObject(db, input.companyId, sha256);
+  if (existing) return { externalObjectId: existing.id, created: false, sha256 };
 
-  try {
-    const stored = await storage.putFile({
+  const stored = await storage.putFile({
+    companyId: input.companyId,
+    namespace: "evidence",
+    originalFilename: input.originalFilename,
+    contentType,
+    body: input.body,
+  });
+
+  const content = {
+    displayTitle: stored.originalFilename ?? sha256,
+    data: {
+      objectKey: stored.objectKey,
+      contentType: stored.contentType,
+      byteSize: stored.byteSize,
+      sha256: stored.sha256,
+      storageProvider: stored.provider,
+    },
+  };
+  // If this statement throws, the blob stays: the row may have been committed
+  // all the same, and a stray blob is better than evidence without its file.
+  const [won] = await db
+    .insert(externalObjects)
+    .values({
       companyId: input.companyId,
-      namespace: "evidence",
-      originalFilename: input.originalFilename,
-      contentType,
-      body: input.body,
-    });
+      providerKey: MINIO_PROVIDER_KEY,
+      objectType: MINIO_OBJECT_TYPE,
+      externalId: sha256,
+      nextRefreshAt: null,
+      ...content,
+    })
+    .onConflictDoUpdate({
+      target: [...objectIdentityColumns],
+      set: { ...content, updatedAt: new Date() },
+      setWhere: sql`${externalObjects.data} ->> 'objectKey' is null`,
+    })
+    .returning({ id: externalObjects.id });
+  if (won) return { externalObjectId: won.id, created: true, sha256 };
 
-    await db
-      .update(externalObjects)
-      .set({
-        displayTitle: stored.originalFilename ?? sha256,
-        data: {
-          objectKey: stored.objectKey,
-          contentType: stored.contentType,
-          byteSize: stored.byteSize,
-          sha256: stored.sha256,
-          storageProvider: stored.provider,
-        },
-        updatedAt: new Date(),
-      })
-      .where(eq(externalObjects.id, claim.id));
-
-    return { externalObjectId: claim.id, created: true, sha256 };
-  } catch (err) {
-    // The claim row never gained real content -- remove it rather than leave
-    // a permanent, data-less row squatting on this (company, sha256) identity
-    // that no future upload of the same bytes could ever claim again.
-    await db.delete(externalObjects).where(eq(externalObjects.id, claim.id)).catch(() => {});
-    throw err;
-  }
+  const winner = await findStoredEvidenceObject(db, input.companyId, sha256);
+  await storage.deleteObject(input.companyId, stored.objectKey).catch(() => {});
+  // The winner's row was reclaimed in between; the identity is free again.
+  if (!winner) throw conflict("Evidence upload identity is being claimed concurrently -- retry");
+  return { externalObjectId: winner.id, created: false, sha256 };
 }

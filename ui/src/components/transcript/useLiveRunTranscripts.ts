@@ -6,6 +6,7 @@ import { instanceSettingsApi } from "../../api/instanceSettings";
 import { heartbeatsApi } from "../../api/heartbeats";
 import { buildTranscript, getUIAdapter, onAdapterChange, type RunLogChunk, type TranscriptEntry } from "../../adapters";
 import { queryKeys } from "../../lib/queryKeys";
+import { resolveCensorUsernameInLogs } from "../../lib/censor-settings";
 import { buildSameOriginWebSocketUrl } from "../../lib/websocket-url";
 import {
   mergeRunLogChunks,
@@ -477,7 +478,7 @@ export function useLiveRunTranscripts({
 
   const transcriptByRun = useMemo(() => {
     const next = new Map<string, TranscriptEntry[]>();
-    const censorUsernameInLogs = generalSettings?.censorUsernameInLogs === true;
+    const censorUsernameInLogs = resolveCensorUsernameInLogs(generalSettings);
     const cache = transcriptCacheRef.current;
     const currentRunIds = new Set<string>();
     for (const run of normalizedRuns) {

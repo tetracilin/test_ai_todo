@@ -21,6 +21,7 @@ import {
 } from "../components/InteractionGovernancePanel";
 import { CompanyPatternIcon } from "../components/CompanyPatternIcon";
 import { CompanyEstimatorSettings } from "../components/CompanyEstimatorSettings";
+import { CompanyProcessMetrics } from "../components/CompanyProcessMetrics";
 import {
   Field,
   ToggleField,
@@ -428,6 +429,8 @@ export function CompanySettings() {
           )}
         </div>
       </div>
+
+      {selectedCompanyId ? <CompanyProcessMetrics companyId={selectedCompanyId} /> : null}
 
       {selectedCompanyId ? <CompanyEstimatorSettings companyId={selectedCompanyId} /> : null}
 

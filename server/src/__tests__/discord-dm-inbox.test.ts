@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { activityLog, companies, createDb, discordDmInboundMessages, discordUserLinks, type Db } from "@paperclipai/db";
 import {
+  DM_CAPTION_LOOKBACK_MS,
   DM_CLAIM_STALE_MS,
   DM_MAX_ATTEMPTS,
   DM_REPLAY_LOOKBACK_MS,
@@ -61,7 +62,7 @@ describeEmbeddedPostgres("discord DM inbound ledger (F-DM-3)", () => {
     const input = message(await linkedUser(), now);
 
     const [first, second] = await Promise.all([inbox.claim(input, now), inbox.claim(input, now)]);
-    await inbox.succeed(input.discordMessageId, now);
+    await inbox.succeed(input.discordMessageId, { attempt: 1, now });
     const replayed = await inbox.claim(input, new Date(now.getTime() + DM_CLAIM_STALE_MS * 10));
 
     expect([first.claimed, second.claimed].sort()).toEqual([false, true]);
@@ -73,11 +74,11 @@ describeEmbeddedPostgres("discord DM inbound ledger (F-DM-3)", () => {
     const input = message(await linkedUser(), now);
 
     await inbox.claim(input, now);
-    await inbox.fail(input.discordMessageId, "processing_failed", now);
+    await inbox.fail(input.discordMessageId, "processing_failed", { attempt: 1, now });
     const retry = await inbox.claim(input, new Date(now.getTime() + 1_000));
-    await inbox.succeed(input.discordMessageId, now);
+    await inbox.succeed(input.discordMessageId, { attempt: 2, now });
 
-    expect(retry).toEqual({ claimed: true });
+    expect(retry).toEqual({ claimed: true, attempt: 2 });
     const [row] = await db.select().from(discordDmInboundMessages).where(eq(discordDmInboundMessages.discordMessageId, input.discordMessageId));
     expect(row).toMatchObject({ status: "succeeded", attempts: 2, errorCode: null });
   });
@@ -89,7 +90,51 @@ describeEmbeddedPostgres("discord DM inbound ledger (F-DM-3)", () => {
     await inbox.claim(input, now);
 
     expect(await inbox.claim(input, new Date(now.getTime() + DM_CLAIM_STALE_MS - 1_000))).toEqual({ claimed: false });
-    expect(await inbox.claim(input, new Date(now.getTime() + DM_CLAIM_STALE_MS + 1_000))).toEqual({ claimed: true });
+    expect(await inbox.claim(input, new Date(now.getTime() + DM_CLAIM_STALE_MS + 1_000))).toEqual({ claimed: true, attempt: 2 });
+  });
+
+  it("keeps a slow attempt's claim while it renews, and lets an expired attempt change nothing", async () => {
+    const inbox = discordDmInbox(db);
+    const input = message(await linkedUser(), now);
+    const at = (ms: number) => new Date(now.getTime() + ms);
+    await inbox.claim(input, now);
+
+    expect(await inbox.renew(input.discordMessageId, { attempt: 1, now: at(DM_CLAIM_STALE_MS - 1_000) })).toBe(true);
+    expect(await inbox.claim(input, at(DM_CLAIM_STALE_MS + 1_000))).toEqual({ claimed: false });
+
+    expect(await inbox.claim(input, at(DM_CLAIM_STALE_MS * 3))).toEqual({ claimed: true, attempt: 2 });
+    expect(await inbox.renew(input.discordMessageId, { attempt: 1 })).toBe(false);
+    expect(await inbox.succeed(input.discordMessageId, { attempt: 1 })).toBe(false);
+    expect(await inbox.fail(input.discordMessageId, "processing_failed", { attempt: 1 })).toBe(false);
+    expect(await inbox.release(input.discordMessageId, "evidence_storage_unavailable", { attempt: 1 })).toBe(false);
+    expect(await inbox.succeed(input.discordMessageId, { attempt: 2 })).toBe(true);
+  });
+
+  it("keeps a message replayable through any number of storage outages", async () => {
+    const inbox = discordDmInbox(db);
+    const user = await linkedUser();
+    const photo = message(user, new Date(now.getTime() - 60 * 60 * 1000));
+    for (let round = 0; round < DM_MAX_ATTEMPTS * 3; round += 1) {
+      expect(await inbox.claim(photo, now)).toEqual({ claimed: true, attempt: 1 });
+      await inbox.release(photo.discordMessageId, "evidence_storage_unavailable", { attempt: 1, now });
+    }
+
+    expect(await cursorFor(user.discordUserId)).toBe(discordSnowflakeAt(photo.messageCreatedAt.getTime() - DM_CAPTION_LOOKBACK_MS));
+    expect((await inbox.claim(photo, now)).claimed).toBe(true);
+  });
+
+  it("settles a used caption whether or not it was seen before, so it is never answered by itself", async () => {
+    const inbox = discordDmInbox(db);
+    const user = await linkedUser();
+    const unseen = message(user, now);
+    const failed = message(user, now);
+    await inbox.claim(failed, now);
+    await inbox.fail(failed.discordMessageId, "processing_failed", { attempt: 1, now });
+
+    for (const caption of [unseen, failed]) {
+      await inbox.settleCaption(caption);
+      expect(await inbox.claim(caption, now)).toEqual({ claimed: false });
+    }
   });
 
   it("gives up on a message that keeps failing, so it cannot stall the replay", async () => {
@@ -97,8 +142,8 @@ describeEmbeddedPostgres("discord DM inbound ledger (F-DM-3)", () => {
     const user = await linkedUser();
     const poison = message(user, new Date(now.getTime() - 60 * 60 * 1000));
     for (let attempt = 1; attempt <= DM_MAX_ATTEMPTS; attempt += 1) {
-      expect(await inbox.claim(poison, now)).toEqual({ claimed: true });
-      await inbox.fail(poison.discordMessageId, "processing_failed", now);
+      expect(await inbox.claim(poison, now)).toEqual({ claimed: true, attempt });
+      await inbox.fail(poison.discordMessageId, "processing_failed", { attempt, now });
     }
 
     expect(await inbox.claim(poison, now)).toEqual({ claimed: false });
@@ -125,23 +170,23 @@ describeEmbeddedPostgres("discord DM inbound ledger (F-DM-3)", () => {
     const newer = message(user, new Date(now.getTime() - 60 * 60 * 1000));
     for (const input of [older, newer]) {
       await inbox.claim(input, now);
-      await inbox.succeed(input.discordMessageId, now);
+      await inbox.succeed(input.discordMessageId, { attempt: 1, now });
     }
 
     expect(await cursorFor(user.discordUserId)).toBe(discordSnowflakeAt(newer.messageCreatedAt.getTime() - DM_REPLAY_LOOKBACK_MS));
   });
 
-  it("starts the replay at the oldest failed message, even behind later successes", async () => {
+  it("starts the replay just before the oldest failed message, where its caption may be, even behind later successes", async () => {
     const inbox = discordDmInbox(db);
     const user = await linkedUser();
     const failed = message(user, new Date(now.getTime() - 5 * 60 * 60 * 1000));
     const later = message(user, new Date(now.getTime() - 60 * 60 * 1000));
     await inbox.claim(failed, now);
-    await inbox.fail(failed.discordMessageId, "processing_failed", now);
+    await inbox.fail(failed.discordMessageId, "processing_failed", { attempt: 1, now });
     await inbox.claim(later, now);
-    await inbox.succeed(later.discordMessageId, now);
+    await inbox.succeed(later.discordMessageId, { attempt: 1, now });
 
-    expect(await cursorFor(user.discordUserId)).toBe(discordSnowflakeAt(failed.messageCreatedAt.getTime() - 1));
+    expect(await cursorFor(user.discordUserId)).toBe(discordSnowflakeAt(failed.messageCreatedAt.getTime() - DM_CAPTION_LOOKBACK_MS));
   });
 
   it("returns no cursor for an unlinked account", async () => {

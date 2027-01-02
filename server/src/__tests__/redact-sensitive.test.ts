@@ -26,6 +26,7 @@ describe("redactSensitive", () => {
       api_key: "e",
       authorization: "Bearer f",
       signUpCode: "g",
+      otp: "h",
     }) as Record<string, string>;
 
     for (const value of Object.values(out)) {

@@ -645,6 +645,11 @@ export async function startServer(): Promise<StartedServer> {
       },
       "Authenticated mode auth origin configuration",
     );
+    if (config.authEmailProof) {
+      const { endUnprovedAccess } = await import("./auth/unproved-access.js");
+      const ended = await endUnprovedAccess(db as any, config.authEmailProof.since);
+      if (ended.sessions + ended.keys > 0) logger.warn(ended, "Ended the access of accounts without a proved email address");
+    }
     const auth = createBetterAuthInstance(db as any, config, effectiveTrustedOrigins);
     betterAuthHandler = createBetterAuthHandler(auth);
     resolveSession = (req) => resolveBetterAuthSession(auth, req);

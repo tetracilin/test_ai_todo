@@ -29,6 +29,7 @@ import {
   resolveDefaultStorageDir,
   resolveHomeAwarePath,
 } from "./home-paths.js";
+import { readEmailProof, type MailSettings } from "./auth/email-proof-settings.js";
 import { readSignUpCode } from "./auth/secret-file.js";
 import { parseSignUpEmailDomains } from "./auth/sign-up-email-domains.js";
 
@@ -75,6 +76,7 @@ export interface Config {
   authDisableSignUp: boolean;
   authSignUpEmailDomains: string[];
   authSignUpCode: string | undefined;
+  authEmailProof: { since: Date; mail: MailSettings } | undefined;
   databaseMode: DatabaseMode;
   databaseUrl: string | undefined;
   databaseMigrationUrl: string | undefined;
@@ -271,6 +273,7 @@ export function loadConfig(): Config {
       : (fileConfig?.auth?.disableSignUp ?? false);
   const authSignUpEmailDomains = parseSignUpEmailDomains(process.env.PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS);
   const authSignUpCode = readSignUpCode(process.env.PAPERCLIP_AUTH_SIGN_UP_CODE_FILE);
+  const authEmailProof = readEmailProof(process.env, authSignUpCode);
   const allowedHostnamesFromEnvRaw = process.env.PAPERCLIP_ALLOWED_HOSTNAMES;
   const allowedHostnamesFromEnv = allowedHostnamesFromEnvRaw
     ? allowedHostnamesFromEnvRaw
@@ -371,6 +374,7 @@ export function loadConfig(): Config {
     authDisableSignUp,
     authSignUpEmailDomains,
     authSignUpCode,
+    authEmailProof,
     databaseMode: fileDatabaseMode,
     databaseUrl: process.env.DATABASE_URL ?? fileDbUrl,
     databaseMigrationUrl: process.env.DATABASE_MIGRATION_URL,

@@ -53,16 +53,24 @@ When an engineer uses Discord's **Forward** on a job order, the forwarding DM ha
 - The dossier is seeded with all five sections. The first line of the Job order section is the chat correlation line.
 - A re-forward of the same original message returns the existing card (`issue_create_idempotency_keys`, kept 7 days).
 
-An engineer can also type a job order: the capture phrase, then `:` or a new line, then the text (`việc mới: thay tủ điện tầng 3`). Attachment bytes are still not stored. Their names are listed on the card until F-CAP-1.
+An engineer can also type a job order: the capture phrase, then `:` or a new line, then the text (`việc mới: thay tủ điện tầng 3`). Files sent with a job order are not stored; only their names are listed on the Issue.
+
+## Photo capture (F-CAP-1)
+
+A DM with files that is not a forward is a capture: the server stores the files and links them as evidence to one of the engineer's open Issues. The bridge sends the Discord CDN URL of each file and never downloads the bytes itself. Its own job is pairing (`DmPairing`), because a photo and its caption are often two messages:
+
+- A files-only DM waits up to 20 seconds for text, which then travels with it as `caption`. The server answers `captionUsed: false` when that text was a job order or another verb, and the bridge sends it again as a message of its own.
+- Text goes to the server at once. When the answer carries `holdReplyForCaption`, the bridge holds the reply for 20 seconds and drops it if files arrive.
+- One engineer's messages are handled strictly one after another. Engineers never wait for each other.
 
 ## Replay after downtime (F-DM-3)
 
-Discord's DM history is the durable copy of every DM, so the bridge keeps no local state and needs no volume. The server keeps a ledger keyed on the Discord message id (`discord_dm_inbound_messages`, no message content). It answers each id once. A failed attempt releases the id, so the next replay processes it instead of dropping it as a duplicate. An id that fails five times is left alone, so one bad message cannot stall the replay.
+Discord's DM history is the durable copy of every DM, so the bridge keeps no local state and needs no volume. The server keeps a ledger keyed on the Discord message id (`discord_dm_inbound_messages`, no message content). It answers each id once. A failed attempt releases the id, so the next replay processes it instead of dropping it as a duplicate. An id that fails five times is left alone, so one bad message cannot stall the replay. An evidence store that is down does not count as a failure of the message.
 
 A sweep runs at startup, after the gateway reconnects with a fresh session (a resumed session replays events itself), and every five minutes while Paperclip is unreachable. A sweep does three things:
 
 1. It reads `GET /api/integrations/discord/dm/replay-cursors`: one cursor per linked engineer, plus the two status messages rendered from the WP-0 phrase table.
-2. It re-reads each engineer's DMs after the cursor, oldest first, and resubmits them with `replay: true`. Replays are not rate limited, and messages already answered come back as `duplicate` and get no reply.
+2. It re-reads each engineer's DMs after the cursor, oldest first, and resubmits them with `replay: true`. Replays are not rate limited, and messages already answered come back as `duplicate` and get no reply. A photo gets the text next to it as its caption, by the original timestamps. A message that the live flow still has in hand is skipped.
 3. It tells each engineer who had messages replayed (`agent_recovered`, with the count), and reports the window to `POST /api/integrations/discord/dm/downtime`. The server logs that window as a `discord.dm_downtime` activity in each pilot company, so the band call can discount it.
 
 While Paperclip is down for more than 15 minutes, each engineer who sent a DM gets one `agent_downtime` notice. The bridge caches that text from the last successful sweep, because it cannot ask the server that is down. Replay reaches back at most 24 hours, and never before the account was linked.

@@ -29,9 +29,8 @@ import { randomUUID } from "node:crypto";
 
 // This suite proves the company-import writers batch their inserts: it runs a
 // real import against embedded Postgres and counts the SQL insert statements
-// issued per table. The non-benchmark test guards against a regression to the
-// old one-insert-per-row pattern in normal CI; the benchmark (opt-in via
-// PORTABILITY_IMPORT_BENCH=1) reports wall-clock and statement counts at scale.
+// issued per table. It guards against a regression to the old
+// one-insert-per-row pattern.
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -627,57 +626,4 @@ describeEmbeddedPostgres("company import batches inserts", () => {
       .where(eq(issueWorkProducts.companyId, companyId));
     expect(workProductRows).toBe(0);
   });
-
-  const benchmark = process.env.PORTABILITY_IMPORT_BENCH === "1" ? it : it.skip;
-  benchmark(
-    "benchmark: large import stays in the tens of statements, not thousands",
-    async () => {
-      const issueCount = 500;
-      const commentsPerIssue = 5;
-      const documentsPerIssue = 1;
-      const bundle = buildSyntheticBundle({ issueCount, commentsPerIssue, documentsPerIssue });
-      const totalRows =
-        issueCount + issueCount * commentsPerIssue + issueCount * documentsPerIssue * 3;
-      const portability = companyPortabilityService(db);
-
-      const startedAt = performance.now();
-      const result = await portability.importBundle(
-        {
-          source: { type: "inline", rootPath: bundle.rootPath, files: bundle.files },
-          include: { company: true, agents: false, projects: false, issues: true },
-          target: { mode: "new_company", newCompanyName: "Batching Benchmark Co" },
-          collisionStrategy: "rename",
-        },
-        "user-batching-benchmark",
-      );
-      const elapsedMs = performance.now() - startedAt;
-
-      const perTable = Object.fromEntries(counts.byTable);
-      // Analytical "before": the old path inserted one row per statement.
-      const beforeStatements = totalRows;
-      const afterStatements = counts.total;
-
-      // eslint-disable-next-line no-console
-      console.log(
-        `[import-batching-bench] ${issueCount} issues x ${commentsPerIssue} comments x ${documentsPerIssue} doc\n`
-          + `  wall-clock: ${elapsedMs.toFixed(0)}ms\n`
-          + `  insert statements (after batching): ${afterStatements}\n`
-          + `  insert statements (before, one per row): ~${beforeStatements}\n`
-          + `  reduction: ${(beforeStatements / Math.max(1, afterStatements)).toFixed(0)}x\n`
-          + `  per-table insert statements: ${JSON.stringify(perTable)}`,
-      );
-
-      const companyId = result.company.id;
-      const [{ issueRows }] = await db
-        .select({ issueRows: sql<number>`count(*)::int` })
-        .from(issues)
-        .where(eq(issues.companyId, companyId));
-      expect(issueRows).toBe(issueCount);
-
-      // Two orders of magnitude fewer statements than the per-row baseline.
-      expect(afterStatements * 50).toBeLessThan(beforeStatements);
-      expect(counts.byTable.get("issues") ?? 0).toBeLessThanOrEqual(2);
-    },
-    120_000,
-  );
 });

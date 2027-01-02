@@ -12,7 +12,10 @@ import {
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
+import { emailProofPlugin } from "./email-proof.js";
+import { createMailer } from "./mail.js";
 import { buildSignUpProtection } from "./sign-up-code.js";
+import { revokeBoardApiKeysOfUser } from "./unproved-access.js";
 import {
   workspaceLoginHandoffPlugin,
   type WorkspaceHandoffExpectedIdentity,
@@ -238,12 +241,21 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     }),
     session: buildBetterAuthSessionOptions(),
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
-    // Registered only for a managed workspace instance: the plugin is what makes
-    // `Open workspace` password-independent, and a control-plane instance that
-    // was never handed a workspace key must not expose the exchange at all.
-    ...(resolveWorkspaceHandoffIdentity(config)
-      ? {
-          plugins: [
+    plugins: [
+      ...(config.authEmailProof
+        ? [
+            emailProofPlugin({
+              since: config.authEmailProof.since,
+              sendMail: createMailer(config.authEmailProof.mail),
+              revokeKeys: (userId) => revokeBoardApiKeysOfUser(db, userId),
+            }),
+          ]
+        : []),
+      // Registered only for a managed workspace instance: the plugin is what makes
+      // `Open workspace` password-independent, and a control-plane instance that
+      // was never handed a workspace key must not expose the exchange at all.
+      ...(resolveWorkspaceHandoffIdentity(config)
+        ? [
             workspaceLoginHandoffPlugin({
               db,
               // Re-resolved per exchange so a hot restart cannot keep validating
@@ -257,9 +269,9 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
                   origin: null,
                 },
             }),
-          ],
-        }
-      : {}),
+          ]
+        : []),
+    ],
   };
 
   if (!baseUrl) {
