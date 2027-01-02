@@ -18,6 +18,7 @@ import { evidenceProvenanceService } from "../services/evidence-provenance.js";
 import { formatEvidenceLine, issueDossierService, parseEvidenceLine } from "../services/issue-dossier.js";
 import { countEvidenceForIssue } from "../services/issue-evidence-links.js";
 import { issueService } from "../services/issues.js";
+import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 import type { StructuringCallResult, StructuringClient, StructuringRequest } from "../services/wp0-structuring.js";
 import type { StorageService } from "../storage/types.js";
 import {
@@ -457,6 +458,10 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1, F-CAP-2)", () 
     const cabinet = await who.openCard("Thay tủ điện tầng 3");
     const fetchMedia = mediaServer({ [`${CDN}/IMG_2041.jpg`]: JPEG("dossier") });
     const message = await claimed(who);
+    const announced: string[] = [];
+    const unsubscribe = subscribeCompanyLiveEvents(who.companyId, (event) => {
+      if (event.type === "activity.logged") announced.push(String(event.payload.action));
+    });
     await db.execute(sql`alter table document_revisions rename to document_revisions_gone`);
     try {
       await expect(discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(answer(cabinet.identifier)), fetchMedia }).capture(photo(who, message))).rejects.toThrow();
@@ -465,11 +470,14 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1, F-CAP-2)", () 
     }
     expect(await links(cabinet.id)).toHaveLength(0);
     expect(await ledgerStatus(message.discordMessageId)).toBe("processing");
+    expect(announced).toEqual([]);
 
     await discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(answer(cabinet.identifier)), fetchMedia }).capture(photo(who, message));
     expect(await links(cabinet.id)).toHaveLength(1);
     expect((await evidenceLog(cabinet.id)).split("\n").filter((line) => line.includes("IMG_2041.jpg"))).toHaveLength(1);
     expect(await ledgerStatus(message.discordMessageId)).toBe("succeeded");
+    expect(announced).toEqual(["issue.evidence_linked", "discord.capture_filed"]);
+    unsubscribe();
   });
 
   it("still files the photo, and keeps the caption, on an Issue whose dossier cannot be parsed", async () => {

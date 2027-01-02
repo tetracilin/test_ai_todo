@@ -228,6 +228,70 @@ describe("DmRecovery (F-DM-3)", () => {
     expect(paperclip.sendDirectMessage.mock.calls[0]![0]).toMatchObject({ messageId: "101", replay: true, caption: { messageId: "102" } });
   });
 
+  it("gives a replayed photo the caption sent before it, without answering that text first", async () => {
+    const { world, recovery, dm, paperclip } = fakeWorld();
+    dm("101", "u1", T0);
+    asPhoto(dm("102", "u1", T0 + 5_000));
+    dm("103", "u1", T0 + 60_000);
+    world.advance(10 * 60_000);
+
+    await recovery.sweep("bridge_restarted");
+
+    const requests = paperclip.sendDirectMessage.mock.calls as any[];
+    expect(requests.map(([request]) => request.messageId)).toEqual(["102", "101", "103"]);
+    expect(requests[0]![0]).toMatchObject({ caption: { messageId: "101" } });
+  });
+
+  it("pairs a photo and a caption that sit on two history pages", async () => {
+    const { world, recovery, dm, paperclip } = fakeWorld();
+    for (let id = 101; id < 200; id += 1) dm(String(id), "u1", T0 - 60 * 60_000);
+    asPhoto(dm("200", "u1", T0));
+    dm("201", "u1", T0 + 5_000);
+    world.advance(10 * 60_000);
+
+    await recovery.sweep("bridge_restarted");
+
+    const request = (paperclip.sendDirectMessage.mock.calls as any[]).map(([sent]) => sent).find((sent) => sent.messageId === "200");
+    expect(request).toMatchObject({ caption: { messageId: "201" } });
+  });
+
+  it("leaves a photo for the next sweep when the page after it could not be read", async () => {
+    const { recovery, dm, paperclip, client } = fakeWorld();
+    const history = Array.from({ length: 100 }, (_, index) => dm(String(101 + index)));
+    asPhoto(history[99]);
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Map(history.map((message) => [message.id, message])))
+      .mockRejectedValueOnce(new Error("discord is down"));
+    client.users.createDM.mockResolvedValueOnce({ messages: { fetch }, send: vi.fn() });
+
+    await recovery.sweep("bridge_restarted");
+
+    const ids = (paperclip.sendDirectMessage.mock.calls as any[]).map(([request]) => request.messageId);
+    expect(ids).toHaveLength(99);
+    expect(ids).not.toContain("200");
+  });
+
+  it("does not take a text the live flow is holding as the caption of an older photo", async () => {
+    const { recovery, dm, paperclip } = fakeWorld();
+    asPhoto(dm("101"));
+    const text = dm("102");
+    let answerText!: () => void;
+    paperclip.sendDirectMessage.mockImplementationOnce(() => new Promise((resolve) => {
+      answerText = () => resolve({ linked: true, companyId: "c1", duplicate: false, reply: "answer 102", attachments: [] });
+    }));
+    const live = recovery.handleLive(text);
+    await vi.waitFor(() => expect(paperclip.sendDirectMessage).toHaveBeenCalledTimes(1));
+
+    await recovery.sweep("gateway_disconnected");
+    answerText();
+    await live;
+
+    const photo = (paperclip.sendDirectMessage.mock.calls as any[])[1]![0];
+    expect(photo.messageId).toBe("101");
+    expect(photo.caption).toBeUndefined();
+    recovery.stop();
+  });
+
   it("keeps retrying for a live message that failed while a sweep was succeeding", async () => {
     const { recovery, dm, paperclip } = fakeWorld();
     let finishPlan!: () => void;

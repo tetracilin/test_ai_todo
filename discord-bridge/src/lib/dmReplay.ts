@@ -35,6 +35,20 @@ interface Outage {
 }
 
 /**
+ * The order to replay in: as sent, except that a text used as the caption of a
+ * photo after it comes right behind that photo. Sent first, it would get an
+ * answer of its own ("not understood") before the photo could use it up.
+ */
+function photosBeforeTheirCaptions(sent: readonly Message[], captions: ReadonlyMap<string, Message>): Message[] {
+  const captionIds = new Set([...captions.values()].map((caption) => caption.id));
+  return sent.flatMap((message) => {
+    const caption = captions.get(message.id);
+    if (caption) return [message, caption];
+    return captionIds.has(message.id) ? [] : [message];
+  });
+}
+
+/**
  * F-DM-3 inbound persistence and replay. Discord's DM history is the durable
  * copy of every message, so nothing is lost while Paperclip, the gateway, or
  * this process is down: a sweep re-reads each linked engineer's DMs after the
@@ -210,35 +224,42 @@ export class DmRecovery {
       console.error("discord_dm_replay_channel_failed");
       return result;
     }
+    // The whole history first: a photo and its caption may sit on two pages.
+    const sent: Message[] = [];
     let after = afterMessageId;
-    for (let page = 0; page < REPLAY_MAX_PAGES; page += 1) {
+    let complete = false;
+    for (let page = 0; page < REPLAY_MAX_PAGES && !complete; page += 1) {
       let batch: Message[];
       try {
         batch = [...(await channel.messages.fetch({ after, limit: REPLAY_PAGE_SIZE })).values()];
       } catch {
         console.error("discord_dm_replay_fetch_failed");
-        return result;
+        break;
       }
       // Discord returns a page newest-first; answer in the order it was sent.
       batch.sort((left, right) => (BigInt(left.id) < BigInt(right.id) ? -1 : 1));
-      const sent = batch.filter((message) => message.author.id === discordUserId);
-      const captions = pairReplayedCaptions(sent, this.ctx.pairingWindowMs);
-      for (const message of sent) {
-        // The live flow has this one in hand, perhaps waiting for its caption.
-        if (this.pairing.isLive(message.id)) continue;
-        const caption = captions.get(message.id);
-        const outcome = await handleDirectMessage(this.ctx, message, { replay: true, ...(caption ? { caption } : {}) });
-        if (outcome === "unavailable") {
-          result.unavailable = true;
-          return result;
-        }
-        if (outcome === "answered") {
-          result.answered += 1;
-          result.oldestAt = Math.min(result.oldestAt ?? message.createdTimestamp, message.createdTimestamp);
-        }
+      sent.push(...batch.filter((message) => message.author.id === discordUserId));
+      complete = batch.length < REPLAY_PAGE_SIZE;
+      if (!complete) after = batch[batch.length - 1]!.id;
+    }
+    // What follows the last message is unknown, and it may be its caption: leave it to the next sweep.
+    if (!complete) sent.pop();
+
+    const isLive = (messageId: string) => this.pairing.isLive(messageId);
+    const captions = pairReplayedCaptions(sent, this.ctx.pairingWindowMs, isLive);
+    for (const message of photosBeforeTheirCaptions(sent, captions)) {
+      // The live flow has this one in hand, perhaps waiting for its caption.
+      if (isLive(message.id)) continue;
+      const caption = captions.get(message.id);
+      const outcome = await handleDirectMessage(this.ctx, message, { replay: true, ...(caption && !isLive(caption.id) ? { caption } : {}) });
+      if (outcome === "unavailable") {
+        result.unavailable = true;
+        return result;
       }
-      if (batch.length < REPLAY_PAGE_SIZE) break;
-      after = batch[batch.length - 1]!.id;
+      if (outcome === "answered") {
+        result.answered += 1;
+        result.oldestAt = Math.min(result.oldestAt ?? message.createdTimestamp, message.createdTimestamp);
+      }
     }
     return result;
   }

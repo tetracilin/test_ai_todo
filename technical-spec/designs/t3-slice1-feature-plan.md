@@ -620,7 +620,7 @@ work package binds a second transport to the same pipeline (TODOS.md).
 | F-DM-2 | Discord DM surface (intent, handler, auth gate, media) | G-2, F-VERB-0 | human: 1w / CC: 4h — ✅ shipped; media is metadata-gated only, byte fetch moved to F-CAP-1 |
 | F-DM-3 | Inbound persistence + replay across agent downtime | F-DM-2 | human: 2d / CC: 2h — ✅ shipped; Discord DM history is the durable store, content fingerprint for resent photos left to F-CAP-1 |
 | F-CAP-1 | Capture pipeline — one bounded LLM call | F-DM-2, F-007-1, F-002-1 | human: 1w / CC: 4h — ✅ shipped; the server makes the call, the bridge only pairs messages; this is the first `source=bot` producer |
-| F-CAP-2 | Capture fallback → unstructured triage capture | F-CAP-1 | human: 1d / CC: 1h — ✅ shipped; one re-prompt, then the engineer's triage card |
+| F-CAP-2 | Capture fallback → unstructured triage capture | F-CAP-1 | human: 1d / CC: 1h — ✅ shipped; one re-prompt, then the engineer's triage Issue |
 | F-CAP-3 | Server-side write-target validation | F-CAP-1, F-003-1 | human: 1d / CC: 1h |
 | F-CAP-4 | Vietnamese eval suite (≥90% card matching) | F-CAP-1 | human: 3d / CC: 2h |
 | F-CAP-5 | Wrong-card correction reply | F-CAP-1 | human: 1d / CC: 45m |

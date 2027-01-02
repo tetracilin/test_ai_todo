@@ -5,7 +5,7 @@ import { isAllowedContentType, normalizeUploadAttachmentContentType } from "../a
 import { HttpError } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import type { StorageService } from "../storage/types.js";
-import { logActivity } from "./activity-log.js";
+import { logActivity, publishActivity, type ActivityPublication } from "./activity-log.js";
 import { ensureTriageLabelId } from "./discord-intake.js";
 import { sniffAndValidateContentType, uploadMinioEvidenceFile } from "./evidence-provider-minio.js";
 import { issueDossierService } from "./issue-dossier.js";
@@ -239,7 +239,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
    * it stays open. The lock makes find-then-create one step, so photos filed at
    * the same moment share one Issue.
    */
-  async function triageCard(tx: Db, companyId: string, userId: string): Promise<CaptureCard> {
+  async function triageCard(tx: Db, companyId: string, userId: string, publications: ActivityPublication[]): Promise<CaptureCard> {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`discord-capture-triage:${companyId}:${userId}`}, 0))`);
     const [existing] = await tx.select({ id: issues.id, identifier: issues.identifier, title: issues.title })
       .from(issues)
@@ -273,7 +273,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       entityType: "issue",
       entityId: created.id,
       details: { title: created.title, identifier: created.identifier, source: "discord_capture", triage: true },
-    });
+    }, publications);
     return { id: created.id, identifier: created.identifier, title: created.title };
   }
 
@@ -332,12 +332,14 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     structured: { evidenceType: CaptureEvidenceType; gloss: string } | null,
     outcome: Record<string, unknown>,
   ): Promise<CaptureCard> {
-    return db.transaction(async (rawTx) => {
+    // Announced only after the commit: a rolled-back filing must not reach live subscribers or plugins.
+    const publications: ActivityPublication[] = [];
+    const filed = await db.transaction(async (rawTx) => {
       const tx = rawTx as unknown as Db;
       // First, because it also locks the message: of two attempts, one files.
       if (!await input.claim.settle(tx)) throw new CaptureSupersededError();
 
-      const card = target ?? await triageCard(tx, input.companyId, input.userId);
+      const card = target ?? await triageCard(tx, input.companyId, input.userId, publications);
       if (target) {
         // The model took seconds to answer; the Issue may be someone else's by now.
         const [own] = await tx.select({ id: issues.id }).from(issues)
@@ -366,7 +368,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
               discordMessageId: input.discordMessageId,
               evidenceType: structured?.evidenceType ?? null,
             },
-          });
+          }, publications);
         });
         // A re-sent photo that is already on this Issue is the same filing act: no second line.
         if (!created) continue;
@@ -402,9 +404,11 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
           gloss: structured?.gloss ?? null,
           ...outcome,
         },
-      });
+      }, publications);
       return { id: card.id, identifier: card.identifier, title: card.title };
     });
+    for (const publication of publications) publishActivity(publication);
+    return filed;
   }
 
   async function run(input: CaptureInput): Promise<CaptureResult> {

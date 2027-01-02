@@ -116,9 +116,14 @@ export const DM_PAIRING_WINDOW_MS = 20_000;
  * The captions of replayed history, by photo message id. The pairing window is
  * long over when a photo is replayed, but the timestamps still tell which text
  * belongs to it: the one sent right after it, else the one right before. Each
- * text is the caption of one photo at most.
+ * text is the caption of one photo at most, and never one that `isTaken` (the
+ * live flow may be about to use it for another photo).
  */
-export function pairReplayedCaptions(messages: readonly Message[], windowMs = DM_PAIRING_WINDOW_MS): Map<string, Message> {
+export function pairReplayedCaptions(
+  messages: readonly Message[],
+  windowMs = DM_PAIRING_WINDOW_MS,
+  isTaken: (messageId: string) => boolean = () => false,
+): Map<string, Message> {
   const captions = new Map<string, Message>();
   const used = new Set<string>();
   messages.forEach((message, index) => {
@@ -126,6 +131,7 @@ export function pairReplayedCaptions(messages: readonly Message[], windowMs = DM
     const caption = [messages[index + 1], messages[index - 1]].find((candidate) => candidate
       && isTextOnly(candidate)
       && !used.has(candidate.id)
+      && !isTaken(candidate.id)
       && Math.abs(candidate.createdTimestamp - message.createdTimestamp) <= windowMs);
     if (!caption) return;
     used.add(caption.id);
