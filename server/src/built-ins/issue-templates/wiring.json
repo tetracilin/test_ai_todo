@@ -1,0 +1,11 @@
+{
+  "key": "wiring",
+  "version": 1,
+  "title": "Đi dây",
+  "description": "Dùng khi đi dây cho thiết bị và cần ghi lại hình ảnh hoặc video sau khi đi dây.",
+  "approver": "pm",
+  "requirements": [
+    {"key": "wiring_media", "label": "Ảnh hoặc video đi dây", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "wiring_test_report", "label": "Biên bản kiểm tra đi dây (nếu có)", "minCount": 1, "required": false, "phase": "before_done"}
+  ]
+}

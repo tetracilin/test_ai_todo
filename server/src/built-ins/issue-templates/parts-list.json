@@ -1,0 +1,11 @@
+{
+  "key": "parts-list",
+  "version": 1,
+  "title": "Danh mục vật tư (BOM) theo phiên bản",
+  "description": "Dùng khi phát hành một phiên bản danh mục vật tư (BOM) và cần ghi lại lý do thay đổi.",
+  "approver": null,
+  "requirements": [
+    {"key": "parts_list", "label": "File BOM, tên tệp ghi rõ số phiên bản", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "change_reason", "label": "Lý do thay đổi so với phiên bản trước", "minCount": 1, "required": false, "phase": "before_done"}
+  ]
+}

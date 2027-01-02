@@ -1,0 +1,11 @@
+{
+  "key": "manual",
+  "version": 1,
+  "title": "Viết manual",
+  "description": "Dùng khi viết tài liệu hướng dẫn sử dụng cho thiết bị từ bằng chứng thiết kế đã có.",
+  "approver": null,
+  "requirements": [
+    {"key": "manual_document", "label": "Tài liệu hướng dẫn sử dụng", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "source_evidence", "label": "Bằng chứng nguồn đã dùng để viết (liên kết từng mục)", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

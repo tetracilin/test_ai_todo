@@ -1,0 +1,12 @@
+{
+  "key": "mechanical-design",
+  "version": 1,
+  "title": "Thiết kế cơ khí",
+  "description": "Dùng khi hoàn thiện thiết kế cơ khí và cần BOM, bản vẽ 3D và bản vẽ 2D.",
+  "approver": null,
+  "requirements": [
+    {"key": "mechanical_parts_list", "label": "BOM cơ khí", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "model_3d", "label": "Bản vẽ 3D", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "drawing_2d", "label": "Bản vẽ 2D", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

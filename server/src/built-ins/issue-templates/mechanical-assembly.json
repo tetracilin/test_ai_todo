@@ -1,0 +1,11 @@
+{
+  "key": "mechanical-assembly",
+  "version": 1,
+  "title": "Lắp phần cơ khí",
+  "description": "Dùng khi lắp ráp phần cơ khí của thiết bị và cần ghi lại hình ảnh hoặc video hoàn công.",
+  "approver": "pm",
+  "requirements": [
+    {"key": "assembly_media", "label": "Ảnh hoặc video lắp phần cơ khí", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "assembly_test_report", "label": "Biên bản kiểm tra (nếu có)", "minCount": 1, "required": false, "phase": "before_done"}
+  ]
+}

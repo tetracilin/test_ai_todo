@@ -1,0 +1,11 @@
+{
+  "key": "design-dossier-section",
+  "version": 1,
+  "title": "Mục hồ sơ thiết kế",
+  "description": "Dùng khi hoàn thiện một mục hồ sơ thiết kế và cần dòng Teable của mục đó làm bằng chứng.",
+  "approver": null,
+  "requirements": [
+    {"key": "section_record", "label": "Dòng Teable của mục hồ sơ", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "section_document", "label": "Tài liệu đã xuất (nếu có)", "minCount": 1, "required": false, "phase": "before_done"}
+  ]
+}
