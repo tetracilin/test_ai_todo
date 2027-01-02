@@ -215,6 +215,15 @@ class Handoff(Case):
         self.commit("work", "packages/db/src/migrations/0238_numerous_vermin.sql")
         self.handoff(World({"t_411": {"status": "running"}}, [pull(411, "t3-factory/t_411-x", P411)]))
 
+    def test_a_manual_pull_request_that_came_later_is_a_rival(self):
+        self.commit("work", "packages/db/src/migrations/0238_numerous_vermin.sql")
+        self.book.take("t_411", {"db-schema"}, {}, "declared")
+        cards = {"t_411": {"status": "running"}, "t_abc": {"status": "running"}}
+        self.assertIn("PR #500", self.refused(r.BUSY, self.handoff, World(cards, [pull(500, "fix/by-hand", P403)])))
+        # Another card's pull request is refused at its own hand-off. If both gave way, neither could finish.
+        self.handoff(World(cards, [pull(501, "t3-factory/t_abc-x", P403)]))
+        self.handoff(World(cards, [pull(500, "fix/by-hand", ["pnpm-lock.yaml"])]))
+
     def test_a_migration_made_on_an_old_beta_is_refused(self):
         self.commit("work", "packages/db/src/migrations/0238_numerous_vermin.sql")
         self.merge_403()
@@ -242,6 +251,26 @@ class Cancel(Case):
         for card in ("t_a", "t_b"):
             subprocess.run([sys.executable, r.__file__, "cancel", card], env=env, check=True, capture_output=True)
         self.assertEqual(book.holders(), {"db-schema": "t_a"})
+
+
+class RefreshBase(Case):
+    def test_a_failed_fetch_is_a_failure_also_inside_a_condition(self):
+        # `f || rc=$?` switches `set -e` off inside f, so a cached old beta looked like a fresh one.
+        root = pathlib.Path(self.path).parent
+        git = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root, check=True, capture_output=True)
+        git("init", "-q", "--bare", "-b", "beta", "origin.git")
+        git("clone", "-q", "origin.git", "base")
+        git("-C", "base", "checkout", "-q", "-B", "beta")
+        git("-C", "base", "commit", "-q", "--allow-empty", "-m", "x")
+        git("-C", "base", "push", "-q", "origin", "beta")
+        git("-C", "base", "checkout", "-q", "--detach", "origin/beta")
+        lib = pathlib.Path(__file__).with_name("lib.sh")
+        script = f"set -euo pipefail; . '{lib}'; rc=0; refresh_base || rc=$?; echo rc=$rc"
+        env = {**os.environ, "FACTORY_HOME": str(root), "FACTORY_BASE_DIR": str(root / "base"), "FACTORY_BASE_BRANCH": "beta"}
+        call = lambda: subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True).stdout
+        self.assertIn("rc=0", call())
+        (root / "origin.git").rename(root / "gone.git")
+        self.assertRegex(call(), r"rc=[1-9]")
 
 
 class Board(Case):

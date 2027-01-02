@@ -50,6 +50,32 @@ class Judge(unittest.TestCase):
         self.assertEqual(te.judge(record({T: te.count(1)}), HEAD, ["ui/src/a.tsx", "tests/e2e/a.spec.ts"], set()), ([], ["tests/e2e/a.spec.ts"]))
 
 
+class Runners(unittest.TestCase):
+    """Which command runs a file. Checked against the files of this repository."""
+
+    def setUp(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(SCRIPT.parents[2])
+
+    def test_each_kind(self):
+        for file, runner in (
+            ("server/src/__tests__/health.test.ts", ("vitest", ".")), ("packages/db/src/client.test.ts", ("vitest", ".")),
+            ("packages/adapter-utils/src/new.test.ts", ("vitest", ".")), ("discord-bridge/src/config.test.ts", ("vitest", "discord-bridge")),
+            ("packages/plugins/plugin-workspace-diff/tests/diff-model.spec.ts", ("vitest", "packages/plugins/plugin-workspace-diff")),
+            ("packages/mcp-server/src/new.test.ts", ("vitest", "packages/mcp-server")),
+            ("scripts/__tests__/already-tested.test.mjs", ("node", ".")), ("tests/e2e/hermes-gateway-fixture.test.mjs", ("node", ".")),
+            ("tests/e2e/smoke-lab-routine-classifier.test.mts", ("node", ".")), ("scripts/factory/test_card_sync.py", ("python", ".")),
+        ):
+            self.assertEqual(te.runner_of(file), runner, file)
+
+    def test_a_unit_spec_needs_its_own_record_and_only_browser_specs_are_left_to_ci(self):
+        spec = "packages/plugins/plugin-workspace-diff/tests/diff-model.spec.ts"
+        self.assertEqual(te.judge(record({T: te.count(1)}), HEAD, [spec], set())[0], [f"{spec}: changed by this branch but not run"])
+        self.assertEqual(te.judge(record({spec: te.count(1)}), HEAD, [spec], set()), ([], []))
+        for browser in ("tests/e2e/a.spec.ts", "tests/perf/issue-detail/issue-detail.perf.spec.ts", "tests/storybook-visual/a.spec.ts"):
+            self.assertEqual(te.judge(record({T: te.count(1)}), HEAD, [browser, "ui/src/a.tsx"], set()), ([], [browser]))
+
+
 class Readers(unittest.TestCase):
     def test_vitest(self):
         report = {"testResults": [

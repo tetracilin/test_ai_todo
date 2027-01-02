@@ -98,7 +98,7 @@ cmd_release() {
   exec 8> "$FACTORY_HOME/release.lock"
   flock 8  # one release at a time, so a failed one cannot give back what another just took for the same card
   reservations admit "$1" || return $?
-  refresh_base || rc=$?
+  (refresh_base) || rc=$?  # a subshell, so that `die` in there still gives the reservation back
   [ "$rc" -ne 0 ] || start_card "$1" || rc=$?
   [ "$rc" -eq 0 ] || reservations cancel "$1" >/dev/null
   return "$rc"

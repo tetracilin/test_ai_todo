@@ -87,6 +87,7 @@ refresh_base() {
   [ -d "$BASE_DIR" ] || die "base folder $BASE_DIR is missing"
   [ -z "$(git -C "$BASE_DIR" branch --show-current)" ] || die "$BASE_DIR is on a branch; it must be detached"
   [ -z "$(git -C "$BASE_DIR" status --porcelain --untracked-files=no)" ] || die "$BASE_DIR has local changes"
-  git -C "$BASE_DIR" fetch --quiet origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
+  # Said out loud: inside `refresh_base || ...` bash ignores `set -e`, and the checkout of an old copy succeeds.
+  git -C "$BASE_DIR" fetch --quiet origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" || return 1
   git -C "$BASE_DIR" checkout --quiet --detach "origin/$BASE_BRANCH"
 }

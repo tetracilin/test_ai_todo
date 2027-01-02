@@ -21,8 +21,9 @@ import time
 HOME = pathlib.Path(os.environ.get("FACTORY_HOME", "/root/factory"))
 BASE = "origin/" + os.environ.get("FACTORY_BASE_BRANCH", "beta")
 ALLOWED = "scripts/factory/allowed-test-skips.json"
-TEST = re.compile(r"(\.test\.(ts|tsx|mts|js|mjs|cjs)$)|((^|/)test_[^/]+\.py$)")
-CI_ONLY = re.compile(r"\.spec\.ts$")  # browser tests: they need a running application
+CI_ONLY = re.compile(r"^tests/.*\.spec\.tsx?$")  # browser tests: they need a running application
+# Some packages name their ordinary unit tests .spec.ts.
+TEST = re.compile(r"^(?!tests/.*\.spec\.)(.*\.(test|spec)\.(ts|tsx|mts|js|mjs|cjs)|(.*/)?test_[^/]+\.py)$")
 CODE = re.compile(r"^(server|ui|cli|packages|scripts|discord-bridge)/.*\.(ts|tsx|mts|js|mjs|cjs|py|sh|sql)$")
 COUNTS = ("selected", "executed", "passed", "failed", "skipped")
 
@@ -39,11 +40,20 @@ def git(*args):
 
 
 def runner_of(path):
+    """(kind, folder to run it in)."""
     if path.endswith(".py"):
-        return "python"
-    if path.startswith("discord-bridge/"):
-        return "vitest-bridge"
-    return "node" if path.startswith("scripts/") else "vitest"
+        return "python", "."
+    if path.startswith("scripts/") or (os.path.isfile(path) and re.search(r"""(from|require\()\s*["']node:test["']""", pathlib.Path(path).read_text())):
+        return "node", "."
+    # The root run knows only the packages that vitest.config.ts lists. Others have their own config.
+    listed = re.search(r"projects\s*:\s*\[([^\]]*)\]", pathlib.Path("vitest.config.ts").read_text()) if os.path.isfile("vitest.config.ts") else None
+    projects = re.findall(r'"([^"]+)"', re.sub(r"//.*", "", listed[1])) if listed else []
+    for folder in map(str, pathlib.PurePosixPath(path).parents):
+        if folder == "." or folder in projects:
+            break
+        if os.path.isfile(f"{folder}/vitest.config.ts"):
+            return "vitest", folder
+    return "vitest", "."
 
 
 def count(passed=0, failed=0, skipped=()):
@@ -87,14 +97,13 @@ def execute(files):
     """Runs the files and returns {file: counts}. The exit code of a runner can only make it worse."""
     results, env = {}, {**os.environ, "CI": ""}
     env.pop("PAPERCLIP_SKIP_DB_TESTS", None)
-    for kind, root in (("vitest", "."), ("vitest-bridge", "discord-bridge")):
-        mine = [file for file in files if runner_of(file) == kind]
-        if not mine:
-            continue
+    runners = {file: runner_of(file) for file in files}
+    for root in sorted({folder for kind, folder in runners.values() if kind == "vitest"}):
+        mine = [file for file in files if runners[file] == ("vitest", root)]
         with tempfile.TemporaryDirectory() as folder:
             report = os.path.join(folder, "report.json")
             local = [os.path.relpath(file, root) for file in mine]
-            command = ["pnpm", "exec"] if kind == "vitest" else ["npx", "--no-install"]
+            command = ["npx", "--no-install"] if root == "discord-bridge" else ["pnpm", "exec"]  # the bridge is no workspace package
             done = subprocess.run([*command, "vitest", "run", *local, "--maxWorkers=2", "--reporter=default", "--reporter=json", f"--outputFile.json={report}"],
                                   cwd=root, env=env)
             try:
@@ -105,13 +114,13 @@ def execute(files):
                 found = {file: {**counts, "failed": 1} for file, counts in found.items()}
             results.update(found)
     for file in files:
-        if runner_of(file) == "node":
+        if runners[file][0] == "node":
             done = subprocess.run(["node", "--test", "--test-reporter=tap", file], capture_output=True, text=True, env=env)
             results[file] = read_tap(done.stdout)
             if done.returncode and not results[file]["failed"]:
                 results[file]["failed"] = 1
             print(done.stdout[-1500:])
-        elif runner_of(file) == "python":
+        elif runners[file][0] == "python":
             done = subprocess.run([sys.executable, file], capture_output=True, text=True, env=env)
             results[file] = read_unittest(done.stderr + done.stdout, done.returncode)
             print((done.stderr + done.stdout)[-1500:])
@@ -136,7 +145,7 @@ def run_files(files):
     path = record_path(head)
     old = json.loads(path.read_text()) if path.exists() else {"revision": head, "files": {}}
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    old["files"].update({file: {"runner": runner_of(file), "at": at, **counts} for file, counts in results.items()})
+    old["files"].update({file: {"runner": " in ".join(runner_of(file)), "at": at, **counts} for file, counts in results.items()})
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f".{os.getpid()}")
     temporary.write_text(json.dumps(old, indent=1))

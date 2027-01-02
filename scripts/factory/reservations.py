@@ -194,6 +194,11 @@ def handoff(book, world, card, git):
     if not used:
         return f"{card} changed no shared resource"
     pulls = world.pulls()
+    # A pull request without a card knows no reservations, so it can appear after this card reserved.
+    # Pull requests of other cards are refused at their own hand-off; if both gave way, neither could finish.
+    rivals = {name: who for name, who in on_github([pull for pull in pulls if owner_of(pull).startswith("PR #")]).items() if name in used}
+    if rivals:
+        raise Refused("; ".join(f"{name} is also changed by {who}" for name, who in sorted(rivals.items())) + "; wait until it is merged, or block the card", BUSY)
     late = used - {name for name, holder in book.holders().items() if holder == card}
     if late:
         reconcile(book, world, pulls)
