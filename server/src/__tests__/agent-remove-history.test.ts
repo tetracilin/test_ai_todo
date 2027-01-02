@@ -110,7 +110,7 @@ describeEmbeddedPostgres("agentService.remove with cost history", () => {
   });
 
   it("answers the same 409 when a finance event references the agent", async () => {
-    const { companyId, agentId } = await seedCompanyAgentRun();
+    const { companyId, agentId, runId } = await seedCompanyAgentRun();
     const financeEventId = randomUUID();
     await db.insert(financeEvents).values({
       id: financeEventId,
@@ -128,6 +128,7 @@ describeEmbeddedPostgres("agentService.remove with cost history", () => {
     });
 
     expect(await db.select().from(agents).where(eq(agents.id, agentId))).toHaveLength(1);
+    expect(await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId))).toHaveLength(1);
     expect(
       await db.select().from(financeEvents).where(eq(financeEvents.id, financeEventId)),
     ).toHaveLength(1);

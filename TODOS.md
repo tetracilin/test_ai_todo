@@ -145,14 +145,14 @@ Design record: `technical-spec/specs/2026-10-14-kanban-run-queue-design.md`.
 ## From the owner (2027-01-02)
 
 - [ ] **Switch on photo storage for the Discord bot** (P1, human: ~1h / CC: 0 — needs server settings)
-  - What: point the server at the NAS MinIO (`PAPERCLIP_STORAGE_EXTERNAL_*`), give it a model (`PAPERCLIP_WP0_LLM_BASE_URL`, `PAPERCLIP_WP0_LLM_MODEL`, company secret `WP0_LLM_API_KEY`), run the Discord bridge, and send real photos.
-  - Why: the owner asked for photo upload with priority. The code is there (F-CAP-1, F-CAP-2) but stores nothing until these are set; until then the bot says so.
+  - What: point the server at the NAS MinIO (`PAPERCLIP_STORAGE_EXTERNAL_*`), set the list of confidential terms (`technical-spec/fork/WP0-OPERATIONS.md` §2.1), run the Discord bridge, and send real photos.
+  - Why: the owner asked for photo upload with priority. The code is there (F-CAP-1, F-CAP-5) but stores nothing until these are set; until then the bot says so.
   - State on 2027-01-02: the owner confirmed that photos go to the NAS MinIO (`technical-spec/designs/minio-nas-artifact-storage.md`). The servers reach it and mount key files, but no deployed config names the endpoint and bucket, and the keys differ: the NAS accepts the one on staging, refuses the one on beta (`InvalidAccessKeyId`), and the one on production was not tried. So: install a valid key for the limited `paperclip-artifacts` user, set the endpoint and the bucket, and give each environment its own `PAPERCLIP_STORAGE_EXTERNAL_PREFIX`. The cleanup of unlinked files deletes by database row, so an environment that is a copy of another must not share its files.
-  - Context: settings are in `technical-spec/fork/WP0-OPERATIONS.md` §2, the test steps in `report/2026-11-19-f-cap-1-2-capture-pipeline.md`. Without the model, every photo goes to the engineer's triage Issue. When it is on, update `technical-spec/fork/WP0-QUICKSTART-VI.md`.
+  - Context: settings are in `technical-spec/fork/WP0-OPERATIONS.md` §2, the test steps in `report/2026-11-19-f-cap-1-2-capture-pipeline.md`. No model is used: the engineer picks the Issue by number. When it is on, update `technical-spec/fork/WP0-QUICKSTART-VI.md`.
   - Depends on: none blocking.
 
 - [ ] **Store photos that come with a job order** (P2, human: ~1d / CC: ~1h)
   - What: link the files of a forwarded or typed job order as evidence to the Issue it creates.
   - Why: today only their names are written into the description, so the engineer still uploads those by hand.
-  - Context: `discord-intake.ts` creates the Issue, `discord-capture.ts` already downloads, stores and links. No model call is needed: the Issue is known.
+  - Context: `discord-intake.ts` creates the Issue, `discord-capture.ts` already downloads, stores and links.
   - Depends on: none blocking.
