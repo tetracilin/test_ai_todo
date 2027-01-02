@@ -1,6 +1,7 @@
 import { useMemo, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Download,
   ExternalLink,
   GitCommit,
   HardDrive,
@@ -18,6 +19,7 @@ import { relativeTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ImageGalleryModal, type GalleryMediaItem } from "@/components/ImageGalleryModal";
 
 /** The three providers the evidence routes verify (evidence-provider-*.ts). */
 type EvidenceProviderKey = "git" | "nas" | "minio";
@@ -259,16 +261,50 @@ function EvidenceLinkRow({
   issueId: string;
   onDone: () => void;
 }) {
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
   const unlink = useMutation({
     mutationFn: () => issuesApi.unlinkEvidence(issueId, link.id),
     onSuccess: () => onDone(),
   });
   const Icon = providerIcon(link.providerKey);
   const title = link.displayTitle?.trim() || link.externalId;
+  const contentType = link.contentType ?? "";
+  const storedPath = link.contentPath;
+  const showThumbnail =
+    Boolean(storedPath) && contentType.startsWith("image/") && !imageFailed;
+  const galleryItems: GalleryMediaItem[] = storedPath
+    ? [{ id: link.id, contentPath: storedPath, contentType: contentType || "application/octet-stream", originalFilename: link.displayTitle?.trim() || link.externalId }]
+    : [];
 
   return (
     <div className="flex items-center gap-3 rounded-md border border-border bg-card/50 p-3">
-      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+      {showThumbnail && storedPath ? (
+        <button
+          type="button"
+          onClick={() => setGalleryOpen(true)}
+          aria-label={`Enlarge ${title}`}
+          title="Enlarge"
+          className="shrink-0 overflow-hidden rounded-md border border-border"
+        >
+          <img
+            src={storedPath}
+            alt={title}
+            className="h-12 w-12 object-cover"
+            onError={() => setImageFailed(true)}
+          />
+        </button>
+      ) : (
+        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+      )}
+      {storedPath && galleryItems.length > 0 ? (
+        <ImageGalleryModal
+          items={galleryItems}
+          initialIndex={0}
+          open={galleryOpen}
+          onOpenChange={setGalleryOpen}
+        />
+      ) : null}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{title}</p>
         <p className="truncate text-(length:--text-micro) text-muted-foreground">
@@ -280,7 +316,29 @@ function EvidenceLinkRow({
           </p>
         ) : null}
       </div>
-      {link.sanitizedCanonicalUrl ? (
+      {storedPath ? (
+        <>
+          <a
+            href={storedPath}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Open ${title}`}
+            title="Open"
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+          <a
+            href={`${storedPath}?download=1`}
+            download={title}
+            aria-label={`Download ${title}`}
+            title="Download"
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </a>
+        </>
+      ) : link.sanitizedCanonicalUrl ? (
         <a
           href={link.sanitizedCanonicalUrl}
           target="_blank"

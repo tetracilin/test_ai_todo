@@ -1235,4 +1235,59 @@ describe("MarkdownEditor", () => {
       root.unmount();
     });
   });
+
+  it("hides the mention menu and blocks mention selection while read-only", async () => {
+    const handleChange = vi.fn();
+    const mentions: MentionOption[] = [
+      {
+        id: "project:project-123",
+        kind: "project",
+        name: "Paperclip App",
+        projectId: "project-123",
+        projectColor: "#336699",
+      },
+    ];
+    const root = createRoot(container);
+    const renderEditor = (readOnly: boolean) => (
+      <MarkdownEditor value="@Pap" onChange={handleChange} mentions={mentions} readOnly={readOnly} />
+    );
+    try {
+      await act(async () => {
+        root.render(renderEditor(false));
+      });
+      await flush();
+      const editable = container.querySelector('[contenteditable="true"]');
+      const textNode = editable?.firstChild;
+      expect(textNode?.nodeType).toBe(Node.TEXT_NODE);
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.setStart(textNode!, "@Pap".length);
+      range.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      act(() => {
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      await flush();
+      expect(document.body.querySelector('[data-testid="mention-autocomplete-menu"]')).toBeTruthy();
+
+      await act(async () => {
+        root.render(renderEditor(true));
+      });
+      await flush();
+      expect(document.body.querySelector('[data-testid="mention-autocomplete-menu"]')).toBeNull();
+      expect(handleChange).not.toHaveBeenCalled();
+
+      act(() => {
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      await flush();
+      expect(document.body.querySelector('[data-testid="mention-autocomplete-menu"]')).toBeNull();
+      expect(handleChange).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
 });

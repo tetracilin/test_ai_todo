@@ -85,6 +85,9 @@ export type IssueEvidenceLink = {
   statusCategory: string;
   statusTone: string;
   isTerminal: boolean;
+  /** Set for stored (minio) files: the route that streams the file bytes. */
+  contentPath: string | null;
+  contentType: string | null;
 };
 
 /**
