@@ -55,6 +55,13 @@ describe("pairReplayedCaptions", () => {
     expect(pairs([first, between, second])).toEqual([[first.id, between.id]]);
     expect(pairs([image(0), text(DM_PAIRING_WINDOW_MS + 1)])).toEqual([]);
   });
+
+  it.each(["2", "#142", "T3-142", " 142. "])("never pairs the number %j, and still finds the real caption before the photo", (content) => {
+    const number = (at: number) => fakeMessage({ content, createdTimestamp: T0 + at });
+    const [before, image1, pick] = [text(0), image(3_000), number(8_000)];
+    expect(pairs([before, image1, pick])).toEqual([[image1.id, before.id]]);
+    expect(pairs([number(0), image(3_000)])).toEqual([]);
+  });
 });
 
 describe("DmPairing", () => {
@@ -255,6 +262,25 @@ describe("DmPairing", () => {
     expect(sendDirectMessage.mock.calls[1]![0]).toMatchObject({ messageId: order.id, content: "việc mới: thay tủ điện", attachments: [] });
     expect(image.reply).toHaveBeenCalledWith(expect.objectContaining({ content: "Đã lưu vào thẻ T3-142" }));
     expect(order.reply).toHaveBeenCalledWith(expect.objectContaining({ content: "Mình đã tạo thẻ T3-143" }));
+  });
+
+  it("sends a number that arrives while a photo waits after the photo, as a message of its own", async () => {
+    const sendDirectMessage = vi.fn()
+      .mockResolvedValueOnce(answered("Ảnh này thuộc thẻ nào?", { captionUsed: false }))
+      .mockResolvedValueOnce(answered("Đã chuyển sang thẻ T3-142"));
+    const pair = pairing(sendDirectMessage);
+    const image = photo();
+    const number = fakeMessage({ content: "142", createdTimestamp: T0 + 4_000 });
+
+    const held = pair.handle(image);
+    expect(await pair.handle(number)).toBe("answered");
+    expect(await held).toBe("answered");
+
+    expect(sendDirectMessage.mock.calls.map(([request]) => request.messageId)).toEqual([image.id, number.id]);
+    // With the time it was typed, which is how the server knows that the photo had no answer yet.
+    expect(sendDirectMessage.mock.calls[1]![0]).toMatchObject({ content: "142", attachments: [], messageCreatedAt: "2026-11-08T03:00:04.000Z" });
+    expect(sendDirectMessage.mock.calls[1]![0].caption).toBeUndefined();
+    expect(number.reply).toHaveBeenCalledWith(expect.objectContaining({ content: "Đã chuyển sang thẻ T3-142" }));
   });
 
   it("answers the text by itself when the replay already had the photo", async () => {

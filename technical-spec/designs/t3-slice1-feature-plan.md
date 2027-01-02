@@ -107,7 +107,7 @@ remaining candidates stand:
   (confidential refusal) should come next, because intake now stores what is forwarded, and
   F-004-2 (clarifying questions) after it. F-CAP-1 and F-CAP-2 have shipped: they took over
   the attachment download that F-DM-2 left out and the content fingerprint F-DM-3 left out.
-  F-CAP-3 (Teable allowlist half), F-CAP-4 and F-CAP-5 remain.
+  F-CAP-5 has shipped and took the model call out of capture. F-CAP-3 (Teable allowlist half) remains.
 - **F-006-2** (WP-close export → `Tecotec-JSc/T3-wiki` commit + CTO notification) is the
   direct follow-up to the now-shipped F-006-1, but needs push credentials to an external repo
   most dev environments will not have configured — confirm access before picking it up.
@@ -763,8 +763,9 @@ is **not** consumed, so a resend still works (the F-DM-3 rule).
 - Tests: each of malformed / empty / refusal / provider-down lands on the triage card with a
   reply; the provider-down case leaves the fingerprint clear. **Capture is never silently lost.**
 
-**F-CAP-1 and F-CAP-2 as shipped** (`server/src/services/discord-capture.ts`,
-`server/src/services/wp0-structuring.ts`, `discord-bridge/src/lib/dmHandler.ts`):
+**F-CAP-1 and F-CAP-5 as shipped** (`server/src/services/discord-capture.ts`,
+`discord-bridge/src/lib/dmHandler.ts`). The owner decided on 2027-01-02 that no caption or Issue
+title goes to an outside model, so the model call and F-CAP-2's re-prompt are gone:
   - **Trigger.** A DM that carries files and is not a forward is a capture. Text sent with
     the files, or paired with them, is the caption. A bare verb is not a caption.
   - **Pairing.** The bridge holds a files-only DM for 20 s (`DM_PAIRING_WINDOW_MS`). Text
@@ -779,35 +780,35 @@ is **not** consumed, so a resend still works (the F-DM-3 rule).
     `cdn.discordapp.com` or `media.discordapp.net`, with no redirect and a size cap, and
     checks the bytes against the declared type. A failed download stores nothing and the
     engineer resends.
-  - **The one call.** A chat-completion request to an OpenAI-compatible provider
-    (`PAPERCLIP_WP0_LLM_BASE_URL`, `PAPERCLIP_WP0_LLM_MODEL`, company secret
-    `WP0_LLM_API_KEY`). It gets the engineer's open Issues (assignee or creator, at most 25)
-    and the caption as JSON data, and returns `{card, evidence_type, gloss}`. Photos are not
-    sent to the model. An Issue that was not offered is rejected in code, which covers the
-    F-CAP-3 control for the capture path; F-CAP-3's Teable allowlist half is still open.
+  - **Choosing the Issue.** One open Issue (assignee or creator): the files go there. None: the
+    engineer's `Unsorted chat captures` Issue (label `triage`). Several: also the triage Issue,
+    at once, and the reply lists at most nine open Issues, newest first.
+  - **The number.** A message that is only a number, within 24 hours of the latest capture, moves
+    all its files in one transaction. 1 to the list length is a place in the list as it was
+    offered. Anything else, and everything with `#` or a prefix, is an Issue number. The target
+    must be open and the engineer's own, checked again under the row lock. Another number moves
+    the files again. With no match nothing moves. Evidence does not leave a `done` Issue, and
+    files that someone already moved or removed on Paperclip stay as they are.
+  - **Which capture.** The last one that was sent before the number. If the bot had not answered
+    it yet when the number was typed, a place means the list before it, and an Issue number
+    moves nothing and is asked for again.
+  - **The record.** The offered list and the evidence link ids are in the `discord.capture_filed`
+    activity entry, and each move is a `discord.capture_moved` entry. No table was added.
   - **Filing.** Bytes go to the evidence bucket (provider `minio`), linked with
     `source = bot`, with one dossier Evidence-log line holding the caption verbatim (as a
-    JSON string, so a line break or a backtick survives) and the English gloss.
-  - **All or nothing.** Download, upload and model call come first, in this order, and file nothing. One
-    transaction then settles the message, checks that the engineer still owns the Issue,
-    links every file and writes the dossier lines. A slow capture renews its ledger claim,
+    JSON string, so a line break or a backtick survives). A move writes the same line on the new
+    Issue and a correction line on the old one.
+  - **All or nothing.** Download and upload come first and file nothing. One transaction then settles
+    the message, checks that the engineer still owns the Issue, links every file and writes the dossier lines. A slow capture renews its ledger claim,
     and an attempt that lost its claim cannot file.
-  - **Fallback.** An unusable answer is re-prompted once. After that, or when the provider
-    is unreachable or not configured, when the model says no Issue
-    fits, or when the chosen Issue was closed or reassigned in the meantime, the capture is
-    filed on the engineer's `Unsorted chat captures` Issue (label `triage`). Zero open Issues
-    goes there with no model call.
-  - **The fingerprint.** It is the evidence object's SHA-256 on the Issue it was filed on.
-    A triage filing is on a different Issue, so a resend after a provider outage is filed
-    normally; a resend onto the same Issue adds no second link.
+  - **The fingerprint.** It is the evidence object's SHA-256 on the Issue it was filed on. A
+    resend onto the same Issue adds no second link.
   - **Evidence store down.** The request answers 503 and the F-DM-3 claim is released
     without using up an attempt, so the bridge replay retries it for 24 hours.
   - **No evidence store configured.** Without `PAPERCLIP_STORAGE_EXTERNAL_*` the bot says
     that photos are not stored on this server (`media_not_stored`), and so does its help text.
-  - **Not built here.** F-CAP-4 (eval suite), F-CAP-5 (wrong-Issue reply; until then the bot
-    answers `capture_stored` / `capture_stored_triage`, which point to the PM), photos sent
-    with a job order (only their names are kept), links as evidence, and the F-OPS-3 spend
-    cap. No budget entry is written for the call yet.
+  - **Not built here.** Photos sent with a job order (only their names are kept), and links as
+    evidence. F-CAP-4 and the F-OPS-3 spend cap have nothing left to measure in capture.
 
 **F-CAP-3 — Server-side write-target validation.** Whatever the LLM output names, the write
 target is validated against PC-003 AC2 scoping (assignee or creator) and the F-010-2 allowlist
@@ -823,7 +824,8 @@ before pilot start**; gates all prompt changes. Live mis-file rate tracked so a 
 outcome is diagnosable as *channel* problem vs *accuracy* problem.
 
 **F-CAP-5 — Wrong-card correction reply.** "wrong card? reply the number" → re-file, with a
-dossier correction line via F-007-5. Out-of-range replies answered, not ignored.
+dossier correction line via F-007-5. Out-of-range replies answered, not ignored. Shipped; see
+"as shipped" above.
 
 **F-BRIEF-1 — Re-brief verb.** On-demand (`brief` / VN phrase) and proactive at task
 checkout via the existing heartbeats/wakeups event triggers. Returns: current card, open

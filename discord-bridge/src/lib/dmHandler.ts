@@ -33,6 +33,15 @@ function isTextOnly(message: Message): boolean {
 }
 
 /**
+ * A message that is only a number picks the Issue for an earlier photo (F-CAP-5)
+ * and is never a caption. Same shape as `WP0_CARD_REFERENCE_PATTERN` in
+ * `packages/shared/src/wp0-phrases.ts`, which this package cannot import.
+ */
+function isBareNumber(message: Message): boolean {
+  return /^#?(?:[a-z][a-z0-9]{0,9}-)?\d{1,7}[.!?,;:]*$/iu.test(message.content.trim());
+}
+
+/**
  * Hands one DM to Paperclip without posting the answer. Guild messages are
  * never read or forwarded, even though the MessageContent intent would deliver
  * them: the bridge only acts on DMs. The server owns every decision (who is
@@ -117,7 +126,8 @@ export const DM_PAIRING_WINDOW_MS = 20_000;
  * long over when a photo is replayed, but the timestamps still tell which text
  * belongs to it: the one sent right after it, else the one right before. Each
  * text is the caption of one photo at most, and never one that `isTaken` (the
- * live flow may be about to use it for another photo).
+ * live flow may be about to use it for another photo). A bare number is skipped,
+ * so it cannot take the place of the real caption before the photo.
  */
 export function pairReplayedCaptions(
   messages: readonly Message[],
@@ -130,6 +140,7 @@ export function pairReplayedCaptions(
     if (!isFilesOnly(message)) return;
     const caption = [messages[index + 1], messages[index - 1]].find((candidate) => candidate
       && isTextOnly(candidate)
+      && !isBareNumber(candidate)
       && !used.has(candidate.id)
       && !isTaken(candidate.id)
       && Math.abs(candidate.createdTimestamp - message.createdTimestamp) <= windowMs);
@@ -163,12 +174,12 @@ type Held = HeldMedia | HeldReply;
 /**
  * F-CAP-1 message pairing for live DMs. In the field a photo and its caption
  * are two messages seconds apart, in either order; they must reach the server
- * as ONE capture so the model sees the caption when it picks the Issue.
+ * as ONE capture so the caption is filed with the photo.
  *
  * - A message that is only files is held for the window. Text from the same
  *   sender inside the window travels with it as the caption; otherwise the
  *   files are sent alone when the window closes. The server decides whether the
- *   text is a caption: a job order or another verb comes back as not used
+ *   text is a caption: a job order, another verb or a bare number comes back as not used
  *   (`captionUsed: false`) and is then sent as a message of its own.
  * - Text is sent straight away. When the server says it may be a caption
  *   (`holdReplyForCaption`), its reply is held for the window and dropped if

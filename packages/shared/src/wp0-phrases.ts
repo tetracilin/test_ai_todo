@@ -29,9 +29,11 @@
  * is classified in TWO steps, not one, and the contract is `classifyWp0Inbound()`
  * — an exported function, not prose, so a consumer cannot get the ordering or
  * the context requirement wrong by copying it out of a test.
- *   1. `resolveWp0CardReference()` — a reply that is just a card number
- *      ("T3-142", "142", "#142") is a CORRECTION turn against the capture the
- *      bot last confirmed, not a verb. Several templates ask for exactly this
+ *   1. `resolveWp0CardReference()` — a reply that is just a number
+ *      ("T3-142", "142", "#142", or "2" out of an offered list) is a CORRECTION
+ *      turn against the capture the bot last confirmed, not a verb.
+ *      `resolveWp0IssuePick()` says whether the number is a place in that list
+ *      or an Issue number. Several templates ask for exactly this
  *      (`WP0_CARD_REPLY_INSTRUCTION`), so a consumer that skips this step will
  *      answer a correction with `unknown_phrase` and the mis-file is never
  *      fixed. **Reply-scoped:** it is a correction only when there IS a capture
@@ -184,11 +186,14 @@ export const WP0_MESSAGE_IDS = [
   "intake_created_triage",
   "intake_duplicate",
   "intake_needs_text",
-  "capture_unstructured_triage",
   "no_open_cards",
   "capture_confirmed",
-  "capture_stored",
-  "capture_stored_triage",
+  "capture_pick_issue",
+  "capture_moved",
+  "capture_already_there",
+  "capture_pick_no_match",
+  "capture_pick_too_early",
+  "capture_not_movable",
   "confidential_refused",
   "agent_downtime",
   "agent_recovered",
@@ -310,18 +315,10 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
     retryOwner: null,
     usage: "A job order arrived with no text to title the card from.",
   },
-  // Op AC2: LLM structuring failed twice; the raw message is filed on a triage card, never dropped.
-  capture_unstructured_triage: {
-    template:
-      'Mình chưa đọc ra được nội dung nên đã lưu nguyên tin nhắn vào thẻ phân loại {{card}}, không mất gì cả. Đúng thẻ nào thì trả lời tin này, chỉ ghi số thẻ thôi (ví dụ: T3-142), hoặc nhắn "{{phrase.brief}}" để xem các thẻ của bạn.',
-    vars: ["card"],
-    retryOwner: null,
-    usage: "Structuring output malformed/empty/refusal after one re-prompt.",
-  },
   // Op AC2: an engineer with zero open cards routes to the triage card explicitly.
   no_open_cards: {
     template:
-      'Bạn chưa có thẻ nào đang mở nên mình để tạm vào thẻ phân loại {{card}}. Có thẻ đúng thì trả lời tin này, chỉ ghi số thẻ thôi (ví dụ: T3-142), hoặc nhắn "{{phrase.capture}}" kèm nội dung việc để mình mở thẻ mới.',
+      'Bạn chưa có thẻ nào đang mở nên mình để tạm vào thẻ phân loại {{card}}. Có thẻ đúng thì trả lời tin này, chỉ ghi số thẻ thôi (ví dụ: T3-142), hoặc nhắn "{{phrase.capture}}:" rồi viết nội dung việc để mình mở thẻ mới.',
     vars: ["card"],
     retryOwner: null,
     usage: "Capture arrived from an engineer with no open assigned cards.",
@@ -334,20 +331,48 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
     retryOwner: null,
     usage: "Successful capture. The correction path is part of the confirmation, not a separate turn.",
   },
-  // What capture answers until the correction turn (F-CAP-5) ships: the three templates above
-  // promise to move the evidence on a card-number reply, and nothing acts on that reply yet.
-  capture_stored: {
-    template: "Đã lưu vào thẻ {{card}} — {{summary}}. Nếu sai thẻ thì nhờ PM chuyển giúp trên Paperclip nhé.",
-    vars: ["card", "summary"],
-    retryOwner: null,
-    usage: "Successful capture, sent while the card-number correction reply is not built (F-CAP-5).",
-  },
-  capture_stored_triage: {
+  // Several open cards: the files are already stored, and one number says where they belong.
+  capture_pick_issue: {
     template:
-      "Mình đã lưu {{summary}} vào thẻ phân loại {{card}}, không mất gì cả, nhưng chưa biết thuộc thẻ nào. Bạn hoặc PM chuyển sang đúng thẻ trên Paperclip nhé.",
+      "Mình đã lưu {{summary}}, đang để tạm ở thẻ phân loại {{card}}. Ảnh hoặc tệp này thuộc thẻ nào? Bạn trả lời bằng một số trong danh sách:\n{{list}}\nThẻ khác thì trả lời tin này, chỉ ghi số thẻ thôi (ví dụ: T3-142).",
+    vars: ["summary", "card", "list"],
+    retryOwner: null,
+    usage: "The capture is stored on the triage card and the engineer has several open cards to choose from.",
+  },
+  capture_moved: {
+    template:
+      "Đã chuyển {{summary}} sang thẻ {{card}}: {{title}}. Vẫn chưa đúng thì trả lời tin này, chỉ ghi số thẻ đúng thôi (ví dụ: T3-142).",
+    vars: ["summary", "card", "title"],
+    retryOwner: null,
+    usage: "A number reply moved every file of the last capture.",
+  },
+  capture_already_there: {
+    template: "{{summary}} đang ở thẻ {{card}} rồi nên mình không chuyển gì thêm.",
     vars: ["summary", "card"],
     retryOwner: null,
-    usage: "The capture is stored but no open card could be chosen for it. Sent while F-CAP-5 is not built.",
+    usage: "A number reply named the card the last capture is already on.",
+  },
+  // One answer for "no such card", "closed" and "someone else's": a number must not reveal which.
+  capture_pick_no_match: {
+    template:
+      "Mình không thấy thẻ {{input}} trong các thẻ đang mở của bạn nên chưa chuyển gì cả. Bạn xem lại rồi trả lời tin này, chỉ ghi số thẻ thôi (ví dụ: T3-142).",
+    vars: ["input"],
+    retryOwner: null,
+    usage: "A number reply matched no open card of this engineer; nothing moved.",
+  },
+  capture_pick_too_early: {
+    template:
+      "Mình vừa lưu thêm tệp mới đúng lúc bạn nhắn {{input}}, nên chưa chuyển gì để khỏi nhầm. Bạn xem tin mình mới gửi rồi nhắn lại con số nhé.",
+    vars: ["input"],
+    retryOwner: null,
+    usage: "The number was typed before the bot had answered the latest capture, so it is unclear which files it means.",
+  },
+  capture_not_movable: {
+    template:
+      "Mình chưa chuyển gì cả, vì thẻ {{card}} đã đóng hoặc tệp đã được chuyển hay gỡ trên Paperclip. Bạn nhờ PM xem giúp nhé.",
+    vars: ["card"],
+    retryOwner: null,
+    usage: "The files of the last capture are no longer where the bot filed them, or that card is done.",
   },
   // PC-004 AC3 / C16: confidential content is refused and nothing is stored.
   confidential_refused: {
@@ -466,8 +491,7 @@ export const WP0_CARD_REFERENCE_PATTERN = /^#?(?:([a-z][a-z0-9]{0,9})-)?(\d{1,7}
  * Shape only, and whole-message only: the pattern is anchored, so "thẻ T3-142"
  * or "T3-142 nhé" is NOT a card reference. That is why the copy asks for the
  * number alone — op AC10 means a message can never advertise a reply the
- * resolver rejects, and `capture_confirmed`, `capture_unstructured_triage` and
- * `no_open_cards` all advertise this one.
+ * resolver rejects, and every capture template advertises this one.
  *
  * Not the classifier: whether a bare number IS a correction depends on there
  * being a capture to correct. Call `classifyWp0Inbound()`, which requires that
@@ -479,6 +503,26 @@ export function resolveWp0CardReference(input: string): string | null {
   const prefix = match[1];
   const number = match[2] as string;
   return prefix ? `${prefix.toUpperCase()}-${number}` : number;
+}
+
+/** What a bare number means as an answer to a capture: a place in the offered list, or an Issue number. */
+export type Wp0IssuePick =
+  | { kind: "position"; position: number }
+  | { kind: "issue"; prefix: string | null; number: number };
+
+/**
+ * Reads a bare-number reply against the list the bot offered (`offeredCount`
+ * Issues, 0 when it offered none). 1 to the list length is a place in the list.
+ * Anything else is an Issue number, and so is every number written with `#` or
+ * with a prefix, which is how an engineer names Issue 2 while a list is shown.
+ */
+export function resolveWp0IssuePick(input: string, offeredCount: number): Wp0IssuePick | null {
+  const reference = resolveWp0CardReference(input);
+  if (!reference) return null;
+  const [digits, prefix = null] = reference.split("-").reverse() as [string, string?];
+  const number = Number(digits);
+  if (!prefix && !input.trim().startsWith("#") && number >= 1 && number <= offeredCount) return { kind: "position", position: number };
+  return { kind: "issue", prefix, number };
 }
 
 /**
