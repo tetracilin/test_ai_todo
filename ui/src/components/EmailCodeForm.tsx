@@ -9,6 +9,18 @@ const MESSAGES: Record<string, string> = {
   TOO_MANY_ATTEMPTS: "Too many wrong codes were entered. Send a new code.",
 };
 
+/**
+ * For sign-in. The server sends no more mail to this address for now, but the password was right
+ * and the newest code can still be valid, so the form must open.
+ */
+export function openFormAtMailLimit(error: unknown): { needsEmailCode: boolean } {
+  if ((error as { code?: string }).code === "TOO_MANY_EMAIL_CODES") return { needsEmailCode: true };
+  throw error;
+}
+
+// The same answer can mean a newer sign-up with this address, which replaces the password.
+const REPLACED = "This password does not work any more. Go back and create the account again with this address.";
+
 function plainMessage(error: unknown) {
   const known = MESSAGES[(error as { code?: string }).code ?? ""];
   if (known) return known;
@@ -43,6 +55,7 @@ export function EmailCodeForm(props: {
   });
   const busy = verify.isPending || resend.isPending;
   const error = verify.error ?? resend.error;
+  const replaced = (resend.error as { code?: string } | null)?.code === "INVALID_EMAIL_OR_PASSWORD";
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -53,6 +66,7 @@ export function EmailCodeForm(props: {
     <form className="mt-6 space-y-4" onSubmit={submit} data-testid="email-code-form">
       <p className="text-sm">
         We sent an email to <strong>{email}</strong>. Enter the 6-digit code from it. The code is valid for 10 minutes.
+        If you already have an account, the email says so and contains no code. Then go back and sign in.
       </p>
       <div>
         <label htmlFor="email-code" className="text-xs text-muted-foreground mb-1 block">Code from the email</label>
@@ -72,7 +86,7 @@ export function EmailCodeForm(props: {
         />
       </div>
       {error ? (
-        <p id="email-code-message" role="alert" className="text-xs text-destructive">{plainMessage(error)}</p>
+        <p id="email-code-message" role="alert" className="text-xs text-destructive">{replaced && !verify.error ? REPLACED : plainMessage(error)}</p>
       ) : resend.isSuccess ? (
         <p role="status" className="text-xs text-muted-foreground">We sent a new code. The old code does not work any more.</p>
       ) : null}

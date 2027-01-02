@@ -6,7 +6,7 @@ import { healthApi } from "../api/health";
 import { queryKeys } from "../lib/queryKeys";
 import { getRememberedInvitePath } from "../lib/invite-memory";
 import { Button } from "@/components/ui/button";
-import { EmailCodeForm } from "@/components/EmailCodeForm";
+import { EmailCodeForm, openFormAtMailLimit } from "@/components/EmailCodeForm";
 import { AsciiArtAnimation } from "@/components/AsciiArtAnimation";
 import { PaperclipLoading } from "@/components/AnimatedPaperclipIcon";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -70,7 +70,7 @@ export function AuthPage() {
       const credentials = { email: email.trim(), password };
       const result =
         mode === "sign_in"
-          ? await authApi.signInEmail(credentials)
+          ? await authApi.signInEmail(credentials).catch(openFormAtMailLimit)
           : await authApi.signUpEmail({
               name: name.trim(),
               ...credentials,

@@ -15,6 +15,7 @@ import { resolvePaperclipInstanceId } from "../home-paths.js";
 import { emailProofPlugin } from "./email-proof.js";
 import { createMailer } from "./mail.js";
 import { buildSignUpProtection } from "./sign-up-code.js";
+import { revokeBoardApiKeysOfUser } from "./unproved-access.js";
 import {
   workspaceLoginHandoffPlugin,
   type WorkspaceHandoffExpectedIdentity,
@@ -242,7 +243,13 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
     plugins: [
       ...(config.authEmailProof
-        ? [emailProofPlugin({ since: config.authEmailProof.since, sendMail: createMailer(config.authEmailProof.mail) })]
+        ? [
+            emailProofPlugin({
+              since: config.authEmailProof.since,
+              sendMail: createMailer(config.authEmailProof.mail),
+              revokeKeys: (userId) => revokeBoardApiKeysOfUser(db, userId),
+            }),
+          ]
         : []),
       // Registered only for a managed workspace instance: the plugin is what makes
       // `Open workspace` password-independent, and a control-plane instance that

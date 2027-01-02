@@ -257,6 +257,25 @@ describe("AuthPage", () => {
     await act(async () => root.unmount());
   });
 
+  it("opens the code form at sign-in when the mail limit is reached, and explains a replaced password", async () => {
+    signInEmailMock.mockRejectedValueOnce(Object.assign(new Error("Too many codes"), { code: "TOO_MANY_EMAIL_CODES" }));
+    signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
+    const { root } = await openSignUp();
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Sign in")!.click();
+    });
+    await submit({ email: "jane@example.com", password: "supersecret" });
+    expect(container.querySelector('[data-testid="email-code-form"]')).not.toBeNull();
+
+    signInEmailMock.mockRejectedValueOnce(Object.assign(new Error("Invalid"), { code: "INVALID_EMAIL_OR_PASSWORD" }));
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Send a new code")!.click();
+    });
+    await flushReact();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("create the account again");
+    await act(async () => root.unmount());
+  });
+
   it("shows the field when the server asks for the code although the health request failed", async () => {
     healthGetMock.mockRejectedValue(new Error("offline"));
     const { root } = await openSignUp();

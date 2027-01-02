@@ -46,3 +46,14 @@ export function readMailSettings(env: NodeJS.ProcessEnv): MailSettings {
     from: read("PAPERCLIP_SMTP_FROM"),
   };
 }
+
+/**
+ * Anybody who can sign up can make the server send mail and can take the place of a person who
+ * waits for a code. The shared code keeps strangers out, so the proof does not start without it.
+ */
+export function readEmailProof(env: NodeJS.ProcessEnv, signUpCode: string | undefined) {
+  const since = parseEmailProofSince(env.PAPERCLIP_AUTH_EMAIL_PROOF_SINCE);
+  if (!since) return undefined;
+  if (!signUpCode) throw new Error("PAPERCLIP_AUTH_EMAIL_PROOF_SINCE needs PAPERCLIP_AUTH_SIGN_UP_CODE_FILE");
+  return { since, mail: readMailSettings(env) };
+}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentAdapterType, JoinRequest } from "@paperclipai/shared";
 import { Button } from "@/components/ui/button";
-import { EmailCodeForm } from "@/components/EmailCodeForm";
+import { EmailCodeForm, openFormAtMailLimit } from "@/components/EmailCodeForm";
 import { CompanyPatternIcon } from "@/components/CompanyPatternIcon";
 import { useCompany } from "@/context/CompanyContext";
 import { Link, useNavigate, useParams } from "@/lib/router";
@@ -412,7 +412,7 @@ export function InviteLandingPage() {
       const credentials = { email: email.trim(), password };
       const result =
         authMode === "sign_in"
-          ? await authApi.signInEmail(credentials)
+          ? await authApi.signInEmail(credentials).catch(openFormAtMailLimit)
           : await authApi.signUpEmail({
               name: name.trim(),
               ...credentials,

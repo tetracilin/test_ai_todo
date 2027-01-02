@@ -29,7 +29,7 @@ import {
   resolveDefaultStorageDir,
   resolveHomeAwarePath,
 } from "./home-paths.js";
-import { parseEmailProofSince, readMailSettings, type MailSettings } from "./auth/email-proof-settings.js";
+import { readEmailProof, type MailSettings } from "./auth/email-proof-settings.js";
 import { readSignUpCode } from "./auth/secret-file.js";
 import { parseSignUpEmailDomains } from "./auth/sign-up-email-domains.js";
 
@@ -273,8 +273,7 @@ export function loadConfig(): Config {
       : (fileConfig?.auth?.disableSignUp ?? false);
   const authSignUpEmailDomains = parseSignUpEmailDomains(process.env.PAPERCLIP_AUTH_SIGN_UP_EMAIL_DOMAINS);
   const authSignUpCode = readSignUpCode(process.env.PAPERCLIP_AUTH_SIGN_UP_CODE_FILE);
-  const emailProofSince = parseEmailProofSince(process.env.PAPERCLIP_AUTH_EMAIL_PROOF_SINCE);
-  const authEmailProof = emailProofSince && { since: emailProofSince, mail: readMailSettings(process.env) };
+  const authEmailProof = readEmailProof(process.env, authSignUpCode);
   const allowedHostnamesFromEnvRaw = process.env.PAPERCLIP_ALLOWED_HOSTNAMES;
   const allowedHostnamesFromEnv = allowedHostnamesFromEnvRaw
     ? allowedHostnamesFromEnvRaw

@@ -15,7 +15,7 @@ import {
   MAILS_IN_TOTAL,
   MAILS_PER_ADDRESS,
 } from "../auth/email-proof.js";
-import { parseEmailProofSince, readMailSettings } from "../auth/email-proof-settings.js";
+import { parseEmailProofSince, readEmailProof, readMailSettings } from "../auth/email-proof-settings.js";
 import { resolveBetterAuthSessionFromHeaders } from "../auth/better-auth.js";
 import { createMailer } from "../auth/mail.js";
 import { buildSignUpProtection } from "../auth/sign-up-code.js";
@@ -92,6 +92,10 @@ describe("email proof settings", () => {
         PAPERCLIP_SMTP_FROM: "Paperclip <no-reply@example.com>",
       };
       expect(readMailSettings(env)).toMatchObject({ port: 587, password: SMTP_PASSWORD });
+      const withProof = { ...env, PAPERCLIP_AUTH_EMAIL_PROOF_SINCE: "2026-01-02T08:00:00Z" };
+      expect(readEmailProof(withProof, "a-shared-code")).toMatchObject({ since: new Date("2026-01-02T08:00:00Z") });
+      expect(() => readEmailProof(withProof, undefined)).toThrow("PAPERCLIP_AUTH_SIGN_UP_CODE_FILE");
+      expect(readEmailProof(env, undefined)).toBeUndefined();
       for (const name of Object.keys(env)) expect(() => readMailSettings({ ...env, [name]: "" })).toThrow(name);
       expect(() => readMailSettings({ ...env, PAPERCLIP_SMTP_PORT: "0" })).toThrow("PAPERCLIP_SMTP_PORT");
       expect(() => readMailSettings({ ...env, PAPERCLIP_SMTP_FROM: "nobody" })).toThrow("PAPERCLIP_SMTP_FROM");
@@ -121,7 +125,7 @@ describe("email proof", () => {
   });
 
   type Row = Record<string, unknown>;
-  const createAuth = (options: { proof: boolean; allowPlainText?: boolean }, db = { user: [] as Row[], session: [] as Row[], account: [] as Row[], verification: [] as Row[] }) => {
+  const createAuth = (options: { proof: boolean; allowPlainText?: boolean; rateLimit?: boolean }, db = { user: [] as Row[], session: [] as Row[], account: [] as Row[], verification: [] as Row[] }) => {
     const sendMail = createMailer(
       {
         host: "127.0.0.1",
@@ -137,15 +141,15 @@ describe("email proof", () => {
       secret: "a-test-secret-with-enough-characters",
       database: memoryAdapter(db),
       emailAndPassword: { enabled: true, requireEmailVerification: false, disableSignUp: false },
-      rateLimit: { enabled: false },
+      rateLimit: { enabled: options.rateLimit ?? false },
       ...buildSignUpProtection({ domains: ["example.com"], code: undefined }),
-      plugins: options.proof ? [emailProofPlugin({ since: new Date("2027-01-02T11:00:00Z"), sendMail })] : [],
+      plugins: options.proof ? [emailProofPlugin({ since: new Date("2027-01-02T11:00:00Z"), sendMail, revokeKeys: async () => undefined })] : [],
     });
     const post = (path: string, body: Row) =>
       auth.handler(
         new Request(`http://localhost:3100/api/auth${path}`, {
           method: "POST",
-          headers: { "content-type": "application/json", origin: "http://localhost:3100" },
+          headers: { "content-type": "application/json", origin: "http://localhost:3100", "x-forwarded-for": "203.0.113.7" },
           body: JSON.stringify(body),
         }),
       );
@@ -283,12 +287,66 @@ describe("email proof", () => {
     await mailNumber(MAILS_PER_ADDRESS + 1);
   });
 
-  it("limits the mails to all addresses together", () => {
-    const countMail = createMailLimit();
-    for (let i = 0; i < MAILS_IN_TOTAL; i += 1) countMail(`p${i}@example.com`);
-    expect(() => countMail("last@example.com")).toThrow("Too many codes");
+  it("limits the mails to all addresses together and warns once", () => {
+    const warned = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const limit = createMailLimit();
+    for (let i = 0; i < MAILS_IN_TOTAL; i += 1) limit.count(`p${i}@example.com`);
+    expect(() => limit.check("last@example.com")).toThrow("Too many codes");
+    expect(() => limit.count("last@example.com")).toThrow("Too many codes");
+    expect(warned).toHaveBeenCalledTimes(1);
     vi.setSystemTime(Date.now() + MAIL_WINDOW_MS);
-    expect(() => countMail("last@example.com")).not.toThrow();
+    expect(() => limit.count("last@example.com")).not.toThrow();
+  });
+
+  it("makes no account when no mail can be sent to it", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const { db, signUp } = createAuth({ proof: true });
+    for (let i = 0; i < MAILS_PER_ADDRESS; i += 1) await signUp();
+    db.user.length = 0;
+    expect(await codeIn(await signUp())).toBe("TOO_MANY_EMAIL_CODES");
+    expect(db.user).toHaveLength(0);
+  });
+
+  it("lets one client try only a few codes in a short time", async () => {
+    const { verify } = createAuth({ proof: true, rateLimit: true });
+    const answers = [];
+    for (let i = 0; i < 4; i += 1) answers.push((await verify("000000")).status);
+    expect(answers).toEqual([400, 400, 400, 429]);
+  });
+
+  it("does not let wrong requests hold up the owner", async () => {
+    const { auth, signUp, verify } = createAuth({ proof: true });
+    await signUp();
+    const code = codeOf(await mailNumber(1));
+    const { password } = await auth.$context;
+    const check = password.verify;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    password.verify = async (input) => {
+      if (input.password === "password-of-stranger") await held;
+      return check(input);
+    };
+    const wrongRequest = verify("000000", "a@example.com", "password-of-stranger");
+    expect((await verify(code)).status).toBe(200);
+    release();
+    expect(await codeIn(await wrongRequest)).toBe("INVALID_OTP");
+  });
+
+  it("refuses the code when a newer sign-up replaced the password during the check", async () => {
+    const { auth, db, signUp, verify } = createAuth({ proof: true });
+    await signUp("a@example.com", "password-of-owner");
+    const code = codeOf(await mailNumber(1));
+    const { password } = await auth.$context;
+    const check = password.verify;
+    password.verify = async (input) => {
+      password.verify = check;
+      const right = await check(input);
+      // The moment after the password is replaced and before the new code ends the old one.
+      db.account[0]!.password = await password.hash("password-of-stranger");
+      return right;
+    };
+    expect(await codeIn(await verify(code, "a@example.com", "password-of-owner"))).toBe("INVALID_OTP");
+    expect(db.user[0]!.emailVerified).toBe(false);
   });
 
   it("gives the same answer for a new and for a known address, and tells only the owner", async () => {

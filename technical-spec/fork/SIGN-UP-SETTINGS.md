@@ -58,19 +58,28 @@ to the moment when you switch the proof on, in UTC.
   false. No database change is necessary.
 - An account made **at or after** this time gets no session before the person enters the code from
   the email. The database keeps the time when the server made the account. No request can change it.
-- A sign-in from before the proof ends when the person proves the address. Only the browser that
-  entered the code stays signed in.
+- At start, the server ends every sign-in and every board API key of the accounts that wait for
+  their proof. It does this again when the password of such an account is replaced and when the person
+  proves the address. Only the browser that entered the code stays signed in.
+- A company or an agent key that was made with such an account stays. When you set a date in the past,
+  look at the accounts made between this date and the restart.
+- The proof needs the shared sign-up code (`PAPERCLIP_AUTH_SIGN_UP_CODE_FILE`). Without it, a stranger
+  could use up the mails or take the place of a person who waits for a code.
+- Run **one server process** for one database, and stop the old one before the new one starts. The
+  lock that keeps two sign-ups for one address apart is in the memory of the process.
 - **Do not move the date forward later.** All accounts made before the new date would then work
   without proof. The server refuses a date in the future for the same reason.
-- The server does not start when the date is not valid, when a mail setting is missing, or when the
-  password file is missing or empty.
+- The server does not start when the date is not valid, when the sign-up code or a mail setting is
+  missing, or when the password file is missing or empty.
 
 What a new person sees: after "Create Account", the page asks for the 6-digit code from the email.
 The code is valid for 10 minutes and for 5 attempts. "Send a new code" makes the old code invalid. A
 person who closes the page signs in with the same password and gets a new code.
 
 Limits: 5 mails for each address in one hour, and 100 mails for the whole server in one hour. The
-limits are in memory and do not depend on `PAPERCLIP_AUTH_RATE_LIMIT_ENABLED`.
+limits are in memory and do not depend on `PAPERCLIP_AUTH_RATE_LIMIT_ENABLED`. At the limit the server
+makes no new account, and the log has the line `New accounts are paused: too many account mails in one
+hour`. People with a proved or older account can still sign in.
 
 Mail is always encrypted on the way to the mail server. The server does not use a mail server that
 offers no TLS. When a mail cannot be sent, the page does not show it, because this could tell a

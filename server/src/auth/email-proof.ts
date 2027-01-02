@@ -3,6 +3,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import { emailOTP } from "better-auth/plugins";
 import type { BetterAuthPlugin, User } from "better-auth/types";
 import { z } from "zod";
+import { logger } from "../middleware/logger.js";
 import type { SendMail } from "./mail.js";
 
 export const EMAIL_CODE_MINUTES = 10;
@@ -29,7 +30,7 @@ function createAddressLock() {
 /** Limits mail for each address and for the server, also when the Better Auth limiter is off. */
 export function createMailLimit() {
   const windows = new Map<string, { count: number; endsAt: number }>();
-  return (email: string) => {
+  const check = (email: string) => {
     const now = Date.now();
     for (const [key, entry] of windows) if (now >= entry.endsAt) windows.delete(key);
     const limits = [["", MAILS_IN_TOTAL], [email, MAILS_PER_ADDRESS]] as const;
@@ -39,12 +40,19 @@ export function createMailLimit() {
         message: "Too many codes were requested. Try again in one hour.",
       });
     }
-    for (const [key] of limits) {
-      const entry = windows.get(key) ?? { count: 0, endsAt: now + MAIL_WINDOW_MS };
+  };
+  const count = (email: string) => {
+    check(email);
+    for (const key of ["", email]) {
+      const entry = windows.get(key) ?? { count: 0, endsAt: Date.now() + MAIL_WINDOW_MS };
       entry.count += 1;
       windows.set(key, entry);
+      if (key === "" && entry.count === MAILS_IN_TOTAL) {
+        logger.warn({ limit: MAILS_IN_TOTAL }, "New accounts are paused: too many account mails in one hour");
+      }
     }
   };
+  return { check, count };
 }
 
 /**
@@ -52,14 +60,23 @@ export function createMailLimit() {
  *
  * An account that was made at or after `since` and has no verified address cannot get a
  * session. The rule is in the hook that makes the session row, so it holds for every way to
- * sign in, and a session from before the switch is not accepted either. Older accounts need no proof. The server itself writes `createdAt`, and no
- * route can change it, so a new account cannot look old.
+ * sign in, and a session from before the switch is not accepted either. Older accounts need no
+ * proof. The server itself writes `createdAt`, and no route can change it, so a new account
+ * cannot look old.
+ *
+ * The address lock is in the memory of this process. Two servers on one database would need
+ * a lock in the database.
  *
  * The codes come from the Better Auth email OTP plugin. Its functions are called from here
  * and the plugin is not registered, because its public routes would also allow sign-in
  * without a password and mail to any address on request of a stranger.
  */
-export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
+export function emailProofPlugin(options: {
+  since: Date;
+  sendMail: SendMail;
+  /** Ends the keys that work without a session. */
+  revokeKeys: (userId: string) => Promise<void>;
+}) {
   const otp = emailOTP({
     expiresIn: EMAIL_CODE_MINUTES * 60,
     allowedAttempts: EMAIL_CODE_ATTEMPTS,
@@ -67,9 +84,19 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
     sendVerificationOTP: async () => undefined, // Mail is sent by `sendCode`.
   });
   const withAddressLock = createAddressLock();
-  const countMail = createMailLimit();
+  const mailLimit = createMailLimit();
   const needsProof = (user: Pick<User, "emailVerified" | "createdAt">) =>
     !user.emailVerified && new Date(user.createdAt) >= options.since;
+
+  const endAccess = async (adapter: { deleteUserSessions: (userId: string) => Promise<void> }, userId: string) => {
+    await adapter.deleteUserSessions(userId);
+    await options.revokeKeys(userId);
+  };
+
+  // Before the account row is made. Otherwise a person gets an account but no mail.
+  const beforeSignUp = createAuthMiddleware(async (ctx) => {
+    if (typeof ctx.body?.email === "string") mailLimit.check(ctx.body.email.toLowerCase());
+  });
 
   const afterSignUpOrSignIn = createAuthMiddleware(async (ctx) => {
     const { internalAdapter, password, returned } = ctx.context;
@@ -78,7 +105,7 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
     if (isSignUp ? returned instanceof Error : !refusedForProof) return;
 
     const email = String(ctx.body.email).toLowerCase();
-    countMail(email);
+    mailLimit.count(email);
 
     // A sign-up for an address that waits for its proof replaces the password. Otherwise a
     // stranger could take the address first and then share the account with its real owner.
@@ -88,7 +115,7 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
       await withAddressLock(email, async () => {
         const user = (await internalAdapter.findUserByEmail(email))?.user;
         if (!user || user.id === madeNow || !needsProof(user)) return;
-        await internalAdapter.deleteUserSessions(user.id);
+        await endAccess(internalAdapter, user.id);
         await internalAdapter.updatePassword(user.id, hash);
         await internalAdapter.updateUser(user.id, { name: ctx.body.name });
       });
@@ -150,7 +177,10 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
         },
       },
     }),
+    // The general limit is much higher, and each request hashes a password.
+    rateLimit: [{ pathMatcher: (path) => path === "/email-proof/verify", window: 10, max: 3 }],
     hooks: {
+      before: [{ matcher: (ctx) => ctx.path === "/sign-up/email", handler: beforeSignUp }],
       after: [
         { matcher: (ctx) => ctx.path === "/sign-up/email" || ctx.path === "/sign-in/email", handler: afterSignUpOrSignIn },
         { matcher: (ctx) => ctx.path === "/get-session", handler: afterGetSession },
@@ -171,18 +201,28 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
         async (ctx) => {
           const { internalAdapter, password } = ctx.context;
           const email = ctx.body.email.toLowerCase();
-          return withAddressLock(email, async () => {
+          const findWaiting = async () => {
             const found = await internalAdapter.findUserByEmail(email, { includeAccounts: true });
             const hash = found?.accounts.find((account) => account.providerId === "credential")?.password;
-            const mayProve =
-              found && hash && needsProof(found.user)
-                ? await password.verify({ hash, password: ctx.body.password })
-                : void (await password.hash(ctx.body.password)); // Same work for an unknown address.
-            if (!found || !mayProve) throw new APIError("BAD_REQUEST", { code: "INVALID_OTP", message: "Invalid OTP" });
+            return found && hash && needsProof(found.user) ? { user: found.user, hash } : undefined;
+          };
+          const refuse = () => new APIError("BAD_REQUEST", { code: "INVALID_OTP", message: "Invalid OTP" });
 
-            // A session from before the proof can belong to somebody else. It would work again after the
-            // proof, so it must end first. Nobody can get a new one before the code is accepted.
-            await internalAdapter.deleteUserSessions(found.user.id);
+          // The slow password check is outside the lock, so wrong requests cannot hold up the owner.
+          const checked = await findWaiting();
+          const mayProve = checked
+            ? await password.verify({ hash: checked.hash, password: ctx.body.password })
+            : void (await password.hash(ctx.body.password)); // Same work for an unknown address.
+          if (!checked || !mayProve) throw refuse();
+
+          return withAddressLock(email, async () => {
+            // A newer sign-up can have replaced the password since the check.
+            const found = await findWaiting();
+            if (!found || found.user.id !== checked.user.id || found.hash !== checked.hash) throw refuse();
+
+            // A session or key from before the proof can belong to somebody else. It would work again after
+            // the proof, so it must end first. Nobody can get a new one before the code is accepted.
+            await endAccess(internalAdapter, found.user.id);
             await otp.endpoints.verifyEmailOTP({
               context: ctx.context,
               headers: ctx.headers ?? new Headers(),
