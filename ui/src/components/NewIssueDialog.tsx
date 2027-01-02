@@ -7,6 +7,7 @@ import { useCompany } from "../context/CompanyContext";
 import { useAdapterCapabilities } from "../adapters/use-adapter-capabilities";
 import { executionWorkspacesApi } from "../api/execution-workspaces";
 import { issuesApi } from "../api/issues";
+import { issueTemplatesApi } from "../api/issueTemplates";
 import { MissingUserSecretsBanner } from "../pages/secrets/MissingUserSecretsBanner";
 import { instanceSettingsApi } from "../api/instanceSettings";
 import { projectsApi } from "../api/projects";
@@ -79,8 +80,10 @@ import { AgentIcon } from "./AgentIconPicker";
 import { InlineEntitySelector, type InlineEntityOption } from "./InlineEntitySelector";
 import { getTrustPreset } from "../lib/trust-policy-ui";
 import { ReusableExecutionWorkspaceSelect } from "./ReusableExecutionWorkspaceSelect";
+import { IssueTemplateSelect } from "./IssueTemplateSelect";
 
 const DRAFT_KEY = "paperclip:issue-draft";
+const TEMPLATE_FORCED_TODO_STATUSES = new Set(["in_progress", "in_review", "done"]);
 const DEBOUNCE_MS = 800;
 
 type VisualViewportLayout = {
@@ -156,6 +159,7 @@ interface IssueDraft {
   selectedExecutionWorkspaceId?: string;
   useIsolatedExecutionWorkspace?: boolean;
   workMode?: IssueWorkMode;
+  issueTemplateKey?: string;
 }
 
 type StagedIssueFile = {
@@ -500,6 +504,7 @@ export function NewIssueDialog() {
   const [executionWorkspaceMode, setExecutionWorkspaceMode] = useState<string>("shared_workspace");
   const [selectedExecutionWorkspaceId, setSelectedExecutionWorkspaceId] = useState("");
   const [workMode, setWorkMode] = useState<IssueWorkMode>("standard");
+  const [issueTemplateKey, setIssueTemplateKey] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [dialogCompanyId, setDialogCompanyId] = useState<string | null>(null);
   const [stagedFiles, setStagedFiles] = useState<StagedIssueFile[]>([]);
@@ -538,6 +543,14 @@ export function NewIssueDialog() {
     queryFn: () => projectsApi.list(effectiveCompanyId!),
     enabled: !!effectiveCompanyId && newIssueOpen,
   });
+  // A failed template load must not block creating an Issue: the select just stays empty.
+  const { data: issueTemplates } = useQuery({
+    queryKey: queryKeys.issueTemplates.list(effectiveCompanyId!),
+    queryFn: () => issueTemplatesApi.list(effectiveCompanyId!),
+    enabled: Boolean(effectiveCompanyId) && newIssueOpen,
+    retry: false,
+  });
+  const templateStartsAtTodo = Boolean(issueTemplateKey) && TEMPLATE_FORCED_TODO_STATUSES.has(status);
   const {
     data: reusableExecutionWorkspaces,
     isLoading: reusableExecutionWorkspacesLoading,
@@ -630,10 +643,20 @@ export function NewIssueDialog() {
     mutationFn: async ({
       companyId,
       stagedFiles: pendingStagedFiles,
+      templateKey,
       ...data
-    }: { companyId: string; stagedFiles: StagedIssueFile[] } & Record<string, unknown>) => {
+    }: { companyId: string; stagedFiles: StagedIssueFile[]; templateKey?: string } & Record<string, unknown>) => {
       const issue = await issuesApi.create(companyId, data);
       const failures: string[] = [];
+      let templateFailed = false;
+
+      if (templateKey) {
+        try {
+          await issueTemplatesApi.apply(issue.id, templateKey);
+        } catch {
+          templateFailed = true;
+        }
+      }
 
       for (const stagedFile of pendingStagedFiles) {
         try {
@@ -653,18 +676,28 @@ export function NewIssueDialog() {
         }
       }
 
-      return { issue, companyId, failures };
+      return { issue, companyId, failures, templateFailed };
     },
-    onSuccess: ({ issue, companyId, failures }) => {
+    onSuccess: ({ issue, companyId, failures, templateFailed }) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.listMineByMe(companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.listTouchedByMe(companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.listUnreadTouchedByMe(companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(companyId) });
       if (draftTimer.current) clearTimeout(draftTimer.current);
+      const prefix = (companies.find((company) => company.id === companyId)?.issuePrefix ?? "").trim();
+      const issueRef = issue.identifier ?? issue.id;
+      if (templateFailed) {
+        pushToast({
+          title: "Đã tạo Issue nhưng chưa áp dụng được mẫu",
+          body: `Issue ${issueRef} đã được tạo nhưng mẫu chưa được áp dụng.`,
+          tone: "warn",
+          action: prefix
+            ? { label: `Open ${issueRef}`, href: `/${prefix}/issues/${issueRef}` }
+            : undefined,
+        });
+      }
       if (failures.length > 0) {
-        const prefix = (companies.find((company) => company.id === companyId)?.issuePrefix ?? "").trim();
-        const issueRef = issue.identifier ?? issue.id;
         pushToast({
           title: `Created ${issueRef} with upload warnings`,
           body: `${failures.length} staged ${failures.length === 1 ? "file" : "files"} could not be added.`,
@@ -734,6 +767,7 @@ export function NewIssueDialog() {
       executionWorkspaceMode,
       selectedExecutionWorkspaceId,
       workMode,
+      issueTemplateKey,
     });
   }, [
     newIssueOpen,
@@ -753,6 +787,7 @@ export function NewIssueDialog() {
     executionWorkspaceMode,
     selectedExecutionWorkspaceId,
     workMode,
+    issueTemplateKey,
   ]);
 
   const handleTitleChange = useCallback((nextTitle: string) => {
@@ -792,6 +827,7 @@ export function NewIssueDialog() {
     executionWorkspaceMode,
     selectedExecutionWorkspaceId,
     workMode,
+    issueTemplateKey,
     newIssueOpen,
     queueDraftSave,
   ]);
@@ -829,6 +865,7 @@ export function NewIssueDialog() {
       setAssigneeChrome(false);
       setExecutionWorkspaceMode(defaultExecutionWorkspaceMode);
       setWorkMode(nextWorkMode);
+      setIssueTemplateKey("");
       setSelectedExecutionWorkspaceId(newIssueDefaults.executionWorkspaceId ?? "");
       executionWorkspaceDefaultProjectId.current = hasExplicitProjectWorkspaceId || defaultProject
         ? defaultProjectId || null
@@ -856,6 +893,7 @@ export function NewIssueDialog() {
       setAssigneeChrome(false);
       setExecutionWorkspaceMode(defaultExecutionWorkspaceModeForIssueDefaults(newIssueDefaults, defaultProject));
       setWorkMode(nextWorkMode);
+      setIssueTemplateKey("");
       setSelectedExecutionWorkspaceId(newIssueDefaults.executionWorkspaceId ?? "");
       executionWorkspaceDefaultProjectId.current = hasExplicitProjectWorkspaceId || newIssueDefaults.executionWorkspaceId || defaultProject
         ? defaultProjectId || null
@@ -901,6 +939,7 @@ export function NewIssueDialog() {
             ),
       );
       setWorkMode(nextWorkMode);
+      setIssueTemplateKey(draft.issueTemplateKey ?? "");
       setSelectedExecutionWorkspaceId(
         hasExplicitExecutionWorkspaceId
           ? (newIssueDefaults.executionWorkspaceId ?? "")
@@ -931,6 +970,7 @@ export function NewIssueDialog() {
       setAssigneeThinkingEffort("");
       setAssigneeChrome(false);
       setExecutionWorkspaceMode(defaultExecutionWorkspaceModeForIssueDefaults(newIssueDefaults, defaultProject));
+      setIssueTemplateKey("");
       setSelectedExecutionWorkspaceId(newIssueDefaults.executionWorkspaceId ?? "");
       executionWorkspaceDefaultProjectId.current = hasExplicitProjectWorkspaceId || newIssueDefaults.executionWorkspaceId || defaultProject
         ? defaultProjectId || null
@@ -997,6 +1037,7 @@ export function NewIssueDialog() {
     setExecutionWorkspaceMode("shared_workspace");
     setSelectedExecutionWorkspaceId("");
     setWorkMode("standard");
+    setIssueTemplateKey("");
     setExpanded(false);
     setDialogCompanyId(null);
     setStagedFiles([]);
@@ -1027,6 +1068,7 @@ export function NewIssueDialog() {
     setExecutionWorkspaceMode("shared_workspace");
     setSelectedExecutionWorkspaceId("");
     setWorkMode("standard");
+    setIssueTemplateKey("");
   }
 
   function discardDraft() {
@@ -1073,9 +1115,10 @@ export function NewIssueDialog() {
     createIssue.mutate({
       companyId: effectiveCompanyId,
       stagedFiles,
+      templateKey: issueTemplateKey,
       title: currentTitle,
       description: currentDescription || undefined,
-      status,
+      status: templateStartsAtTodo ? "todo" : status,
       priority: priority || "medium",
       workMode,
       ...(selectedAssigneeAgentId ? { assigneeAgentId: selectedAssigneeAgentId } : {}),
@@ -2208,6 +2251,19 @@ export function NewIssueDialog() {
             <Tag className="h-3 w-3" />
             Labels
           </button> */}
+
+          {/* Evidence template */}
+          <div className="flex min-w-0 flex-col gap-1">
+            <IssueTemplateSelect
+              templates={issueTemplates ?? []}
+              value={issueTemplateKey}
+              onChange={setIssueTemplateKey}
+              disabled={createIssue.isPending}
+            />
+            {templateStartsAtTodo ? (
+              <p className="text-(length:--text-micro) text-muted-foreground">Issue có mẫu sẽ bắt đầu ở Todo</p>
+            ) : null}
+          </div>
 
           <input
             ref={stageFileInputRef}

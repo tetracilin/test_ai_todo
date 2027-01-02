@@ -9,8 +9,15 @@ import { IssueEvidenceChecklist } from "./IssueEvidenceChecklist";
 
 const requirementsApi = vi.hoisted(() => ({ list: vi.fn(), assignLink: vi.fn(), assignAttachment: vi.fn() }));
 const issuesApi = vi.hoisted(() => ({ listEvidenceLinks: vi.fn(), listAttachments: vi.fn() }));
+const templatesApi = vi.hoisted(() => ({ list: vi.fn(), apply: vi.fn() }));
 vi.mock("@/api/issueEvidenceRequirements", () => ({ issueEvidenceRequirementsApi: requirementsApi }));
 vi.mock("@/api/issues", () => ({ issuesApi }));
+vi.mock("@/api/issueTemplates", () => ({ issueTemplatesApi: templatesApi }));
+
+const template = {
+  key: "goods-receipt", version: 1, title: "Nhập hàng", description: "Hồ sơ nhập hàng", approver: "pm",
+  requirements: [{ key: "photo", label: "Ảnh đóng gói", minCount: 1, required: true, phase: "before_done" }],
+};
 
 const req = (o: Record<string, unknown> = {}) => ({ id: "req-photo", key: "photo", label: "Ảnh thi công", minCount: 1, required: true, phase: "before_done", filledCount: 0, missing: true, ...o });
 const link = (o: Record<string, unknown> = {}) => ({ id: "link-1", issueId: "issue-1", requirementId: null, providerKey: "web", objectType: "link", externalId: "https://example.com/design", displayTitle: "Bản vẽ thiết kế", sanitizedCanonicalUrl: null, contentPath: null, contentType: null, source: "manual", createdAt: "2026-09-01T00:00:00.000Z", ...o });
@@ -39,7 +46,7 @@ function choose(container: HTMLElement, label: string, value: string) {
 function renderChecklist(container: HTMLDivElement) {
   const root = createRoot(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  flushSync(() => root.render(<QueryClientProvider client={queryClient}><IssueEvidenceChecklist issueId="issue-1" /></QueryClientProvider>));
+  flushSync(() => root.render(<QueryClientProvider client={queryClient}><IssueEvidenceChecklist companyId="company-1" issueId="issue-1" /></QueryClientProvider>));
   return root;
 }
 function clickRetry(container: HTMLElement) {
@@ -54,6 +61,10 @@ describe("IssueEvidenceChecklist", () => {
     issuesApi.listEvidenceLinks.mockResolvedValue([]); issuesApi.listAttachments.mockResolvedValue([]);
     requirementsApi.assignLink.mockResolvedValue({ id: "link-1", issueId: "issue-1", requirementId: "req-photo" });
     requirementsApi.assignAttachment.mockResolvedValue({ id: "attachment-1", issueId: "issue-1", requirementId: null });
+    templatesApi.list.mockReset();
+    templatesApi.apply.mockReset();
+    templatesApi.list.mockResolvedValue([template]);
+    templatesApi.apply.mockResolvedValue({ templateKey: "goods-receipt", templateVersion: 1, addedKeys: ["photo"], items: [req({ key: "photo", label: "Ảnh đóng gói" })], complete: false });
   });
   afterEach(() => { vi.clearAllMocks(); container.remove(); });
   it("shows a full item with count, status and its assigned link", async () => {
@@ -108,10 +119,38 @@ describe("IssueEvidenceChecklist", () => {
     await waitForAssertion(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Evidence requirement does not belong to this issue"));
     expect(selectFor(container, "Bản vẽ thiết kế").value).toBe(""); flushSync(() => root.unmount());
   });
-  it("shows nothing when the Issue has no requirements", async () => {
+  it("shows the apply-template button when the Issue has no requirements", async () => {
     const root = renderChecklist(container); await waitForAssertion(() => expect(requirementsApi.list).toHaveBeenCalled());
     await flush();
-    expect(container.textContent).toBe(""); expect(container.querySelector("select")).toBeNull(); flushSync(() => root.unmount());
+    expect(container.textContent).toContain("Hồ sơ bắt buộc");
+    const apply = [...container.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng mẫu");
+    expect(apply).not.toBeUndefined();
+    expect(container.querySelector("select")).toBeNull();
+    expect(templatesApi.list).not.toHaveBeenCalled();
+    flushSync(() => root.unmount());
+  });
+  it("applies a template from an empty list, and a second apply keeps the list with no error", async () => {
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("Áp dụng mẫu"));
+    const openButton = [...container.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng mẫu");
+    flushSync(() => openButton!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await waitForAssertion(() => expect(container.querySelector('select[aria-label="Mẫu hồ sơ"] option[value="goods-receipt"]')).not.toBeNull());
+    expect(templatesApi.list).toHaveBeenCalledWith("company-1");
+    choose(container, "Mẫu hồ sơ", "goods-receipt");
+    expect(container.textContent).toContain("Hồ sơ nhập hàng"); expect(container.textContent).toContain("Ảnh đóng gói");
+    const applyButton = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng");
+    flushSync(() => applyButton()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await waitForAssertion(() => expect(templatesApi.apply).toHaveBeenCalledWith("issue-1", "goods-receipt"));
+    // Same template again: the server adds nothing, so the list stays as it is and no error is shown.
+    const items = [req({ key: "photo", label: "Ảnh đóng gói" })];
+    requirementsApi.list.mockResolvedValue({ items, complete: false });
+    templatesApi.apply.mockResolvedValue({ templateKey: "goods-receipt", templateVersion: 1, addedKeys: [], items, complete: false });
+    requirementsApi.list.mockClear();
+    flushSync(() => applyButton()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await waitForAssertion(() => expect(templatesApi.apply).toHaveBeenCalledTimes(2));
+    await waitForAssertion(() => expect(requirementsApi.list).toHaveBeenCalled());
+    expect(container.textContent).toContain("Ảnh đóng gói"); expect(container.querySelector('[role="alert"]')).toBeNull();
+    flushSync(() => root.unmount());
   });
   it("shows a load error with a retry action instead of hiding the checklist", async () => {
     requirementsApi.list.mockRejectedValueOnce(new ApiError("Issue not found", 404, null));

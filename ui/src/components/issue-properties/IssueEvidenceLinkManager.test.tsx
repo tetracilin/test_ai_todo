@@ -278,7 +278,7 @@ describe("IssueEvidenceLinkManager", () => {
   });
   it("refetches the evidence checklist counts after an assigned link is removed", async () => {
     requirementApi.list.mockResolvedValue({ items: [{ id: "req-photo", key: "photo", label: "Ảnh thi công", minCount: 1, required: true, phase: "before_done", filledCount: 1, missing: false }], complete: true });
-    const root = renderManager(container, <IssueEvidenceChecklist issueId="issue-1" />);
+    const root = renderManager(container, <IssueEvidenceChecklist companyId="company-1" issueId="issue-1" />);
     await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thi công"));
     requirementApi.list.mockClear();
     const remove = [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Remove evidence commit a1b2c3d4e5f6");

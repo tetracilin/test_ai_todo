@@ -59,6 +59,22 @@ const mockIssuesApi = vi.hoisted(() => ({
   uploadAttachment: vi.fn(),
 }));
 
+const mockIssueTemplatesApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  apply: vi.fn(),
+}));
+
+const goodsReceiptTemplate = {
+  key: "goods-receipt",
+  version: 1,
+  title: "Nhập hàng",
+  description: "Hồ sơ nhập hàng",
+  approver: "pm" as const,
+  requirements: [
+    { key: "photo", label: "Ảnh đóng gói", minCount: 1, required: true, phase: "before_done" as const },
+  ],
+};
+
 const mockExecutionWorkspacesApi = vi.hoisted(() => ({
   list: vi.fn(),
   listSummaries: vi.fn(),
@@ -100,6 +116,10 @@ vi.mock("../context/ToastContext", () => ({
 
 vi.mock("../api/issues", () => ({
   issuesApi: mockIssuesApi,
+}));
+
+vi.mock("../api/issueTemplates", () => ({
+  issueTemplatesApi: mockIssueTemplatesApi,
 }));
 
 vi.mock("../api/execution-workspaces", () => ({
@@ -353,6 +373,17 @@ describe("NewIssueDialog", () => {
     mockIssuesApi.create.mockReset();
     mockIssuesApi.upsertDocument.mockReset();
     mockIssuesApi.uploadAttachment.mockReset();
+    mockIssuesApi.upsertDocument.mockResolvedValue({ id: "document-1" });
+    mockIssueTemplatesApi.list.mockReset();
+    mockIssueTemplatesApi.apply.mockReset();
+    mockIssueTemplatesApi.list.mockResolvedValue([goodsReceiptTemplate]);
+    mockIssueTemplatesApi.apply.mockResolvedValue({
+      templateKey: "goods-receipt",
+      templateVersion: 1,
+      addedKeys: ["photo"],
+      items: [],
+      complete: false,
+    });
     mockExecutionWorkspacesApi.list.mockReset();
     mockExecutionWorkspacesApi.listSummaries.mockReset();
     mockExecutionWorkspacesApi.listSummaries.mockResolvedValue([]);
@@ -1412,6 +1443,118 @@ describe("NewIssueDialog", () => {
     );
 
     act(() => root.unmount());
+  });
+
+
+  async function chooseTemplate(key = "goods-receipt") {
+    await waitForAssertion(() => expect(container.querySelector(`select[aria-label="Mẫu hồ sơ"] option[value="${key}"]`)).not.toBeNull());
+    const select = container.querySelector('select[aria-label="Mẫu hồ sơ"]') as HTMLSelectElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(select, key);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+  }
+
+  async function clickCreate() {
+    const button = Array.from(container.querySelectorAll("button")).find((candidate) => candidate.textContent?.includes("Create Task"));
+    expect(button).not.toBeUndefined();
+    await act(async () => { button!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    await flush();
+  }
+
+  describe("evidence template", () => {
+    it("applies the chosen template after creating the issue and before uploading a staged file", async () => {
+      dialogState.newIssueDefaults = { title: "Goods arrived" };
+      const { root } = renderDialog(container);
+      await flush();
+      await chooseTemplate();
+      expect(container.textContent).toContain("Hồ sơ nhập hàng");
+      expect(container.textContent).toContain("Ảnh đóng gói");
+      const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["hello"], "notes.txt", { type: "text/plain" })] });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+      await flush();
+      await clickCreate();
+      expect(mockIssuesApi.create).toHaveBeenCalledWith("company-1", expect.objectContaining({ title: "Goods arrived" }));
+      expect(mockIssuesApi.create.mock.calls[0][1]).not.toHaveProperty("templateKey");
+      await waitForAssertion(() => {
+        expect(mockIssueTemplatesApi.apply).toHaveBeenCalledWith("issue-2", "goods-receipt");
+        expect(mockIssuesApi.upsertDocument).toHaveBeenCalled();
+      });
+      expect(mockIssueTemplatesApi.apply.mock.invocationCallOrder[0]).toBeLessThan(mockIssuesApi.upsertDocument.mock.invocationCallOrder[0]);
+      act(() => root.unmount());
+    });
+
+    it("creates an issue without a template and makes the same requests as before", async () => {
+      dialogState.newIssueDefaults = { title: "Plain issue" };
+      const { root } = renderDialog(container);
+      await flush();
+      await clickCreate();
+      expect(mockIssuesApi.create).toHaveBeenCalledWith("company-1", expect.objectContaining({ title: "Plain issue", workMode: "standard" }));
+      expect(mockIssuesApi.create.mock.calls[0][1]).not.toHaveProperty("templateKey");
+      expect(mockIssueTemplatesApi.apply).not.toHaveBeenCalled();
+      expect(toastState.pushToast).not.toHaveBeenCalled();
+      act(() => root.unmount());
+    });
+
+    it("still creates the issue when the template list fails to load", async () => {
+      mockIssueTemplatesApi.list.mockRejectedValue(new Error("Templates unavailable"));
+      dialogState.newIssueDefaults = { title: "Still works" };
+      const { root } = renderDialog(container);
+      await flush();
+      await clickCreate();
+      expect(mockIssuesApi.create).toHaveBeenCalledWith("company-1", expect.objectContaining({ title: "Still works" }));
+      expect(mockIssueTemplatesApi.apply).not.toHaveBeenCalled();
+      act(() => root.unmount());
+    });
+
+    it("keeps the created issue and warns with a link when applying the template fails", async () => {
+      mockIssueTemplatesApi.apply.mockRejectedValue(new Error("Template not found"));
+      dialogState.newIssueDefaults = { title: "Goods arrived" };
+      const { root } = renderDialog(container);
+      await flush();
+      await chooseTemplate();
+      await clickCreate();
+      await waitForAssertion(() => {
+        const warning = toastState.pushToast.mock.calls.map(([toast]) => toast).find((toast) => toast.title === "Đã tạo Issue nhưng chưa áp dụng được mẫu");
+        expect(warning?.action).toEqual({ label: "Open PAP-2", href: "/PAP/issues/PAP-2" });
+      });
+      expect(mockIssuesApi.create).toHaveBeenCalledTimes(1);
+      expect(dialogState.closeNewIssue).toHaveBeenCalled();
+      act(() => root.unmount());
+    });
+
+    it("creates the issue at todo and says so when a template is chosen with a later status", async () => {
+      dialogState.newIssueDefaults = { title: "Started too early" };
+      const { root } = renderDialog(container);
+      await flush();
+      await chooseTemplate();
+      expect(container.textContent).not.toContain("Issue có mẫu sẽ bắt đầu ở Todo");
+      const inProgress = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.trim() === "In Progress");
+      expect(inProgress).not.toBeUndefined();
+      await act(async () => { inProgress!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await flush();
+      expect(container.textContent).toContain("Issue có mẫu sẽ bắt đầu ở Todo");
+      await clickCreate();
+      expect(mockIssuesApi.create).toHaveBeenCalledWith("company-1", expect.objectContaining({ title: "Started too early", status: "todo" }));
+      act(() => root.unmount());
+    });
+
+    it("keeps the template choice in the saved draft and clears it after creating", async () => {
+      const { root } = renderDialog(container);
+      await flush();
+      await typeTextareaValue(container.querySelector('textarea[placeholder="Task title"]') as HTMLTextAreaElement, "Goods arrived");
+      await chooseTemplate();
+      await waitForAssertion(() => {
+        expect(JSON.parse(localStorage.getItem("paperclip:issue-draft") ?? "{}").issueTemplateKey).toBe("goods-receipt");
+      }, 3_000);
+      await clickCreate();
+      await waitForAssertion(() => expect(localStorage.getItem("paperclip:issue-draft")).toBeNull());
+      expect(mockIssueTemplatesApi.apply).toHaveBeenCalledWith("issue-2", "goods-receipt");
+      expect((container.querySelector('select[aria-label="Mẫu hồ sơ"]') as HTMLSelectElement).value).toBe("");
+      act(() => root.unmount());
+    });
   });
 
   describe("graduated work-mode labels and status hues", () => {

@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { IssueAttachment, IssueEvidenceRequirement } from "@paperclipai/shared";
 import { issuesApi, type IssueEvidenceLink } from "@/api/issues";
 import { issueEvidenceRequirementsApi } from "@/api/issueEvidenceRequirements";
+import { issueTemplatesApi } from "@/api/issueTemplates";
 import { queryKeys } from "@/lib/queryKeys";
+import { IssueTemplateSelect } from "@/components/IssueTemplateSelect";
 
 const ROW = "flex items-center gap-2 rounded-md border border-border bg-card/50 px-2 py-1.5 text-sm";
 const SMALL = "text-(length:--text-micro)";
@@ -64,8 +66,43 @@ function AssignSelect({ issueId, kind, evidenceId, label, value, items }: {
   );
 }
 
+/** Picks a template for an Issue (PC-008). Applying the same template again only adds what is missing. */
+function ApplyTemplatePanel({ companyId, issueId }: { companyId: string; issueId: string }) {
+  const queryClient = useQueryClient();
+  const [templateKey, setTemplateKey] = useState("");
+  const templatesQuery = useQuery({
+    queryKey: queryKeys.issueTemplates.list(companyId),
+    queryFn: () => issueTemplatesApi.list(companyId),
+    retry: false,
+  });
+  const mutation = useMutation({
+    mutationFn: (key: string) => issueTemplatesApi.apply(issueId, key),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceRequirements(issueId) }); },
+  });
+  if (templatesQuery.isError) {
+    return <LoadError message={errorMessage(templatesQuery.error, "Không tải được danh sách mẫu.")} onRetry={() => void templatesQuery.refetch()} />;
+  }
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-card/50 p-2.5">
+      <IssueTemplateSelect templates={templatesQuery.data ?? []} value={templateKey} onChange={setTemplateKey} disabled={mutation.isPending} noneLabel="Chọn mẫu" />
+      <button
+        type="button"
+        className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent/50 disabled:opacity-50"
+        disabled={!templateKey || mutation.isPending}
+        onClick={() => mutation.mutate(templateKey)}
+      >
+        Áp dụng
+      </button>
+      {mutation.error ? (
+        <p className={`${SMALL} text-destructive`} role="alert">{errorMessage(mutation.error, "Không áp dụng được mẫu.")}</p>
+      ) : null}
+    </div>
+  );
+}
+
 /** The evidence list of an Issue (PC-007): which items are filed and which are missing, and which link or attachment fills each item. */
-export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
+export function IssueEvidenceChecklist({ issueId, companyId }: { issueId: string; companyId: string }) {
+  const [applyOpen, setApplyOpen] = useState(false);
   const requirements = useQuery({ queryKey: queryKeys.issues.evidenceRequirements(issueId), queryFn: () => issueEvidenceRequirementsApi.list(issueId) });
   const linksQuery = useQuery({ queryKey: queryKeys.issues.evidenceLinks(issueId), queryFn: () => issuesApi.listEvidenceLinks(issueId) });
   const attachmentsQuery = useQuery({ queryKey: queryKeys.issues.attachments(issueId), queryFn: () => issuesApi.listAttachments(issueId) });
@@ -75,6 +112,21 @@ export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
     if (linksQuery.isError) void linksQuery.refetch();
     if (attachmentsQuery.isError) void attachmentsQuery.refetch();
   };
+  const applySection = (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <h3 className="text-sm font-semibold">Hồ sơ bắt buộc</h3>
+        <button
+          type="button"
+          className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent/50"
+          onClick={() => setApplyOpen((open) => !open)}
+        >
+          Áp dụng mẫu
+        </button>
+      </div>
+      {applyOpen ? <ApplyTemplatePanel companyId={companyId} issueId={issueId} /> : null}
+    </div>
+  );
   const errorSection = (message: string) => (
     <section className="space-y-2">
       <h3 className="px-1 text-sm font-semibold">Hồ sơ bắt buộc</h3>
@@ -85,7 +137,7 @@ export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
   // A failed load must not look like an Issue without requirements or without files.
   if (requirements.isError) return errorSection(errorMessage(requirements.error, "Không tải được danh sách hồ sơ bắt buộc."));
   const items = requirements.data?.items ?? [];
-  if (items.length === 0) return null;
+  if (items.length === 0) return <section className="space-y-2">{applySection}</section>;
   if (linksQuery.isError || attachmentsQuery.isError) {
     const error = linksQuery.isError ? linksQuery.error : attachmentsQuery.error;
     return errorSection(errorMessage(error, "Không tải được danh sách tệp hồ sơ."));
@@ -112,7 +164,7 @@ export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
   );
   return (
     <section className="space-y-2">
-      <h3 className="px-1 text-sm font-semibold">Hồ sơ bắt buộc</h3>
+      {applySection}
       <ul className="space-y-2">
         {items.map((item) => {
           const itemLinks = links.filter((link) => link.requirementId === item.id); const itemAttachments = attachments.filter((attachment) => attachment.requirementId === item.id);
