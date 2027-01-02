@@ -1,6 +1,6 @@
 import type { Message } from "discord.js";
 import type { DiscordDmDowntime, DiscordDmReplayPlan, DiscordIntegrationClient } from "./discordIntegrationClient.js";
-import { handleDirectMessage, type DirectMessageOutcome } from "./dmHandler.js";
+import { DmPairing, pairReplayedCaptions, postReply, submitDirectMessage, type DirectMessageOutcome } from "./dmHandler.js";
 
 /** Matches the WP-0 retry promise "mình sẽ thử lại trong 5 phút" in the downtime notice. */
 export const DM_RETRY_INTERVAL_MS = 5 * 60 * 1000;
@@ -22,6 +22,8 @@ export interface DmRecoveryContext {
   client: { users: { createDM(userId: string): Promise<DmChannelLike> } };
   paperclip: Pick<DiscordIntegrationClient, "sendDirectMessage" | "getDmReplayPlan" | "reportDmDowntime">;
   now?: () => number;
+  /** F-CAP-1 photo/caption pairing window for live DMs; the default is `DM_PAIRING_WINDOW_MS`. */
+  pairingWindowMs?: number;
 }
 
 interface Outage {
@@ -47,8 +49,13 @@ export class DmRecovery {
   private sweeping: Promise<void> | null = null;
   private pendingSweep: DowntimeCause | null = null;
   private stopped = false;
+  /** Engineers whose live DM failed while a sweep was running; the sweep's success says nothing about those. */
+  private readonly failedDuringSweep = new Set<string>();
+  private readonly pairing: DmPairing;
 
-  constructor(private readonly ctx: DmRecoveryContext) {}
+  constructor(private readonly ctx: DmRecoveryContext) {
+    this.pairing = new DmPairing(ctx, ctx.pairingWindowMs);
+  }
 
   private now() {
     return this.ctx.now?.() ?? Date.now();
@@ -56,8 +63,11 @@ export class DmRecovery {
 
   /** Handles a DM delivered live by the gateway. */
   async handleLive(message: Message): Promise<DirectMessageOutcome> {
-    const outcome = await handleDirectMessage(this.ctx, message);
+    // F-CAP-1: live DMs go through the pairing window, so a photo and its
+    // caption reach Paperclip as one capture.
+    const outcome = await this.pairing.handle(message);
     if (outcome === "unavailable") {
+      if (this.sweeping) this.failedDuringSweep.add(message.author.id);
       this.markOutage("paperclip_unreachable", message.author.id);
       await this.notifyDowntime();
     }
@@ -78,6 +88,7 @@ export class DmRecovery {
 
   stop() {
     this.stopped = true;
+    this.pairing.stop();
     this.clearRetry();
   }
 
@@ -137,6 +148,7 @@ export class DmRecovery {
   }
 
   private async runSweep(cause: DowntimeCause) {
+    this.failedDuringSweep.clear();
     let plan: DiscordDmReplayPlan;
     try {
       plan = await this.ctx.paperclip.getDmReplayPlan();
@@ -152,6 +164,7 @@ export class DmRecovery {
     let replayed = 0;
     let oldestReplayedAt: number | null = null;
     let unavailable = false;
+    let deferred = false;
     const affected = new Set(this.outage?.affected ?? []);
     for (const cursor of plan.cursors) {
       const result = await this.replayUser(cursor.discordUserId, cursor.afterMessageId);
@@ -164,6 +177,7 @@ export class DmRecovery {
       // Keep going: other engineers' replays may still succeed, and this one
       // resumes from the server's cursor on the next sweep.
       if (result.unavailable) unavailable = true;
+      if (result.deferred) deferred = true;
     }
     if (unavailable) {
       this.markOutage("paperclip_unreachable");
@@ -186,10 +200,12 @@ export class DmRecovery {
     }
     this.outage = null;
     this.clearRetry();
+    for (const discordUserId of this.failedDuringSweep) this.markOutage("paperclip_unreachable", discordUserId);
+    if (deferred) this.scheduleRetry();
   }
 
   private async replayUser(discordUserId: string, afterMessageId: string) {
-    const result = { answered: 0, oldestAt: null as number | null, unavailable: false };
+    const result = { answered: 0, oldestAt: null as number | null, unavailable: false, deferred: false };
     let channel: DmChannelLike;
     try {
       channel = await this.ctx.client.users.createDM(discordUserId);
@@ -197,31 +213,56 @@ export class DmRecovery {
       console.error("discord_dm_replay_channel_failed");
       return result;
     }
+    // The whole history first: a photo and its caption may sit on two pages.
+    const sent: Message[] = [];
     let after = afterMessageId;
-    for (let page = 0; page < REPLAY_MAX_PAGES; page += 1) {
+    let complete = false;
+    for (let page = 0; page < REPLAY_MAX_PAGES && !complete; page += 1) {
       let batch: Message[];
       try {
         batch = [...(await channel.messages.fetch({ after, limit: REPLAY_PAGE_SIZE })).values()];
       } catch {
         console.error("discord_dm_replay_fetch_failed");
-        return result;
+        break;
       }
       // Discord returns a page newest-first; answer in the order it was sent.
       batch.sort((left, right) => (BigInt(left.id) < BigInt(right.id) ? -1 : 1));
-      for (const message of batch) {
-        if (message.author.id !== discordUserId) continue;
-        const outcome = await handleDirectMessage(this.ctx, message, { replay: true });
-        if (outcome === "unavailable") {
-          result.unavailable = true;
-          return result;
-        }
-        if (outcome === "answered") {
-          result.answered += 1;
-          result.oldestAt = Math.min(result.oldestAt ?? message.createdTimestamp, message.createdTimestamp);
-        }
+      sent.push(...batch.filter((message) => message.author.id === discordUserId));
+      complete = batch.length < REPLAY_PAGE_SIZE;
+      if (!complete) after = batch[batch.length - 1]!.id;
+    }
+    // What follows the last message is unknown, and it may be its caption: leave it to the next sweep.
+    if (!complete && sent.pop()) result.deferred = true;
+
+    // The same order and the same rules as the live flow. A text before a photo
+    // goes first, because it may be a job order that creates the photo's Issue;
+    // its reply waits when the server says that it may be the caption instead.
+    const isLive = (messageId: string) => this.pairing.isLive(messageId);
+    const captions = pairReplayedCaptions(sent, this.ctx.pairingWindowMs, isLive);
+    let heldReply: { message: Message; reply: string } | null = null;
+    for (const [index, message] of sent.entries()) {
+      // The live flow has this one in hand, perhaps waiting for its caption.
+      const caption = captions.get(message.id);
+      const submission = isLive(message.id)
+        ? null
+        : await submitDirectMessage(this.ctx, message, { replay: true, ...(caption && !isLive(caption.id) ? { caption } : {}) });
+      if (submission?.outcome === "unavailable") {
+        result.unavailable = true;
+        return result;
       }
-      if (batch.length < REPLAY_PAGE_SIZE) break;
-      after = batch[batch.length - 1]!.id;
+      // The photo did not take the text before it along after all.
+      if (heldReply && submission?.outcome !== "answered") await postReply(heldReply.message, heldReply.reply);
+      heldReply = null;
+      if (submission?.outcome !== "answered") continue;
+
+      const next = sent[index + 1];
+      if (submission.holdReplyForCaption && next && captions.get(next.id) === message) {
+        heldReply = { message, reply: submission.reply };
+      } else if (await postReply(message, submission.reply) !== "answered") {
+        continue;
+      }
+      result.answered += 1;
+      result.oldestAt = Math.min(result.oldestAt ?? message.createdTimestamp, message.createdTimestamp);
     }
     return result;
   }

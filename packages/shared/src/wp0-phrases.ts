@@ -115,9 +115,9 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
       "evidence",
     ],
     gloss: "file a photo, file, or link as evidence on a card",
-    help: "gắn ảnh, tệp hoặc link vào thẻ làm bằng chứng để đóng được thẻ.",
+    help: "gửi kèm ảnh hoặc tệp, mình gắn vào thẻ làm bằng chứng để đóng được thẻ.",
     audience: "engineer",
-    shipped: false,
+    shipped: false, // works only where photos are stored; see `renderWp0HelpMessage`
   },
   digest: {
     canonical: "báo cáo ngày",
@@ -179,6 +179,7 @@ export const WP0_MESSAGE_IDS = [
   "storage_unavailable",
   "media_fetch_failed",
   "media_rejected",
+  "media_not_stored",
   "intake_created",
   "intake_created_triage",
   "intake_duplicate",
@@ -186,6 +187,8 @@ export const WP0_MESSAGE_IDS = [
   "capture_unstructured_triage",
   "no_open_cards",
   "capture_confirmed",
+  "capture_stored",
+  "capture_stored_triage",
   "confidential_refused",
   "agent_downtime",
   "agent_recovered",
@@ -271,6 +274,13 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
     retryOwner: null,
     usage: "Inbound attachment failed the content-type or size allowlist; nothing was fetched or stored.",
   },
+  // F-CAP-1 on a server without an evidence store. Honest and final: the engineer keeps the file.
+  media_not_stored: {
+    template: "Máy chủ này chưa bật lưu ảnh và tệp nên mình chưa lưu {{item}}. Bạn tải lên thẻ trên Paperclip hoặc đưa cho PM nhé.",
+    vars: ["item"],
+    retryOwner: null,
+    usage: "A photo or file arrived but this server has no evidence store configured; nothing was fetched or stored.",
+  },
   // PC-004 AC1 (F-004-1): a forwarded job order became a card with a project.
   intake_created: {
     template: "Mình đã tạo thẻ {{card}}: {{title}}. Thẻ đã giao cho bạn, xem tại {{url}}",
@@ -323,6 +333,21 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
     vars: ["card", "summary"],
     retryOwner: null,
     usage: "Successful capture. The correction path is part of the confirmation, not a separate turn.",
+  },
+  // What capture answers until the correction turn (F-CAP-5) ships: the three templates above
+  // promise to move the evidence on a card-number reply, and nothing acts on that reply yet.
+  capture_stored: {
+    template: "Đã lưu vào thẻ {{card}} — {{summary}}. Nếu sai thẻ thì nhờ PM chuyển giúp trên Paperclip nhé.",
+    vars: ["card", "summary"],
+    retryOwner: null,
+    usage: "Successful capture, sent while the card-number correction reply is not built (F-CAP-5).",
+  },
+  capture_stored_triage: {
+    template:
+      "Mình đã lưu {{summary}} vào thẻ phân loại {{card}}, không mất gì cả, nhưng chưa biết thuộc thẻ nào. Bạn hoặc PM chuyển sang đúng thẻ trên Paperclip nhé.",
+    vars: ["summary", "card"],
+    retryOwner: null,
+    usage: "The capture is stored but no open card could be chosen for it. Sent while F-CAP-5 is not built.",
   },
   // PC-004 AC3 / C16: confidential content is refused and nothing is stored.
   confidential_refused: {
@@ -548,15 +573,22 @@ export function wp0MessagePlaceholders(id: Wp0MessageId): { phrases: string[]; v
  * actually accepts. Verbs that are not shipped are named as not usable yet,
  * never described as if they worked.
  */
-export function renderWp0HelpMessage(): string {
-  const phrases = WP0_VERB_IDS.map((verbId) => WP0_VERB_PHRASES[verbId]);
+export function renderWp0HelpMessage(opts: {
+  /** This server has an evidence store, so F-CAP-1 files photos and the evidence verb works. */
+  photosStored?: boolean;
+} = {}): string {
+  const phrases = WP0_VERB_IDS.map((verbId) => ({
+    ...WP0_VERB_PHRASES[verbId],
+    shipped: WP0_VERB_PHRASES[verbId].shipped || (verbId === "evidence" && opts.photosStored === true),
+  }));
   const lines = ["Mình nhận các từ khoá sau (viết có dấu hay không dấu đều được):"];
   for (const phrase of phrases.filter(({ shipped }) => shipped)) {
     lines.push(`- "${phrase.canonical}" — ${phrase.help}`);
   }
   lines.push("Chuyển tiếp tin nhắn việc mới có chữ thì mình tự tạo thẻ, không cần gõ từ khoá.");
-  // True until F-CAP-1 stores the bytes; change this line together with it.
-  lines.push("Ảnh và tệp thì mình chưa lưu được, bạn tải lên thẻ trên Paperclip hoặc đưa cho PM nhé.");
+  lines.push(opts.photosStored
+    ? "Gửi ảnh hoặc tệp, kèm vài chữ mô tả, thì mình lưu làm bằng chứng vào thẻ của bạn, không cần gõ từ khoá."
+    : "Ảnh và tệp thì mình chưa lưu được, bạn tải lên thẻ trên Paperclip hoặc đưa cho PM nhé.");
   const comingSoon = phrases.filter(({ shipped }) => !shipped).map(({ canonical }) => `"${canonical}"`);
   if (comingSoon.length > 0) lines.push(`Sắp có, hiện chưa dùng được: ${comingSoon.join(", ")}.`);
   return lines.join("\n");

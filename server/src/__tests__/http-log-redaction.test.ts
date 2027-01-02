@@ -19,6 +19,17 @@ describe("HTTP logger redaction", () => {
     expect(HTTP_LOG_REDACT_PATHS).toContain('req.headers["x-api-key"]');
   });
 
+  it("logs the field names of a failed direct message, never what the engineer wrote", () => {
+    const body = { messageId: "message-1", content: "mật khẩu tủ điện", caption: { messageId: "message-2", content: "tầng 3" } };
+    const request = { originalUrl: "/api/integrations/discord/dm/inbound", url: "/integrations/discord/dm/inbound", body };
+
+    for (const response of [{ statusCode: 503 }, { statusCode: 500, __errorContext: { error: { message: "capture_not_filed" }, reqBody: body } }]) {
+      const props = buildFailedRequestLogProps(request, response);
+      expect(props.reqBodyFields).toEqual(["caption", "content", "messageId"]);
+      expect(JSON.stringify(props)).not.toMatch(/mật khẩu|tầng 3/u);
+    }
+  });
+
   it("redacts request and response header secrets from pino-http output", async () => {
     const chunks: string[] = [];
     const stream = new Writable({

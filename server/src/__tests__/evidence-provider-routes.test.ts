@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   companies,
@@ -364,11 +364,9 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
   });
 
   it("concurrent uploads of identical bytes never leak a second stored blob", async () => {
-    // A plain "SELECT for dedupe, then putFile if missing" both misses under
-    // concurrency, so both would store a blob and the loser's would be
-    // referenced by nothing at all -- not even an unlinked row the reaper
-    // could find. The atomic claim in `claimEvidenceObjectIdentity` gives
-    // exactly one winner, so only one blob is ever stored.
+    // Both may write a blob, because neither may trust a row whose bytes are
+    // not stored yet. The upsert has one winner and the other removes its own
+    // blob, so exactly one is left: the one the row names.
     const { companyId } = await seedCompany();
     const provider = createFakeStorageProvider();
     const storage = createStorageService(provider);
@@ -392,9 +390,47 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
 
     expect(a.externalObjectId).toBe(b.externalObjectId);
     expect([a.created, b.created].filter(Boolean)).toHaveLength(1);
-    expect(provider.puts).toBe(1);
+    const rows = await db.select().from(externalObjects).where(eq(externalObjects.companyId, companyId));
+    expect(rows).toHaveLength(1);
+    expect([...provider.objects.keys()]).toEqual([rows[0]!.data.objectKey]);
+  });
+
+  const pngUpload = (companyId: string) => ({ companyId, originalFilename: "a.png", declaredContentType: "image/png", body: PNG_BYTES, maxBytes: 10_000_000 });
+
+  it("stores the bytes again when an earlier upload died before it stored them", async () => {
+    const { companyId } = await seedCompany();
+    const provider = createFakeStorageProvider();
+    const [dead] = await db.insert(externalObjects)
+      .values({ companyId, providerKey: "minio", objectType: "file", externalId: createHash("sha256").update(PNG_BYTES).digest("hex"), data: {} })
+      .returning({ id: externalObjects.id });
+
+    const result = await uploadMinioEvidenceFile(db, createStorageService(provider), pngUpload(companyId));
+
+    expect(result).toMatchObject({ externalObjectId: dead!.id, created: true });
+    const [row] = await db.select().from(externalObjects).where(eq(externalObjects.id, dead!.id));
+    expect(provider.objects.get(String(row!.data.objectKey))).toEqual(PNG_BYTES);
+  });
+
+  it("keeps evidence that is already linked when another upload of the same bytes fails", async () => {
+    const { companyId, prefix } = await seedCompany();
+    const issueId = await seedIssue(companyId, prefix);
+    const provider = createFakeStorageProvider();
+    const failing = createFakeStorageProvider();
+    let failUpload!: (error: Error) => void;
+    failing.putObject = () => new Promise((_resolve, reject) => { failUpload = reject; });
+    const slow = uploadMinioEvidenceFile(db, createStorageService(failing), pngUpload(companyId));
+    const slowFailed = expect(slow).rejects.toThrow("NAS went away");
+    await vi.waitFor(() => expect(failUpload).toBeTypeOf("function"));
+
+    const filed = await request(createApp(provider))
+      .post(`/api/companies/${companyId}/issues/${issueId}/evidence-links/upload`)
+      .attach("file", PNG_BYTES, { filename: "a.png", contentType: "image/png" });
+    expect(filed.status).toBe(201);
+    failUpload(new Error("NAS went away"));
+    await slowFailed;
+
+    expect(await db.select().from(issueEvidenceLinks).where(eq(issueEvidenceLinks.issueId, issueId))).toHaveLength(1);
     expect(provider.objects.size).toBe(1);
-    expect(await db.select().from(externalObjects).where(eq(externalObjects.companyId, companyId))).toHaveLength(1);
   });
 
   // -- F-007-2's GC backstop.
