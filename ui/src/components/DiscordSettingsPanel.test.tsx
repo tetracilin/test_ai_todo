@@ -23,6 +23,7 @@ vi.mock("@/api/discord", async (importOriginal) => ({
 
 const unlinkedSettings = {
   link: { status: "unlinked" as const, discordUserId: null },
+  bridgeConfigured: true,
   preferences: [
     { eventType: "issue.created" as const, enabled: false, deliveryMode: "dm" as const, channelId: null },
   ],
@@ -99,6 +100,15 @@ describe("DiscordSettingsPanel", () => {
     expect(container.textContent).toContain("link-code-123");
     expect(container.textContent).toContain("within 10 minutes");
     expect(container.textContent).not.toMatch(/bot token|client secret/i);
+  });
+
+  it("says the bot is not set up and hides the link code when no bridge is configured", async () => {
+    mockDiscordApi.getSettings.mockResolvedValue({ ...unlinkedSettings, bridgeConfigured: false });
+    await render();
+
+    expect(container.textContent).toContain("The Discord bot is not set up on this server yet.");
+    const button = [...container.querySelectorAll("button")].find((element) => element.textContent?.includes("Create link code"));
+    expect(button).toBeUndefined();
   });
 
   it("saves enabled notification with selected mapped channel", async () => {

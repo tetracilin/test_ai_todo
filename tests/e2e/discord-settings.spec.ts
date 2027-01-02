@@ -5,6 +5,7 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 type DiscordSettings = {
   link: { status: "linked" | "unlinked"; discordUserId: string | null };
+  bridgeConfigured: boolean;
   preferences: Array<{ eventType: string; enabled: boolean; deliveryMode: "dm" | "channel"; channelId: string | null }>;
   guilds: Array<{ guildId: string; enabled: boolean }>;
   channels: Array<{ guildId: string; channelId: string; projectId: string; enabled: boolean; allowTaskCreate: boolean; notificationEvents: string[] }>;
@@ -20,6 +21,7 @@ async function createCompany(board: APIRequestContext) {
 function settings(linked = false): DiscordSettings {
   return {
     link: { status: linked ? "linked" : "unlinked", discordUserId: linked ? "discord-user-1" : null },
+    bridgeConfigured: true,
     preferences: [{ eventType: "issue.created", enabled: false, deliveryMode: "dm", channelId: null }],
     guilds: [{ guildId: "guild-1", enabled: true }],
     channels: [{ guildId: "guild-1", channelId: "channel-1", projectId: "project-1", enabled: true, allowTaskCreate: true, notificationEvents: ["issue.created"] }],

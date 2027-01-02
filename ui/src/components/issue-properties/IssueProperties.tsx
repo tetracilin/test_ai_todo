@@ -19,6 +19,7 @@ import { executionWorkspacesApi } from "../../api/execution-workspaces";
 import { instanceSettingsApi } from "../../api/instanceSettings";
 import { issuesApi } from "../../api/issues";
 import { projectsApi } from "../../api/projects";
+import { taskEstimatesApi } from "../../api/taskEstimates";
 import { useCompany } from "../../context/CompanyContext";
 import { useSidebar } from "../../context/SidebarContext";
 import { queryKeys } from "../../lib/queryKeys";
@@ -95,6 +96,7 @@ import {
   toDateTimeLocalValue,
 } from "./helpers";
 import { IssueEffortRow } from "./IssueEffortRow";
+import { IssueScheduleRow } from "./IssueScheduleRow";
 import { PropertyPicker } from "./property-picker";
 import { PropertyChip, PropertyRow, PropertySection } from "./primitives";
 import { issueReviewPolicyBadge } from "../../lib/review-policy";
@@ -158,6 +160,9 @@ interface IssuePropertiesProps {
   canRequestPlan?: boolean;
   /** Action for the Plan tab's empty-state "Ask agent to plan" CTA. */
   onRequestPlan?: () => void;
+  /** Whether the current user has write access. A read-only person sees the
+   * schedule slot but not its controls. The server still enforces the write. */
+  canWrite?: boolean;
 }
 
 export interface IssuePropertiesDocumentDeepLink {
@@ -207,6 +212,7 @@ export function IssueProperties({
   documentDeepLink,
   canRequestPlan = false,
   onRequestPlan,
+  canWrite = true,
 }: IssuePropertiesProps) {
   const { selectedCompanyId } = useCompany();
   const { isMobile } = useSidebar();
@@ -218,6 +224,13 @@ export function IssueProperties({
   });
   const taskWatchdogsEnabled = experimentalSettings?.enableTaskWatchdogs === true;
   const taskEstimatesEnabled = experimentalSettings?.enableTaskEstimates === true;
+  const { data: estimatorSettings, isError: estimatorSettingsError, refetch: refetchEstimatorSettings } = useQuery({
+    queryKey: queryKeys.companies.estimatorSettings(companyId ?? ""),
+    queryFn: () => taskEstimatesApi.getEstimatorSettings(companyId!),
+    enabled: taskEstimatesEnabled && !!companyId,
+  });
+  // Both the instance flag and the company switch must be on; the switch is off by default.
+  const taskEstimatesVisible = taskEstimatesEnabled && estimatorSettings?.settings.enabled === true;
   // Canonical positive gate controls the Properties | Plans | Artifacts shell.
   // The hook fails closed to the classic stacked sections while loading/error
   // and when no QueryClient is available; Classic Task Interface still wins.
@@ -2192,7 +2205,18 @@ export function IssueProperties({
           companyId={companyId ?? null}
           issueId={issue.id}
           status={issue.status}
-          enabled={taskEstimatesEnabled}
+          enabled={taskEstimatesVisible}
+        />
+        {taskEstimatesEnabled && estimatorSettingsError ? (
+          <PropertyRow label="Effort" wrap><span className="text-sm text-destructive" role="alert">Could not load effort settings.</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => void refetchEstimatorSettings()}>Retry</Button></PropertyRow>
+        ) : null}
+
+        <IssueScheduleRow
+          key={issue.id}
+          companyId={companyId ?? null}
+          issueId={issue.id}
+          canWrite={canWrite}
         />
 
         {showAssigneeAdapterOptions ? (

@@ -323,7 +323,7 @@ describeEmbeddedPostgres("prepareAgentDefaultsPayloadForJoinPersistence (hermes_
       tokenHash: `invite-token-${randomUUID()}`,
       allowedJoinTypes: "agent",
       defaultsPayload: null,
-      expiresAt: new Date("2027-03-10T00:00:00.000Z"),
+      expiresAt: new Date("2099-03-10T00:00:00.000Z"),
     });
 
     const joinDefaults = normalizeAgentDefaultsForJoin({
@@ -359,7 +359,7 @@ describeEmbeddedPostgres("prepareAgentDefaultsPayloadForJoinPersistence (hermes_
       capabilities: "Hermes gateway agent",
       agentDefaultsPayload: persistedDefaults,
       claimSecretHash: "claim-secret-hash",
-      claimSecretExpiresAt: new Date("2027-03-11T00:00:00.000Z"),
+      claimSecretExpiresAt: new Date("2099-03-11T00:00:00.000Z"),
     });
 
     const persistedJoinRequest = await db
