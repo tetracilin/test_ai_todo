@@ -6268,6 +6268,21 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "get",
+  path: "/api/issues/{id}/evidence-links/{linkId}/content",
+  tags: ["issues"],
+  summary: "Download a stored evidence file",
+  request: { params: z.object({ id: z.string(), linkId: z.string() }) },
+  responses: {
+    200: { description: "File content" },
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+    503: r.serverError,
+  },
+});
+
+registry.registerPath({
   method: "delete",
   path: "/api/issues/{id}/evidence-links/{linkId}",
   tags: ["issues"],
