@@ -142,6 +142,13 @@ const adapterDisplayMap: Record<string, AdapterDisplayInfo> = {
     icon: Cpu,
     comingSoon: true,
   },
+  factory_import: {
+    label: "Factory import",
+    description: "Holds runs imported from outside Paperclip",
+    icon: Cpu,
+    comingSoon: true,
+    hideFromVisualSelection: true,
+  },
 };
 
 // ---------------------------------------------------------------------------

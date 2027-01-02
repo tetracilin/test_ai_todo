@@ -139,6 +139,7 @@ Values: **yes** means recorded on a normal run; **partly** means recorded only u
 | `codex_local` | yes | yes | yes | yes | no | `packages/adapters/codex-local/src/server/execute.ts`, `packages/adapters/codex-local/src/server/parse.ts`, `packages/adapters/codex-local/src/ui/parse-stdout.ts` |
 | `cursor` | yes | yes | yes | yes | yes | `packages/adapters/cursor-local/src/server/execute.ts`, `packages/adapters/cursor-local/src/server/parse.ts`, `packages/adapters/cursor-local/src/ui/parse-stdout.ts` |
 | `cursor_cloud` | yes | yes | yes | no | no | `packages/adapters/cursor-cloud/src/server/execute.ts`, `packages/adapters/cursor-cloud/src/ui/parse-stdout.ts` |
+| `factory_import` | not verified | yes | yes | yes | yes | `server/src/services/imported-runs.ts`, `server/src/adapters/factory-import/index.ts`, `ui/src/adapters/factory-import/parse-stdout.ts` |
 | `grok_local` | yes | no | yes | yes | partly | `packages/adapters/grok-local/src/server/execute.ts`, `packages/adapters/grok-local/src/server/parse.ts`, `packages/adapters/grok-local/src/ui/parse-stdout.ts` |
 | `hermes_gateway` | yes | no | yes | yes | yes | `packages/adapters/hermes/src/gateway/server/execute.ts`, `packages/adapters/hermes/src/gateway/ui/parse-stdout.ts` |
 | `hermes_local` | no | yes | yes | partly | partly | `packages/adapters/hermes/src/server/execute.ts`, `packages/adapters/hermes/src/ui/parse-stdout.ts` |
@@ -165,6 +166,9 @@ Notes:
   those runtimes emit readable tool events is not verified.
 - `kimi_local` stores `toolCalls` and `toolResults` in `resultJson` (from `parseKimiJsonl`) and does not
   return `usage` or `costUsd`.
+- `factory_import` never runs a model. It holds runs posted to `POST /api/agents/:id/imported-runs`: the
+  transcript entries become the run log, and `usageJson` holds the tokens and cost the importer reports.
+  Whether a prompt entry is present depends on the importer, so the prompt is not verified.
 - `process` stores stdout and stderr in `resultJson` and has no prompt, token or cost fields.
 - `http` stores only the summary `HTTP <method> <url>`; the response body is dropped.
 - The ACP lane (`adapterConfig.engine="acp"`) of `claude_local`, `codex_local` and `kimi_local` is not

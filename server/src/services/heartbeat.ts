@@ -17675,6 +17675,12 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       });
     };
 
+    // A factory_import agent only holds imported runs; it is never woken.
+    if (agent.adapterType === "factory_import") {
+      await writeSkippedRequest("agent.factory_import_not_invokable");
+      return null;
+    }
+
     const schedulingSuppression = await getSchedulingSuppression();
     if (schedulingSuppression.suppressed) {
       await writeSkippedHeartbeatRequest("heartbeat.scheduling_suppressed", {
@@ -19533,6 +19539,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       let skipped = 0;
 
       for (const agent of allAgents) {
+        if (agent.adapterType === "factory_import") continue;
         const invokability = evaluateAgentInvokability(toAgentOrgRow(agent), agentsByCompany.get(agent.companyId) ?? []);
         if (!invokability.invokable) continue;
         const policy = parseHeartbeatPolicy(agent);

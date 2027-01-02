@@ -62,6 +62,7 @@ import {
 } from "../services/index.js";
 import { badRequest, conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
 import { createRunSecretRedactionRegistry } from "../services/run-secret-redaction.js";
+import { importedRunService } from "../services/imported-runs.js";
 import { assertAuthenticated, assertBoard, assertCompanyAccess, assertInstanceAdmin, buildActorSecretContext, getAccessibleResource, getActorInfo, hasCompanyAccess } from "./authz.js";
 import { runAdapterLoginStartSpine } from "./adapter-login-route-spine.js";
 import {
@@ -4426,6 +4427,32 @@ export function agentRoutes(
 
     res.status(202).json(run);
   };
+
+  // Receives a finished run from outside Paperclip (factory workers, reviewer,
+  // coder) for a `factory_import` agent. The 8 MB body limit is applied in app.ts.
+  router.post("/agents/:id/imported-runs", async (req, res) => {
+    const id = req.params.id as string;
+    const agent = await getAccessibleResource(req, res, svc.getById(id), "Agent not found");
+    if (!agent) return;
+    await assertCanCreateAgentsForCompany(req, agent.companyId);
+
+    const { created, run } = await importedRunService(db).importRun(id, req.body);
+    if (created) {
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId: agent.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: run.id,
+        action: "heartbeat.imported",
+        entityType: "heartbeat_run",
+        entityId: run.id,
+        details: { agentId: id, externalId: run.externalRunId },
+      });
+    }
+    res.status(created ? 201 : 200).json(await runRedactions.redactForRun(run.companyId, run.id, run));
+  });
 
   router.post("/agents/:id/wakeup", validate(wakeAgentSchema), async (req, res) => {
     await handleWakeupRoute(req, res, {
