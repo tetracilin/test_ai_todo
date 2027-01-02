@@ -874,9 +874,9 @@ const BOARD_ONLY_PREFIXES = [
 
 const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/companies/{companyId}/evidence/wedge-metric",
-  "GET /api/companies/{companyId}/evidence/digest-preview",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/promote",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/archive",
+  "GET /api/companies/{companyId}/evidence/digest-preview",
   "POST /api/companies/{companyId}/story-map/activities/{itemId}/move",
   "POST /api/companies/{companyId}/story-map/tasks/{itemId}/move",
   "POST /api/companies/{companyId}/story-map/releases/{itemId}/move",
@@ -6420,6 +6420,14 @@ const evidenceWedgeMetricRowSchema = z.object({
   band: z.enum(["pass", "iterate", "abort", "extend_window"]),
 });
 
+// WP-0 verb 3: deterministic daily digest text, previewed without sending.
+registry.registerPath({
+  method: "get", path: "/api/companies/{companyId}/evidence/digest-preview", tags: ["issues"],
+  summary: "Preview the daily evidence digest text for a company",
+  request: { params: z.object({ companyId: z.string() }), query: z.object({ at: z.string().optional() }) },
+  responses: { 200: r.ok(z.object({ text: z.string() })), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
 registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/evidence/wedge-metric",
@@ -6435,14 +6443,6 @@ registry.registerPath({
     }),
   },
   responses: { 200: r.ok(z.array(evidenceWedgeMetricRowSchema)), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
-});
-
-// WP-0 verb 3: deterministic daily digest text, previewed without sending.
-registry.registerPath({
-  method: "get", path: "/api/companies/{companyId}/evidence/digest-preview", tags: ["issues"],
-  summary: "Preview the daily evidence digest text for a company",
-  request: { params: z.object({ companyId: z.string() }), query: z.object({ at: z.string().optional() }) },
-  responses: { 200: r.ok(z.object({ text: z.string() })), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 // F-010-2 (PC-010 AC1/AC4/AC6, Slice-1 append-only subset): creates one row in the company's
