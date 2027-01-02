@@ -51,6 +51,8 @@ const SENSITIVE_KEYS = new Set<string>([
   "ticket",
   // The shared sign-up code that a person types to create an account.
   "signupcode",
+  // The code that proves an email address.
+  "otp",
 ]);
 
 const MAX_DEPTH = 6;

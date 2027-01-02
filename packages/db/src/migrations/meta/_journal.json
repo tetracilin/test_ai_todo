@@ -1667,6 +1667,13 @@
       "when": 1798812465369,
       "tag": "0239_numerous_vermin",
       "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1798873920851,
+      "tag": "0240_fuzzy_xorn",
+      "breakpoints": true
     }
   ]
 }

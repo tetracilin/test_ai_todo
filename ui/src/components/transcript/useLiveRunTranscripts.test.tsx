@@ -154,6 +154,30 @@ describe("useLiveRunTranscripts", () => {
     container.remove();
   });
 
+  it("hides home-path usernames while the settings are still loading", async () => {
+    useQueryMock.mockReturnValue({ data: undefined } as never);
+    function Harness() {
+      useLiveRunTranscripts({
+        companyId: "company-1",
+        runs: [{ id: "run-1", status: "succeeded", adapterType: "codex_local" }],
+      });
+      return null;
+    }
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<Harness />);
+      await Promise.resolve();
+    });
+
+    expect(buildTranscriptMock).toHaveBeenLastCalledWith(expect.anything(), null, { censorUsernameInLogs: true });
+    act(() => root.unmount());
+    container.remove();
+    useQueryMock.mockReturnValue({ data: { censorUsernameInLogs: false } });
+  });
+
   it("reports initial hydration until the first persisted-log read completes", async () => {
     let latestIsInitialHydrating = false;
     type RunLogResult = { runId: string; store: string; logRef: string; content: string; nextOffset: number };

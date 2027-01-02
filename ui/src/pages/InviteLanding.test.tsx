@@ -13,6 +13,7 @@ const acceptInviteMock = vi.hoisted(() => vi.fn());
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const verifyEmailCodeMock = vi.hoisted(() => vi.fn());
 const healthGetMock = vi.hoisted(() => vi.fn());
 const listCompaniesMock = vi.hoisted(() => vi.fn());
 const setSelectedCompanyIdMock = vi.hoisted(() => vi.fn());
@@ -29,6 +30,7 @@ vi.mock("../api/auth", () => ({
     getSession: () => getSessionMock(),
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
+    verifyEmailCode: (input: unknown) => verifyEmailCodeMock(input),
   },
 }));
 
@@ -278,7 +280,7 @@ describe("InviteLandingPage", () => {
   it.each([
     ["health says so", { signUpCodeRequired: true }],
     ["the server refuses a sign-up without it", {}],
-  ])("asks for the sign-up code when %s, and sends it", async (_case, health) => {
+  ])("asks for the sign-up code when %s, and then for the code from the email", async (_case, health) => {
     healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", ...health });
     const root = createRoot(container);
     await act(async () => {
@@ -317,8 +319,34 @@ describe("InviteLandingPage", () => {
       signUpEmailMock.mockRejectedValueOnce(Object.assign(new Error("Enter the code"), { code: "SIGN_UP_CODE_REQUIRED" }));
       await fillAndSubmit();
     }
+    let answer = (_: unknown) => {};
+    signUpEmailMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     await fillAndSubmit();
     expect(signUpEmailMock).toHaveBeenLastCalledWith(values);
+    // The person changes a field before the answer arrives. The code belongs to the first values.
+    await act(async () => {
+      const email = container.querySelector('input[name="email"]') as HTMLInputElement;
+      setValue.call(email, "other@example.com");
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => answer({ needsEmailCode: true }));
+
+    await flushReact();
+    const otp = container.querySelector('input[name="otp"]') as HTMLInputElement;
+    await act(async () => {
+      setValue.call(otp, "123456");
+      otp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    listCompaniesMock.mockRejectedValue(new Error("offline"));
+    await act(async () => {
+      container
+        .querySelector('[data-testid="email-code-form"]')!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushReact();
+    expect(verifyEmailCodeMock).toHaveBeenCalledWith({ email: values.email, password: values.password, otp: "123456" });
+    // The code is used up, so the page must say that the address is confirmed.
+    await vi.waitFor(() => expect(container.textContent).toContain("Your email address is confirmed, but"), { timeout: 5000 });
 
     await act(async () => {
       root.unmount();

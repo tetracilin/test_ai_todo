@@ -10,6 +10,7 @@ import { AuthPage } from "./Auth";
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
+const verifyEmailCodeMock = vi.hoisted(() => vi.fn());
 const healthGetMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/auth", () => ({
@@ -17,6 +18,7 @@ vi.mock("../api/auth", () => ({
     getSession: () => getSessionMock(),
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
+    verifyEmailCode: (input: unknown) => verifyEmailCodeMock(input),
   },
 }));
 
@@ -222,6 +224,55 @@ describe("AuthPage", () => {
       signUpCode: "a-shared-code",
     });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("sign-up code is not correct");
+    await act(async () => root.unmount());
+  });
+
+  it("asks for the code from the email before it opens the app", async () => {
+    let answer = (_: unknown) => {};
+    signUpEmailMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    signInEmailMock.mockResolvedValue({ needsEmailCode: true });
+    const { root } = await openSignUp();
+    await submit({ name: "Jane", email: "jane@example.com", password: "supersecret" });
+    // The person changes the fields before the answer arrives. The code belongs to the first values.
+    await submit({ email: "other@example.com", password: "another-password" });
+    await act(async () => answer({ needsEmailCode: true }));
+    await flushReact();
+    expect(container.textContent).toContain("We sent an email to jane@example.com");
+    expect(healthGetMock).toHaveBeenCalledTimes(1);
+
+    verifyEmailCodeMock.mockRejectedValueOnce(Object.assign(new Error("Invalid OTP"), { code: "INVALID_OTP" }));
+    await submit({ otp: "000000" });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("This code is not correct");
+
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Send a new code")!.click();
+    });
+    await flushReact();
+    expect(signInEmailMock).toHaveBeenCalledWith({ email: "jane@example.com", password: "supersecret" });
+    expect(container.textContent).toContain("We sent a new code");
+
+    await submit({ otp: " 123456 " });
+    expect(verifyEmailCodeMock).toHaveBeenLastCalledWith({ email: "jane@example.com", password: "supersecret", otp: "123456" });
+    expect(healthGetMock).toHaveBeenCalledTimes(2);
+    await act(async () => root.unmount());
+  });
+
+  it("opens the code form at sign-in when the mail limit is reached, and explains a replaced password", async () => {
+    signInEmailMock.mockRejectedValueOnce(Object.assign(new Error("Too many codes"), { code: "TOO_MANY_EMAIL_CODES" }));
+    signUpEmailMock.mockResolvedValue({ needsEmailCode: true });
+    const { root } = await openSignUp();
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Sign in")!.click();
+    });
+    await submit({ email: "jane@example.com", password: "supersecret" });
+    expect(container.querySelector('[data-testid="email-code-form"]')).not.toBeNull();
+
+    signInEmailMock.mockRejectedValueOnce(Object.assign(new Error("Invalid"), { code: "INVALID_EMAIL_OR_PASSWORD" }));
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Send a new code")!.click();
+    });
+    await flushReact();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("create the account again");
     await act(async () => root.unmount());
   });
 
