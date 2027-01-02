@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent, Artifact, Issue, IssueAttachment, IssueComment, IssueTreeControlPreview, IssueTreeHold, IssueWorkProduct } from "@paperclipai/shared";
-import { ONBOARDING_FIRST_TASK_ORIGIN_KIND } from "@paperclipai/shared";
+import { ONBOARDING_FIRST_TASK_ORIGIN_KIND, EVIDENCE_REQUIREMENTS_MISSING_CODE } from "@paperclipai/shared";
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
 import { NavigationType } from "react-router-dom";
 import { flushSync } from "react-dom";
@@ -11,11 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canBoardManageRuntime,
   canBoardResolveRecoveryAction,
+  canOverrideMissingEvidence,
   IssueDetail,
   readRecoveryReconcileWorkspaceId,
   shouldScrollIssueDetailToTopOnNavigation,
 } from "./IssueDetail";
 import { queryKeys } from "../lib/queryKeys";
+import { ApiError } from "../api/client";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 
 const mockIssuesApi = vi.hoisted(() => ({
@@ -3235,9 +3237,132 @@ describe("IssueDetail", () => {
       );
     expect(footer?.className).toContain("bg-background");
   });
+
+  function mockEvidenceAccess(role: "owner" | "operator") {
+    mockAuthApi.getSession.mockResolvedValue({ session: { userId: "user-1" }, user: { id: "user-1" } });
+    mockAccessApi.getCurrentBoardAccess.mockResolvedValue({
+      companyIds: ["company-1"], isInstanceAdmin: false, source: "session", keyId: null, user: null, userId: "user-1",
+      memberships: [{ companyId: "company-1", membershipRole: role, status: "active" }],
+    });
+  }
+  function evidenceRefusalError(have: number) {
+    const error = "Issue cannot be marked done while required evidence is missing";
+    return new ApiError(error, 422, {
+      error,
+      details: { code: EVIDENCE_REQUIREMENTS_MISSING_CODE, missing: [{ key: "packaging", label: "Ảnh đóng gói", have, need: 2 }] },
+    });
+  }
+  async function renderDetail() {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail />
+        </QueryClientProvider>,
+      );
+    });
+    await flushReact();
+    await flushReact();
+  }
+
+  it("opens the evidence refusal dialog instead of a toast and lets an owner close with a reason", async () => {
+    mockPushToast.mockClear();
+    const issue = createIssue({ status: "todo" });
+    mockIssuesApi.get.mockResolvedValue(issue);
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableIssuePlanDecompositions: false, enableExperimentalFileViewer: false, enableExternalObjects: false, enableTaskChatRedesign: false,
+    });
+    mockEvidenceAccess("owner");
+    mockIssuesApi.update.mockRejectedValueOnce(evidenceRefusalError(0));
+    await renderDetail();
+
+    const workspace = mockIssueWorkspaceCardRender.mock.calls.at(-1)?.[0] as {
+      onUpdate: (data: Record<string, unknown>) => void;
+    };
+    await act(async () => { workspace.onUpdate({ status: "done", comment: "Đã kiểm tra" }); });
+    await flushReact();
+    await waitForAssertion(() => {
+      expect(mockIssuesApi.update).toHaveBeenCalledWith("PAP-1", { status: "done", comment: "Đã kiểm tra" });
+      expect(container.textContent).toContain("Chưa đóng được Issue");
+      expect(container.textContent).toContain("Ảnh đóng gói: có 0, cần 2");
+      expect(container.textContent).toContain("Lý do đóng khi thiếu bằng chứng");
+    });
+    expect(mockPushToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Task update failed" }));
+    expect(container.querySelector('button[aria-label="Change status (current: todo)"]')).not.toBeNull();
+
+    const confirmButton = [...container.querySelectorAll("button")]
+      .find((b) => b.textContent?.trim() === "Vẫn đóng") as HTMLButtonElement;
+    const textarea = container.querySelector("textarea")!;
+    const setReason = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await flushReact();
+    };
+    await setReason("123456789");
+    expect(confirmButton.disabled).toBe(true);
+    await setReason("Đã kiểm tra thực tế");
+    expect(confirmButton.disabled).toBe(false);
+    const overrideError = "Only a company owner or admin can override missing evidence";
+    mockIssuesApi.update.mockRejectedValueOnce(new ApiError(overrideError, 403, { error: overrideError }));
+    await act(async () => { confirmButton.click(); });
+    await flushReact();
+    expect(mockIssuesApi.update).toHaveBeenLastCalledWith("PAP-1", {
+      status: "done", comment: "Đã kiểm tra", evidenceOverrideReason: "Đã kiểm tra thực tế",
+    });
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("Chưa đóng được Issue");
+      expect(container.textContent).toContain(overrideError);
+    });
+    expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Đã kiểm tra thực tế");
+    expect(mockPushToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Task update failed" }));
+  });
+
+  it("hides the override field from an operator and keeps the toast for other errors", async () => {
+    mockPushToast.mockClear();
+    mockIssuesApi.get.mockResolvedValue(createIssue({ status: "todo" }));
+    mockEvidenceAccess("operator");
+    mockIssuesApi.update.mockRejectedValueOnce(evidenceRefusalError(1));
+    await renderDetail();
+    const statusButton = container.querySelector<HTMLButtonElement>('button[aria-label="Change status (current: todo)"]');
+    expect(statusButton).not.toBeNull();
+    await act(async () => { statusButton!.click(); });
+    await flushReact();
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("Chưa đóng được Issue");
+      expect(container.textContent).toContain("Ảnh đóng gói: có 1, cần 2");
+    }, 1000);
+    expect(container.textContent).not.toContain("Lý do đóng khi thiếu bằng chứng");
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(container.querySelector('button[aria-label="Change status (current: todo)"]')).not.toBeNull();
+    expect(mockPushToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Task update failed" }));
+
+    mockIssuesApi.update.mockRejectedValueOnce(new ApiError("Status write failed", 500, { error: "Status write failed" }));
+    await act(async () => { statusButton!.click(); });
+    await flushReact();
+    await waitForAssertion(() => {
+      expect(mockPushToast).toHaveBeenCalledWith({ title: "Task update failed", body: "Status write failed", tone: "error" });
+    }, 1000);
+  });
 });
 
 describe("canBoardResolveRecoveryAction", () => {
+  it("only treats local implicit access and company owners or admins as evidence override roles", () => {
+    const base = { companyIds: ["company-1"], isInstanceAdmin: false, keyId: null, user: null, userId: "user-1" };
+    expect(canOverrideMissingEvidence("company-1", { ...base, source: "local_implicit" })).toBe(true);
+    expect(canOverrideMissingEvidence("company-1", {
+      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "owner", status: "active" }],
+    })).toBe(true);
+    expect(canOverrideMissingEvidence("company-1", {
+      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "admin", status: "active" }],
+    })).toBe(true);
+    expect(canOverrideMissingEvidence("company-1", {
+      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "operator", status: "active" }],
+    })).toBe(false);
+    expect(canOverrideMissingEvidence("company-1", {
+      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "viewer", status: "active" }],
+    })).toBe(false);
+  });
   it("falls back to companyIds when memberships are not populated", () => {
     expect(
       canBoardResolveRecoveryAction("company-1", {
