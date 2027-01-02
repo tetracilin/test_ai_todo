@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { accessApi } from "../api/access";
-import { getWedgeMetric, type EvidenceWedgeMetricRow } from "../api/evidenceMetrics";
+import { getOverrideMetric, getWedgeMetric, type EvidenceWedgeMetricRow } from "../api/evidenceMetrics";
 import { queryKeys } from "../lib/queryKeys";
 
 const MINIMUM_SAMPLE = 15;
@@ -39,6 +39,11 @@ function shareFor(row: EvidenceWedgeMetricRow): string {
   return row.ratio === null ? "-" : `${Math.round(row.ratio * 100)}%`;
 }
 
+function overrideVerdict(withinLimit: boolean | null): string {
+  if (withinLimit === null) return "-";
+  return withinLimit ? "Trong giới hạn" : "Vượt giới hạn 1/5";
+}
+
 const dateInputClass =
   "rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none";
 
@@ -54,6 +59,12 @@ export function CompanyProcessMetrics({ companyId }: { companyId: string }) {
   });
   const companyQuery = useQuery(queryFor("company"));
   const engineerQuery = useQuery(queryFor("engineer"));
+  const overrideQuery = useQuery({
+    queryKey: ["companies", companyId, "evidence-override-metric", from, to],
+    queryFn: () => getOverrideMetric(companyId, range),
+    retry: false,
+  });
+  const overrideRows = overrideQuery.data?.rows ?? [];
   const directoryQuery = useQuery({
     queryKey: queryKeys.access.companyUserDirectory(companyId),
     queryFn: () => accessApi.listUserDirectory(companyId),
@@ -143,6 +154,46 @@ export function CompanyProcessMetrics({ companyId }: { companyId: string }) {
           </tbody>
         </table>
       )}
+      <div className="space-y-2">
+        <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+          Ghi đè yêu cầu bằng chứng theo mẫu
+        </div>
+        {overrideQuery.isError ? (
+          <p className="text-xs text-destructive" data-testid="override-metric-error">
+            Không tải được số liệu ghi đè.
+            {overrideQuery.error instanceof Error ? ` ${overrideQuery.error.message}` : ""}
+          </p>
+        ) : overrideQuery.isLoading || overrideQuery.isFetching ? (
+          <p className="text-xs text-muted-foreground" data-testid="override-metric-loading">
+            Đang tải số liệu ghi đè…
+          </p>
+        ) : overrideRows.length === 0 ? (
+          <p className="text-xs text-muted-foreground" data-testid="override-metric-empty">
+            Chưa có Issue nào đóng theo mẫu
+          </p>
+        ) : (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="text-xs text-muted-foreground">
+                <th className="py-1 pr-2 font-medium">Mẫu</th>
+                <th className="py-1 pr-2 font-medium">Đã đóng</th>
+                <th className="py-1 pr-2 font-medium">Ghi đè</th>
+                <th className="py-1 font-medium">Kết quả</th>
+              </tr>
+            </thead>
+            <tbody>
+              {overrideRows.map((row) => (
+                <tr key={row.templateKey} data-testid="override-metric-row">
+                  <td className="py-1 pr-2">{row.templateKey}</td>
+                  <td className="py-1 pr-2">{row.closedCount}</td>
+                  <td className="py-1 pr-2">{row.overriddenCount}</td>
+                  <td className="py-1">{overrideVerdict(row.withinLimit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
