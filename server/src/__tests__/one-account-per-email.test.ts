@@ -20,6 +20,15 @@ describeEmbeddedPostgres("one account for one email address", () => {
     await tempDb?.cleanup();
   });
 
+  it("refuses a second row with the same address in other capital letters", async () => {
+    const row = (id: string, email: string) => ({ id, name: id, email, createdAt: new Date(), updatedAt: new Date() });
+    await db.insert(authUsers).values(row("first", "same@example.com"));
+    await expect(db.insert(authUsers).values(row("second", "Same@Example.com"))).rejects.toMatchObject({
+      cause: { code: "23505", constraint_name: "user_email_lower_uq" },
+    });
+    await db.delete(authUsers);
+  });
+
   it("makes one account when sign-ups for one address arrive together", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined); // Better Auth logs each refused row.
     const auth = betterAuth({
