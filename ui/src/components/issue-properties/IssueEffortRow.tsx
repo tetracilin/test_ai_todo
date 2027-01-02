@@ -52,6 +52,7 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
   const [range, setRange] = useState<Record<RangeField, string>>(EMPTY_RANGE);
   const [actual, setActual] = useState("");
   const [actualDirty, setActualDirty] = useState(false);
+  const [whyOpen, setWhyOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (draftIssueId !== issueId) {
@@ -60,6 +61,7 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
     setRange(EMPTY_RANGE);
     setActual("");
     setActualDirty(false);
+    setWhyOpen(false);
     setError(null);
   }
 
@@ -82,11 +84,23 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
     onError: (err) => setError(err instanceof Error && err.message ? err.message : "Could not save actual effort."),
   });
 
+  const generateEstimate = useMutation({
+    mutationFn: () => taskEstimatesApi.generate(companyId!, issueId),
+    onSuccess: async () => { setError(null); await queryClient.invalidateQueries({ queryKey }); },
+    onError: (err) => setError(err instanceof Error && err.message ? err.message : "Could not estimate effort."),
+  });
+
   if (!enabled || !companyId) return null;
 
   const effective = data?.effective ?? null;
   const hasRange = effective != null && effective.humanLowMinutes != null && effective.humanLikelyMinutes != null && effective.humanHighMinutes != null;
   const actualMinutes = parseManDays(actual, true);
+  const newest = data?.estimates[0] ?? null;
+  const failedReasons = newest?.status === "failed" ? (newest.reasons ?? []).filter((reason) => reason.trim() !== "") : [];
+  const whyReasons = (effective?.reasons ?? []).filter((reason) => reason.trim() !== "").slice(0, 3);
+  const rawSampleSize = effective?.inputsUsed?.sampleSize;
+  const sampleSize = typeof rawSampleSize === "number" ? rawSampleSize : null;
+  const canExplain = whyReasons.length > 0 || sampleSize != null;
 
   const handleSaveManual = () => {
     const low = parseManDays(range.low, false);
@@ -126,7 +140,28 @@ export function IssueEffortRow({ companyId, issueId, status, enabled }: IssueEff
             onClick={() => { setError(null); setEditing((value) => !value); }}>
             Set my own
           </Button>
+          <Button type="button" variant="outline" size="xs" disabled={generateEstimate.isPending}
+            onClick={() => { setError(null); generateEstimate.mutate(); }}>
+            Estimate
+          </Button>
+          {canExplain ? (
+            <Button type="button" variant="ghost" size="xs" aria-expanded={whyOpen}
+              onClick={() => setWhyOpen((value) => !value)}>
+              Why
+            </Button>
+          ) : null}
         </div>
+
+        {failedReasons.length > 0 ? (
+          <span className="text-xs text-destructive" role="status">{failedReasons.join(" · ")}</span>
+        ) : null}
+
+        {whyOpen && canExplain ? (
+          <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+            {whyReasons.map((reason, index) => <span key={`${index}-${reason}`}>{reason}</span>)}
+            {sampleSize != null ? <span>Similar tasks: {sampleSize}</span> : null}
+          </div>
+        ) : null}
 
         {effective && effective.agentLowMinutes != null && effective.agentHighMinutes != null ? (
           <span className="text-xs text-muted-foreground">Agent run time: {formatHours(effective.agentLowMinutes)}–{formatHours(effective.agentHighMinutes)} h</span>
