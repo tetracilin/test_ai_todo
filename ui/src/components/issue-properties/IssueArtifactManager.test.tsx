@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("@/api/issues", () => ({ issuesApi: api }));
+const healthApiMock = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("@/api/health", () => ({ healthApi: healthApiMock }));
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div data-slot="dialog">{children}</div> : null,
   DialogContent: ({ children, className }: { children: React.ReactNode; className?: string }) => <div data-slot="dialog-content" className={className}>{children}</div>,
@@ -107,6 +109,7 @@ describe("IssueArtifactManager", () => {
     api.listArtifactComments.mockResolvedValue({ comments: [{ id: "comment-1", body: "Document feedback", createdAt: "2026-08-29T00:00:00.000Z" }] });
     api.createArtifactEditorSession.mockResolvedValue({ actionUrl: "https://office.example.test/browser/edit", formParameters: { access_token: "opaque-short-lived-token", access_token_ttl: "123" } });
     api.saveMarkdownArtifact.mockResolvedValue({ id: "markdown-v2" });
+    healthApiMock.get.mockResolvedValue({ status: "ok", features: { officeEditorEnabled: true } });
   });
 
   afterEach(() => {
@@ -191,6 +194,23 @@ describe("IssueArtifactManager", () => {
     expect(canvas.className).toContain("sm:!max-w-none");
     expect(primary).not.toBeNull();
     expect(iframe.className).toContain("min-h-0 flex-1");
+    flushSync(() => root.unmount());
+  });
+
+  it("shows the note instead of the editor controls when the server has the editor turned off", async () => {
+    healthApiMock.get.mockResolvedValue({ status: "ok" });
+    api.createArtifactEditorSession.mockClear();
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("report.docx"));
+    clickArtifactAction(container, "report.docx", "Open editor");
+    await waitForAssertion(() =>
+      expect(container.textContent).toContain(
+        "Editing Word and Excel files in the browser is not turned on on this server.",
+      ),
+    );
+    expect([...container.querySelectorAll("button")].some((button) => button.textContent?.includes("Edit with OpenOffice"))).toBe(false);
+    expect(container.querySelector("a[download='report.docx']")).not.toBeNull();
+    expect(api.createArtifactEditorSession).not.toHaveBeenCalled();
     flushSync(() => root.unmount());
   });
 });

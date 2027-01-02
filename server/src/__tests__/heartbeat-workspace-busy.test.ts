@@ -610,6 +610,7 @@ describeEmbeddedPostgres("shared-workspace run serialization", () => {
       {
         issueId: fixture.issueId,
         wakeReason: "issue_comment_mentioned",
+        source: "comment.mention",
         commentId: randomUUID(),
       },
       "system",
@@ -654,6 +655,10 @@ describeEmbeddedPostgres("shared-workspace run serialization", () => {
     const finishedRetry = await waitForRunToLeaveActiveStates(retryRun!.id);
     expect(finishedRetry?.status).toBe("succeeded");
     expect(executedRunIds).toContain(retryRun!.id);
+    // Adapters need both to see that the agent was only mentioned: the retry has its own wake reason.
+    const retryContext = executedInputs.get(retryRun!.id)?.context as Record<string, unknown>;
+    expect(retryContext.source).toBe("comment.mention");
+    expect((retryContext.paperclipIssue as Record<string, unknown>).assigneeAgentId).toBe(fixture.agentId);
   });
 
   it("still cancels an assignee retry at promotion when the issue is reassigned", async () => {
