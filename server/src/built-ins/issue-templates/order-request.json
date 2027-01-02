@@ -1,0 +1,23 @@
+{
+  "key": "order-request",
+  "version": 1,
+  "title": "Đề nghị đặt hàng",
+  "description": "Ghi nhận đề nghị đặt hàng được chuyển sang phòng hợp đồng, kèm phiên bản BOM dùng để mua.",
+  "approver": null,
+  "requirements": [
+    {
+      "key": "order_request_document",
+      "label": "Đề nghị đặt hàng (ĐNĐH)",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "parts_list_reference",
+      "label": "Phiên bản BOM dùng để mua",
+      "minCount": 1,
+      "required": false,
+      "phase": "before_done"
+    }
+  ]
+}
