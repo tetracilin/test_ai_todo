@@ -318,6 +318,44 @@ describeEmbeddedPostgres("a number reply picks the Issue of a capture (F-CAP-5)"
     expect(await who.filesOn(triage.id)).toEqual(["b"]);
   });
 
+  it("does not take a photo for answered while its filing still waits for a lock", async () => {
+    const { who, cabinet, triage } = await withPhoto(["a"]);
+    let finish!: () => void;
+    let started!: () => void;
+    const isStarted = new Promise<void>((resolve) => { started = resolve; });
+    const holding = db.transaction(async (tx) => {
+      await tx.select().from(issues).where(eq(issues.id, triage.id)).for("update");
+      started();
+      await new Promise<void>((resolve) => { finish = resolve; });
+    });
+    await isStarted;
+    const filing = who.photo(["b"], { messageCreatedAt: new Date().toISOString() });
+    await vi.waitFor(async () => {
+      expect([...await db.execute(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%for update%'`)]).toHaveLength(1);
+    }, { timeout: 10_000 });
+    // Typed during the wait, with only the first photo's list on the screen.
+    const typedAt = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    finish();
+    await holding;
+    await filing;
+
+    await who.send("2", { messageCreatedAt: typedAt });
+
+    expect(await who.filesOn(cabinet.id)).toEqual(["a"]);
+    expect(await who.filesOn(triage.id)).toEqual(["b"]);
+  });
+
+  it("uses the list that was answered last, also when a replay filed an older photo after a newer one", async () => {
+    const { who, cabinet, triage } = await withPhoto(["newer"]);
+    await who.photo(["older"], { messageCreatedAt: new Date(Date.now() - 5 * 60_000).toISOString(), replay: true });
+
+    await who.send("2");
+
+    expect(await who.filesOn(cabinet.id)).toEqual(["older"]);
+    expect(await who.filesOn(triage.id)).toEqual(["newer"]);
+  });
+
   it("does not use a replayed number for a photo that was sent after it", async () => {
     const { who, cabinet, triage } = await withPhoto(["a"]);
     const typedAt = new Date();

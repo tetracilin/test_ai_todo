@@ -129,6 +129,8 @@ const filedFileSchema = z.object({ evidenceLinkId: z.string().uuid(), filename: 
 const captureFiledSchema = z.object({
   discordMessageId: z.string(),
   sentAt: z.string().datetime(),
+  /** When the filing was done and the bot could answer. The entry's own time is when the transaction began, before any wait for a lock. */
+  answeredAt: z.string().datetime(),
   caption: z.string().nullable(),
   /** Exactly the list the engineer saw, so a position always means what was on the screen. */
   offered: z.array(z.object({ id: z.string().uuid(), identifier: z.string() })),
@@ -476,6 +478,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         details: {
           discordMessageId: input.discordMessageId,
           sentAt: input.sentAt.toISOString(),
+          answeredAt: new Date().toISOString(),
           attachments: input.attachments.length,
           hasCaption: Boolean(input.caption),
           caption: input.caption,
@@ -498,7 +501,11 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     return triage ? { kind: "triage", card, summary, offered } : { kind: "filed", card, summary };
   }
 
-  /** The engineer's captures that a number sent at `sentAt` can be about, the last filed first. */
+  /**
+   * The engineer's captures that a number sent at `sentAt` can be about, the
+   * last answered first. Not the last sent: a photo that a replay files late is
+   * the one whose list the engineer saw last.
+   */
   async function recentCaptures(input: PickInput): Promise<FiledCapture[]> {
     const rows = await db.select({ issueId: activityLog.entityId, details: activityLog.details, filedAt: activityLog.createdAt })
       .from(activityLog)
@@ -514,7 +521,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       const parsed = captureFiledSchema.safeParse(details);
       // A replayed number never means a photo that was sent after it.
       return parsed.success && new Date(parsed.data.sentAt) <= input.sentAt ? [{ ...parsed.data, issueId, filedAt }] : [];
-    });
+    }).sort((left, right) => right.answeredAt.localeCompare(left.answeredAt));
   }
 
   /** Where the capture's files are after the moves so far. The counter orders them: two entries can carry equal times. */
@@ -544,9 +551,10 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     // The bot had not answered the latest capture yet when this was typed. A
     // place in the list on the screen still has one meaning. Anything else may
     // be about either capture, and a wrong guess would move the wrong files.
-    const shown = captures.find((capture) => capture.filedAt <= input.sentAt);
+    const wasShown = (capture: FiledCapture) => new Date(capture.answeredAt) <= input.sentAt;
+    const shown = captures.find(wasShown);
     const capture = shown && resolveWp0IssuePick(input.text, shown.offered.length)?.kind === "position" ? shown : latest;
-    if (capture.filedAt > input.sentAt) return settled(input.settle, async () => ({ kind: "too_early" }));
+    if (!wasShown(capture)) return settled(input.settle, async () => ({ kind: "too_early" }));
 
     const picked = resolveWp0IssuePick(input.text, capture.offered.length);
     if (!picked) return { kind: "no_capture" };

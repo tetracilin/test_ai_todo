@@ -808,8 +808,8 @@ title goes to an outside model, so the model call and F-CAP-2's re-prompt are go
     must be open and the engineer's own, checked again under the row lock. Another number moves
     the files again. With no match nothing moves. Evidence does not leave a `done` Issue, and
     files that someone already moved or removed on Paperclip stay as they are.
-  - **Which capture.** The last one that was sent before the number. If the bot had not answered
-    it yet when the number was typed, a place means the list before it, and an Issue number
+  - **Which capture.** Of those sent before the number, the one the bot answered last, because its
+    list is the last one on the screen. If that answer came after the number was typed, a place means the list before it, and an Issue number
     moves nothing and is asked for again.
   - **The record.** The offered list and the evidence link ids are in the `discord.capture_filed`
     activity entry, and each move is a `discord.capture_moved` entry. No table was added.
