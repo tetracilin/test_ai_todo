@@ -368,6 +368,26 @@ describeEmbeddedPostgres("a number reply picks the Issue of a capture (F-CAP-5)"
     expect(await who.filesOn(triage.id)).toEqual(["b"]);
   });
 
+  it.each([
+    ["moved the photo", "1"],
+    ["confirmed where the photo was", "2"],
+  ])("does not let a replayed number undo a later one that %s", async (_name, later) => {
+    const { who, cabinet, camera } = await withPhoto(["a"]);
+    await who.send("2");
+    // Typed now, but it reaches the server only after the next number did.
+    const failedAt = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await who.send(later);
+    const kept = later === "1" ? camera : cabinet;
+    const other = later === "1" ? cabinet : camera;
+
+    const replayed = await who.send(other.identifier, { messageCreatedAt: failedAt, replay: true });
+
+    expect(replayed.reply).toContain(`đang ở thẻ ${kept.identifier} rồi`);
+    expect(await who.filesOn(kept.id)).toEqual(["a"]);
+    expect(await who.filesOn(other.id)).toEqual([]);
+  });
+
   it("says so when the photo is already on that Issue", async () => {
     const { who, cabinet } = await withPhoto(["a"]);
     await who.send("2");

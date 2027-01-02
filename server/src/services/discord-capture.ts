@@ -111,7 +111,7 @@ export interface PickInput {
   settle: CaptureClaim["settle"];
 }
 
-/** Every kind except `no_capture` has settled the message. Only `moved` changed anything else. */
+/** Every kind except `no_capture` has settled the message. Only `moved` moved anything. */
 export type PickResult =
   /** No capture in the window: the number is not an answer to one, and the message is not settled. */
   | { kind: "no_capture" }
@@ -136,8 +136,8 @@ const captureFiledSchema = z.object({
   offered: z.array(z.object({ id: z.string().uuid(), identifier: z.string() })),
   files: z.array(filedFileSchema),
 });
-/** `discord.capture_moved`: where the same capture went, and the how manieth move it was. */
-const captureMovedSchema = z.object({ captureMessageId: z.string(), move: z.number().int(), files: z.array(filedFileSchema) });
+/** `discord.capture_picked`: an accepted number, where it left the capture, and the how manieth pick it was. */
+const capturePickedSchema = z.object({ captureMessageId: z.string(), sentAt: z.string().datetime(), pick: z.number().int(), files: z.array(filedFileSchema) });
 type FiledFile = z.infer<typeof filedFileSchema>;
 type FiledCapture = z.infer<typeof captureFiledSchema> & { issueId: string; filedAt: Date };
 
@@ -524,21 +524,21 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     }).sort((left, right) => right.answeredAt.localeCompare(left.answeredAt));
   }
 
-  /** Where the capture's files are after the moves so far. The counter orders them: two entries can carry equal times. */
+  /** Where the capture's files are after the picks so far. The counter orders them: two entries can carry equal times. */
   async function currentPlace(tx: Db, input: PickInput, capture: FiledCapture) {
     const rows = await tx.select({ issueId: activityLog.entityId, details: activityLog.details })
       .from(activityLog)
       .where(and(
         eq(activityLog.companyId, input.companyId),
-        eq(activityLog.action, "discord.capture_moved"),
+        eq(activityLog.action, "discord.capture_picked"),
         eq(activityLog.actorId, input.userId),
         gte(activityLog.createdAt, capture.filedAt),
       ));
-    let place = { issueId: capture.issueId, files: capture.files, move: 0 };
+    let place = { issueId: capture.issueId, files: capture.files, pick: 0, sentAt: null as Date | null };
     for (const { issueId, details } of rows) {
-      const parsed = captureMovedSchema.safeParse(details);
-      if (!parsed.success || parsed.data.captureMessageId !== capture.discordMessageId || parsed.data.move <= place.move) continue;
-      place = { issueId, files: parsed.data.files, move: parsed.data.move };
+      const parsed = capturePickedSchema.safeParse(details);
+      if (!parsed.success || parsed.data.captureMessageId !== capture.discordMessageId || parsed.data.pick <= place.pick) continue;
+      place = { issueId, files: parsed.data.files, pick: parsed.data.pick, sentAt: new Date(parsed.data.sentAt) };
     }
     return place;
   }
@@ -570,6 +570,11 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       // One number at a time for each engineer: the next one must see where this one put the files.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`discord-capture-pick:${input.companyId}:${input.userId}`}, 0))`);
       const place = await currentPlace(tx, input, capture);
+      if (place.sentAt && input.sentAt < place.sentAt) {
+        // This number failed at first, and the engineer has sent another one since. The later choice stands.
+        const [current] = await tx.select(cardColumns).from(issues).where(and(eq(issues.companyId, input.companyId), eq(issues.id, place.issueId)));
+        return current ? alreadyThere(current, place.files, capture) : noMatch;
+      }
       const [candidate] = await tx.select({ id: issues.id }).from(issues).where(and(named.where, ownOpenCard(input.companyId, input.userId)));
       if (!candidate) return noMatch;
 
@@ -581,31 +586,38 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       const [target] = await tx.select(cardColumns).from(issues).where(and(eq(issues.id, candidate.id), ownOpenCard(input.companyId, input.userId)));
       if (!target) return noMatch;
       const source = locked.find((issue) => issue.id === place.issueId);
-      if (source?.id === target.id) return { kind: "already_there", card: target, summary: captureSummary(place.files.map((item) => item.filename), capture.caption) };
+      const stays = source?.id === target.id;
       // Evidence does not leave a done Issue: the gate that let it close counted it (PC-001).
-      if (!source || source.status === "done") return { kind: "not_movable", card: source ?? { id: place.issueId, identifier: null, title: "" } };
+      if (!source || (source.status === "done" && !stays)) return { kind: "not_movable", card: source ?? { id: place.issueId, identifier: null, title: "" } };
 
-      const moved = await moveFiles(tx, input, { capture, files: place.files, source, target }, publications);
-      if (moved.length === 0) return { kind: "not_movable", card: source };
+      const files = stays ? place.files : await moveFiles(tx, input, { capture, files: place.files, source, target }, publications);
+      if (files.length === 0) return { kind: "not_movable", card: source };
+      // Also when nothing moved: it is the engineer's latest word, and an older number must not undo it.
       await logActivity(tx, {
         companyId: input.companyId,
         actorType: "user",
         actorId: input.userId,
-        action: "discord.capture_moved",
+        action: "discord.capture_picked",
         entityType: "issue",
         entityId: target.id,
         details: {
           discordMessageId: input.discordMessageId,
+          sentAt: input.sentAt.toISOString(),
           captureMessageId: capture.discordMessageId,
           caption: capture.caption,
-          move: place.move + 1,
+          pick: place.pick + 1,
           fromIssueId: source.id,
           fromIssueIdentifier: source.identifier,
-          files: moved,
+          files,
         },
       }, publications);
-      return { kind: "moved", card: target, summary: captureSummary(moved.map((item) => item.filename), capture.caption) };
+      if (stays) return alreadyThere(target, files, capture);
+      return { kind: "moved", card: target, summary: captureSummary(files.map((item) => item.filename), capture.caption) };
     });
+  }
+
+  function alreadyThere(card: CaptureCard, files: FiledFile[], capture: FiledCapture): PickResult {
+    return { kind: "already_there", card, summary: captureSummary(files.map((item) => item.filename), capture.caption) };
   }
 
   /** Moves what is still on `source` to `target` and returns it with the link ids it has there. */

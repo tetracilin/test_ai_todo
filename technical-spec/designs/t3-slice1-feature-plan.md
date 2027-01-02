@@ -812,7 +812,8 @@ title goes to an outside model, so the model call and F-CAP-2's re-prompt are go
     list is the last one on the screen. If that answer came after the number was typed, a place means the list before it, and an Issue number
     moves nothing and is asked for again.
   - **The record.** The offered list and the evidence link ids are in the `discord.capture_filed`
-    activity entry, and each move is a `discord.capture_moved` entry. No table was added.
+    activity entry, and each accepted number is a
+    `discord.capture_picked` entry. A number that is replayed after a later one moves nothing. No table was added.
   - **Filing.** Bytes go to the evidence bucket (provider `minio`), linked with
     `source = bot`, with one dossier Evidence-log line holding the caption verbatim (as a
     JSON string, so a line break or a backtick survives). A move writes the same line on the new
