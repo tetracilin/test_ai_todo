@@ -25,9 +25,9 @@ import {
 } from "../attachment-types.js";
 import { badRequest, forbidden, HttpError } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
-import { confidentialTermsFilter } from "../services/confidential-terms.js";
 import { discordCaptureService, type MediaFetch } from "../services/discord-capture.js";
 import { discordDmInbox } from "../services/discord-dm-inbox.js";
+import { confidentialTermsFilter } from "../services/confidential-terms.js";
 import { discordIntakeService } from "../services/discord-intake.js";
 import { issueService } from "../services/issues.js";
 import { createStructuringClient, type StructuringClientOptions } from "../services/wp0-structuring.js";

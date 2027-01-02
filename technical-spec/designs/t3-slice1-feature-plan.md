@@ -5,7 +5,7 @@ status: APPROVED
 owner: tetracilin
 derives_from: technical-spec/designs/t3-company-os-ssot.md
 targets: [backlog.md, roadmap.md]
-updated: 2026-09-07
+updated: 2027-01-02
 ---
 
 # T3 — Slice 1 feature decomposition (agent-implementable)
@@ -197,6 +197,26 @@ verb pipeline that belong to no single PC story. Every ID is greppable; the inde
 what tells you an ID's story, lane, and PR batch. Effort is dual-scale — `human:` a competent
 engineer, `CC:` Claude Code with review.
 
+> **Owner decisions 2027-01-02 (supersede the plan below where they differ).**
+> - **The pilot is field engineers taking photos, on Discord, for one week.** `PC-402` is
+>   Slice 2, not the pilot. The go/stop bands are unchanged.
+> - **Capture uses no outside model.** The model client that shipped with F-CAP-1 is to be
+>   removed; until then it stays unset on every server. The
+>   engineer picks the Issue by number: one open Issue → file there; several → the bot files on
+>   the engineer's catch-all Issue at once and replies with a numbered list of at most 9 open
+>   Issues (newest first), and the number moves the evidence; none → catch-all Issue. The list
+>   that was offered is recorded with the capture.
+> - **F-CAP-4** (≥90% Vietnamese eval suite) and **F-OPS-3** (LLM spend cap) are **not needed
+>   for the pilot** — there is no model call to evaluate or budget.
+> - **Stored evidence must be viewable in the app before the pilot** (images as pictures, other
+>   files as downloads).
+> - **OQ-2, OQ-3, OQ-4 are decided** (Team lead assembles the design handover, Director
+>   approves; Slice 2 records only the order request and the goods receipt; every software Issue
+>   needs a brief). **OQ-1 and OQ-5 stay open.**
+> - **Slice 2** is process templates with required evidence, then approvals, in the order goods
+>   receipt, fabrication and assembly, approvals, design, project template; it is being built on
+>   beta before the pilot result and stays unused until then.
+
 ### B.0.1 Unit index — ID → story → lane → PR batch
 
 | Unit | Story | Lane | PR batch | Depends on |
@@ -224,7 +244,7 @@ engineer, `CC:` Claude Code with review.
 | F-BRIEF-1 | WP-0 verb 2 | C | brief | F-CAP-1, F-002-1 |
 | F-DIGEST-1 / -2 | WP-0 verb 3 | C | digest | F-011-3, G-1, G-3 |
 | F-006-1 / -2 / -3 | PC-006 | D | export | F-002-3, F-011-3 |
-| F-402-1 / -2 / -3 | PC-402 | D | pilot-card | F-007-1, F-007-3 |
+| F-402-1 / -2 / -3 | PC-402 | D | dev-card (Slice 2) | F-007-1, F-007-3 |
 | F-003-1..4 | PC-003 | E | onboarding | F-003-1, F-DM-2, F-VERB-0 |
 | F-OPS-1 / -2 / -3 | WP-0 (ops ACs) | E | ops | F-DM-2, F-010-1, F-CAP-1 |
 | F-PILOT-1 / -2 / -3 | WP-0 (pilot protocol) | E | pilot | F-011-3, F-006-3, F-DIGEST-1 |
@@ -618,10 +638,10 @@ work package binds a second transport to the same pipeline (TODOS.md).
 | **F-004-3** | **Confidential-content refusal (NAS instructions)** | F-004-1 | human: 1d / CC: 45m |
 | F-DM-2 | Discord DM surface (intent, handler, auth gate, media) | G-2, F-VERB-0 | human: 1w / CC: 4h — ✅ shipped; media is metadata-gated only, byte fetch moved to F-CAP-1 |
 | F-DM-3 | Inbound persistence + replay across agent downtime | F-DM-2 | human: 2d / CC: 2h — ✅ shipped; Discord DM history is the durable store, content fingerprint for resent photos left to F-CAP-1 |
-| F-CAP-1 | Capture pipeline — one bounded LLM call | F-DM-2, F-007-1, F-002-1 | human: 1w / CC: 4h — ✅ shipped; the server makes the call, the bridge only pairs messages; this is the first `source=bot` producer |
+| F-CAP-1 | Capture pipeline — deterministic, no outside model *(owner decision 2027-01-02)* | F-DM-2, F-007-1, F-002-1 | human: 1w / CC: 4h — ✅ shipped (model-call build); re-scoped 2027-01-02: no model call, the engineer picks the Issue by number; this is the first `source=bot` producer |
 | F-CAP-2 | Capture fallback → unstructured triage capture | F-CAP-1 | human: 1d / CC: 1h — ✅ shipped; one re-prompt, then the engineer's triage Issue |
 | F-CAP-3 | Server-side write-target validation | F-CAP-1, F-003-1 | human: 1d / CC: 1h |
-| F-CAP-4 | Vietnamese eval suite (≥90% card matching) | F-CAP-1 | human: 3d / CC: 2h |
+| F-CAP-4 | Vietnamese eval suite (≥90% card matching) — **not needed for the pilot** *(owner decision 2027-01-02: no outside model)* | F-CAP-1 | human: 3d / CC: 2h |
 | F-CAP-5 | Wrong-card correction reply | F-CAP-1 | human: 1d / CC: 45m |
 | F-BRIEF-1 | Re-brief verb (on-demand + proactive) | F-CAP-1, F-002-1 | human: 3d / CC: 2h |
 | F-DIGEST-1 | PM digest (daily, PM + CTO) | F-011-3, G-1, G-3 | human: 3d / CC: 2h |
@@ -841,7 +861,7 @@ means guessing at the one artifact meant to make her the champion.
 today" so absence is visible. Delivery failure raises an operator alert — a silently missing
 digest is exactly the failure mode that recreates the PM's manual summary.
 
-### B.4 Lane D — export and pilot card
+### B.4 Lane D — export and PC-402 card (Slice 2)
 
 | ID | Feature | Depends on | Effort |
 |---|---|---|---|
@@ -869,9 +889,10 @@ within 24h.
 (`server/src/__tests__/fixtures/wp-close-export-example.md`, reusing the `dossier-example.md`
 pump-card story plus a second, cancelled card) and pinned by tests. PC-502's CTO retrieval test
 itself is not run yet — that is F-PILOT-2.
-**F-402-1/2/3** — the pilot card type. `in_progress` blocked without a linked brief
-(flowchart / REQ spec / PUC reference); commits on `PC-xxx` branches auto-link as evidence;
-close requires ≥1 commit + demo + test report.
+**F-402-1/2/3** — the software/firmware dev card type (Slice 2, no longer the Slice-1 pilot —
+owner decision 2027-01-02). `in_progress` blocked without a linked brief (a flowchart, a
+requirements spec or a product use case — OQ-4); commits on `PC-xxx` branches auto-link as
+evidence; close requires ≥1 commit + demo + test report.
 **F-402-1 is implemented at the same commit-point choke as PC-001's evidence gate** — the
 row-locked transaction in `issueService.update()` (`server/src/services/issues.ts:7842-7940`)
 — as a second transition rule in the same place, with the same feature-flag treatment and the
@@ -888,7 +909,7 @@ unified, and the second implementation would drift (review finding 1.4).
 | F-003-4 | Vietnamese engineer quickstart (1 page) | F-VERB-0 | human: 3h / CC: 20m |
 | F-OPS-1 | `technical-spec/fork/WP0-OPERATIONS.md` runbook home | F-DM-2, F-010-1 | human: 1d / CC: 1h |
 | F-OPS-2 | Alert routing + adoption-drop alarm | F-DM-2 | human: 1d / CC: 1h |
-| F-OPS-3 | LLM/bot spend cap under budgets | F-CAP-1 | human: 1d / CC: 1h |
+| F-OPS-3 | LLM/bot spend cap under budgets — **not needed for the pilot** *(owner decision 2027-01-02: no outside model)* | F-CAP-1 | human: 1d / CC: 1h |
 | F-PILOT-1 | Band-call query + min-n guard | F-011-3 | human: 4h / CC: 30m |
 | F-PILOT-2 | CTO retrieval test protocol + recorded result | F-006-3 | human: 4h / CC: 20m |
 | F-PILOT-3 | PM engagement signal tracking | F-DIGEST-1 | human: 4h / CC: 30m |
@@ -920,9 +941,9 @@ and alarm; per-pilot-week cost reported in the digest.
 **F-PILOT-1** — band call is mechanical: ≥80% pass / 50–79% iterate / <50% abort, with a
 **minimum n of 15** evidence items (below that, extend the window rather than call the band)
 and pilot-day downtime discounted. **The n counts `bot` + `manual` rows only — `system` rows
-(auto-linked commits) are excluded** (gate decision UC-1). Before the pilot starts, sanity-check
-against a recent week of `PC-402`-shaped work that 15 non-commit evidence items plausibly occur;
-if they do not, the band is uncallable and the pilot needs a second card type or a longer window.
+are excluded** (gate decision UC-1). Before the pilot starts, sanity-check against a recent
+week of field-engineer photo captures that 15 evidence items plausibly occur; if they do not,
+the band is uncallable and the pilot needs a second card type or a longer window.
 **F-PILOT-2** — at pilot end the CTO answers 3 real questions from dossiers and the WP-close
 export alone. Records that cannot be retrieved and used are not institutional memory — this is
 the actual value test, distinct from the adoption metric.
@@ -1051,16 +1072,20 @@ separate worktrees and coordinate, or sequence B behind A's first two units.
 run to completion inside G-2's lead time, which is why it starts first and why G-2 is filed on
 day 0.
 
-**Pilot-start gate:** F-VERB-0, F-DM-2/3, F-004-1..3, F-CAP-1..5 (with F-CAP-4 at ≥90%),
-F-BRIEF-1, F-DIGEST-1/2, F-003-1..4, F-OPS-1/2/3, F-PILOT-1, plus Lane A complete and F-010-2
-for verb 4. F-006-* and F-402-* may land during the pilot week. **F-000 and F-012-1 gate
-everything else in Lane A** and must land before any further schema object ships.
+**Pilot-start gate:** F-VERB-0, F-DM-2/3, F-004-1..3, F-CAP-1..3, F-CAP-5, F-BRIEF-1,
+F-DIGEST-1/2, F-003-1..4, F-OPS-1/2, F-PILOT-1, plus Lane A complete, F-010-2 for verb 4, and
+**stored evidence viewable in the app** (owner decision 2027-01-02). F-CAP-4 (≥90% eval suite)
+and F-OPS-3 (LLM spend cap) are **not needed for the pilot** — capture uses no outside model.
+F-006-* and F-402-* may land during the pilot week. **F-000 and F-012-1 gate everything else in
+Lane A** and must land before any further schema object ships.
 
 ---
 
 ## Open items carried into this plan
 
-- **OQ-1..OQ-5** from `backlog.md` — unchanged, none block Slice 1.
+- **OQ-2, OQ-3, OQ-4** from `backlog.md` — decided 2027-01-02 (Team lead assembles the design
+  handover, Director approves; Slice 2 records only the order request and the goods receipt;
+  every software Issue needs a brief). **OQ-1 and OQ-5** stay open.
 - **C13** — re-decided: Discord-only pilot. The post-pilot channel comparison (WhatsApp vs
   Zalo OA) is a recorded input to the deferred WhatsApp WP, not a Slice 1 item.
 - **gbrain depth** (PC-014) — memory source vs full knowledge plane. Blocks PC-014 only.
