@@ -550,7 +550,9 @@ export function NewIssueDialog() {
     enabled: Boolean(effectiveCompanyId) && newIssueOpen,
     retry: false,
   });
-  const templateStartsAtTodo = Boolean(issueTemplateKey) && TEMPLATE_FORCED_TODO_STATUSES.has(status);
+  // A key from a restored draft only counts while it matches a template the select can show.
+  const chosenTemplateKey = issueTemplates?.some((template) => template.key === issueTemplateKey) ? issueTemplateKey : "";
+  const templateStartsAtTodo = Boolean(chosenTemplateKey) && TEMPLATE_FORCED_TODO_STATUSES.has(status);
   const {
     data: reusableExecutionWorkspaces,
     isLoading: reusableExecutionWorkspacesLoading,
@@ -644,17 +646,27 @@ export function NewIssueDialog() {
       companyId,
       stagedFiles: pendingStagedFiles,
       templateKey,
+      deferredAssigneeAgentId,
       ...data
-    }: { companyId: string; stagedFiles: StagedIssueFile[]; templateKey?: string } & Record<string, unknown>) => {
+    }: { companyId: string; stagedFiles: StagedIssueFile[]; templateKey?: string; deferredAssigneeAgentId?: string } & Record<string, unknown>) => {
       const issue = await issuesApi.create(companyId, data);
       const failures: string[] = [];
       let templateFailed = false;
+      let assigneeFailed = false;
 
       if (templateKey) {
         try {
           await issueTemplatesApi.apply(issue.id, templateKey);
         } catch {
           templateFailed = true;
+        }
+      }
+      // Created without its assignee so the agent cannot start before the template's evidence list exists.
+      if (deferredAssigneeAgentId && !templateFailed) {
+        try {
+          await issuesApi.update(issue.id, { assigneeAgentId: deferredAssigneeAgentId });
+        } catch {
+          assigneeFailed = true;
         }
       }
 
@@ -676,9 +688,9 @@ export function NewIssueDialog() {
         }
       }
 
-      return { issue, companyId, failures, templateFailed };
+      return { issue, companyId, failures, templateFailed, assigneeFailed, deferredAssigneeAgentId };
     },
-    onSuccess: ({ issue, companyId, failures, templateFailed }) => {
+    onSuccess: ({ issue, companyId, failures, templateFailed, assigneeFailed, deferredAssigneeAgentId }) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.listMineByMe(companyId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.listTouchedByMe(companyId) });
@@ -687,10 +699,12 @@ export function NewIssueDialog() {
       if (draftTimer.current) clearTimeout(draftTimer.current);
       const prefix = (companies.find((company) => company.id === companyId)?.issuePrefix ?? "").trim();
       const issueRef = issue.identifier ?? issue.id;
-      if (templateFailed) {
+      if (templateFailed || assigneeFailed) {
         pushToast({
-          title: "Đã tạo Issue nhưng chưa áp dụng được mẫu",
-          body: `Issue ${issueRef} đã được tạo nhưng mẫu chưa được áp dụng.`,
+          title: templateFailed ? "Đã tạo Issue nhưng chưa áp dụng được mẫu" : "Đã tạo Issue nhưng chưa giao được cho agent",
+          body: templateFailed
+            ? `Issue ${issueRef} đã được tạo nhưng mẫu chưa được áp dụng.${deferredAssigneeAgentId ? " Issue chưa được giao cho agent." : ""}`
+            : `Issue ${issueRef} đã được tạo nhưng chưa giao cho agent.`,
           tone: "warn",
           action: prefix
             ? { label: `Open ${issueRef}`, href: `/${prefix}/issues/${issueRef}` }
@@ -1112,16 +1126,18 @@ export function NewIssueDialog() {
       reviewerValues: reviewerValue ? [reviewerValue] : [],
       approverValues: approverValue ? [approverValue] : [],
     });
+    const deferredAssigneeAgentId = chosenTemplateKey && selectedAssigneeAgentId ? selectedAssigneeAgentId : undefined;
     createIssue.mutate({
       companyId: effectiveCompanyId,
       stagedFiles,
-      templateKey: issueTemplateKey,
+      templateKey: chosenTemplateKey || undefined,
+      deferredAssigneeAgentId,
       title: currentTitle,
       description: currentDescription || undefined,
       status: templateStartsAtTodo ? "todo" : status,
       priority: priority || "medium",
       workMode,
-      ...(selectedAssigneeAgentId ? { assigneeAgentId: selectedAssigneeAgentId } : {}),
+      ...(selectedAssigneeAgentId && !deferredAssigneeAgentId ? { assigneeAgentId: selectedAssigneeAgentId } : {}),
       ...(selectedAssigneeUserId ? { assigneeUserId: selectedAssigneeUserId } : {}),
       ...(newIssueDefaults.parentId ? { parentId: newIssueDefaults.parentId } : {}),
       ...(newIssueDefaults.goalId ? { goalId: newIssueDefaults.goalId } : {}),
@@ -2256,7 +2272,7 @@ export function NewIssueDialog() {
           <div className="flex min-w-0 flex-col gap-1">
             <IssueTemplateSelect
               templates={issueTemplates ?? []}
-              value={issueTemplateKey}
+              value={chosenTemplateKey}
               onChange={setIssueTemplateKey}
               disabled={createIssue.isPending}
             />

@@ -130,6 +130,7 @@ describe("IssueEvidenceChecklist", () => {
     flushSync(() => root.unmount());
   });
   it("applies a template from an empty list, and a second apply keeps the list with no error", async () => {
+    const items = [req({ key: "photo", label: "Ảnh đóng gói" })];
     const root = renderChecklist(container);
     await waitForAssertion(() => expect(container.textContent).toContain("Áp dụng mẫu"));
     const openButton = [...container.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng mẫu");
@@ -137,19 +138,24 @@ describe("IssueEvidenceChecklist", () => {
     await waitForAssertion(() => expect(container.querySelector('select[aria-label="Mẫu hồ sơ"] option[value="goods-receipt"]')).not.toBeNull());
     expect(templatesApi.list).toHaveBeenCalledWith("company-1");
     choose(container, "Mẫu hồ sơ", "goods-receipt");
-    expect(container.textContent).toContain("Hồ sơ nhập hàng"); expect(container.textContent).toContain("Ảnh đóng gói");
-    const applyButton = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng");
-    flushSync(() => applyButton()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    await waitForAssertion(() => expect(templatesApi.apply).toHaveBeenCalledWith("issue-1", "goods-receipt"));
-    // Same template again: the server adds nothing, so the list stays as it is and no error is shown.
-    const items = [req({ key: "photo", label: "Ảnh đóng gói" })];
+    expect(container.textContent).toContain("Hồ sơ nhập hàng");
     requirementsApi.list.mockResolvedValue({ items, complete: false });
+    templatesApi.apply.mockResolvedValue({ templateKey: "goods-receipt", templateVersion: 1, addedKeys: ["photo"], items, complete: false });
+    const applyButton = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng");
+    const rows = () => container.querySelectorAll("ul.space-y-2 > li");
+    flushSync(() => applyButton()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await waitForAssertion(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0].textContent).toContain("Ảnh đóng gói");
+    expect(templatesApi.apply).toHaveBeenCalledWith("issue-1", "goods-receipt");
+    // Same template again: the server adds nothing, so the list stays as it is and no error is shown.
     templatesApi.apply.mockResolvedValue({ templateKey: "goods-receipt", templateVersion: 1, addedKeys: [], items, complete: false });
     requirementsApi.list.mockClear();
     flushSync(() => applyButton()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await waitForAssertion(() => expect(templatesApi.apply).toHaveBeenCalledTimes(2));
     await waitForAssertion(() => expect(requirementsApi.list).toHaveBeenCalled());
-    expect(container.textContent).toContain("Ảnh đóng gói"); expect(container.querySelector('[role="alert"]')).toBeNull();
+    await waitForAssertion(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0].textContent).toContain("Ảnh đóng gói");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
     flushSync(() => root.unmount());
   });
   it("shows a load error with a retry action instead of hiding the checklist", async () => {
