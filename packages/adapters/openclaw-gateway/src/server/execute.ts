@@ -12,6 +12,7 @@ import {
   renderPaperclipWakePrompt,
   stringifyPaperclipWakePayload,
 } from "@paperclipai/adapter-utils/server-utils";
+import { createSecretRedactor, headerSecrets, redactStringsInValue, type TextRedactor } from "@paperclipai/adapter-utils/secret-redaction";
 import crypto, { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 
@@ -98,7 +99,6 @@ const SENSITIVE_LOG_KEY_PATTERN =
 
 const BEARER_TOKEN_PATTERN = /Bearer\s+(?!\$)[^\s$]+/gi;
 
-type TextRedactor = (value: string) => string;
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
@@ -271,52 +271,24 @@ function truncateForLog(value: string, maxChars = 320): string {
   return `${value.slice(0, maxChars)}... [truncated ${value.length - maxChars} chars]`;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function sanitizeSensitiveText(value: string): string {
   return value.replace(BEARER_TOKEN_PATTERN, "Bearer [redacted]");
 }
 
-function createTextRedactor(secrets: Array<string | null | undefined>): TextRedactor {
-  const forms = new Set<string>();
-  for (const secret of secrets) {
-    if (typeof secret !== "string" || secret.length === 0) continue;
-    forms.add(secret);
-    // Wake text can embed JSON-stringified context, where quotes and backslashes
-    // appear escaped; mask the escaped form too.
-    const jsonEscaped = JSON.stringify(secret).slice(1, -1);
-    if (jsonEscaped.length > 0 && jsonEscaped !== secret) forms.add(jsonEscaped);
-  }
-  const entries = Array.from(forms)
-    .sort((a, b) => b.length - a.length)
-    .map((secret) => ({ secret, regex: new RegExp(escapeRegExp(secret), "g") }));
-
-  return (value: string) => {
-    // Match configured secrets against the original text first so a secret that
-    // contains an authorization scheme word is masked in full, then apply the
-    // generic bearer-token masking to whatever remains.
-    let result = value;
-    for (const entry of entries) {
-      result = result.replace(entry.regex, `[redacted len=${entry.secret.length}]`);
-    }
-    return sanitizeSensitiveText(result);
-  };
-}
-
-function redactForLog(value: unknown, keyPath: string[] = [], depth = 0): unknown {
+// `redact` runs after the sensitive-key check, so the fingerprint describes the real value, and before shortening,
+// so a cut cannot leave part of a secret behind.
+function redactForLog(value: unknown, redact: TextRedactor, keyPath: string[] = [], depth = 0): unknown {
   const currentKey = keyPath[keyPath.length - 1] ?? "";
   if (typeof value === "string") {
     if (isSensitiveLogKey(currentKey)) return redactSecretForLog(value);
-    return truncateForLog(value);
+    return truncateForLog(redact(value));
   }
   if (typeof value === "number" || typeof value === "boolean" || value == null) {
     return value;
   }
   if (Array.isArray(value)) {
     if (depth >= 6) return "[array-truncated]";
-    const out = value.slice(0, 20).map((entry, index) => redactForLog(entry, [...keyPath, `${index}`], depth + 1));
+    const out = value.slice(0, 20).map((entry, index) => redactForLog(entry, redact, [...keyPath, `${index}`], depth + 1));
     if (value.length > 20) out.push(`[+${value.length - 20} more items]`);
     return out;
   }
@@ -325,7 +297,7 @@ function redactForLog(value: unknown, keyPath: string[] = [], depth = 0): unknow
     const entries = Object.entries(value as Record<string, unknown>);
     const out: Record<string, unknown> = {};
     for (const [key, entry] of entries.slice(0, 80)) {
-      out[key] = redactForLog(entry, [...keyPath, key], depth + 1);
+      out[redact(key)] = redactForLog(entry, redact, [...keyPath, key], depth + 1);
     }
     if (entries.length > 80) {
       out.__truncated__ = `+${entries.length - 80} keys`;
@@ -1081,7 +1053,33 @@ function extractResultText(value: unknown): string | null {
   return nonEmpty(record.text) ?? nonEmpty(record.summary) ?? null;
 }
 
+// The result fields that carry free text. Codes, provider and session identifiers are read by machines.
+const RESULT_TEXT_FIELDS = ["errorMessage", "errorMeta", "summary", "resultJson", "question", "runtimeServices"] as const;
+
+/** Nothing leaves the adapter (log, meta or result text) without passing the configured-secret redactor. */
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
+  let redact: TextRedactor = (value) => value;
+  const onMeta = ctx.onMeta;
+  const guarded: AdapterExecutionContext = {
+    ...ctx,
+    onLog: (stream, chunk) => ctx.onLog(stream, redact(chunk)),
+    ...(onMeta ? { onMeta: (meta) => onMeta(redactStringsInValue(meta, redact)) } : {}),
+  };
+  const result = await runGateway(guarded, (secrets) => {
+    redact = createSecretRedactor(secrets, { minLength: 4 });
+    return redact;
+  });
+  const masked: Record<string, unknown> = { ...result };
+  for (const field of RESULT_TEXT_FIELDS) {
+    if (field in masked) masked[field] = redactStringsInValue(masked[field], redact);
+  }
+  return masked as unknown as AdapterExecutionResult;
+}
+
+async function runGateway(
+  ctx: AdapterExecutionContext,
+  guardOutput: (secrets: Array<string | null | undefined>) => TextRedactor,
+): Promise<AdapterExecutionResult> {
   const urlValue = asString(ctx.config.url, "").trim();
   if (!urlValue) {
     return {
@@ -1179,14 +1177,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     waitTimeoutMs,
   });
 
-  const redactText = createTextRedactor([
-    authToken,
-    password,
-    deviceToken,
-    configuredSessionKey,
-    sessionKey,
-    ...Object.values(headers),
-  ]);
+  const secrets = [authToken, password, deviceToken, configuredSessionKey, sessionKey, ...Object.values(headers)];
+  // Session keys are left out here: the default one is the word "paperclip".
+  const redactOutput = guardOutput([authToken, password, deviceToken, ...headerSecrets(headers, isSensitiveLogKey)]);
+  // For values logged without redactForLog: masked before stringifyForLog shortens them.
+  const forLog = (value: unknown) => redactStringsInValue(value, redactOutput);
+  const redactText = createSecretRedactor(secrets, { sanitize: sanitizeSensitiveText });
   const { prompt, promptMetrics } = buildRecordedPrompt({
     templateMessage,
     wakeText,
@@ -1207,11 +1203,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const outboundHeaderKeys = Object.keys(headers).sort();
   await ctx.onLog(
     "stdout",
-    `[openclaw-gateway] outbound headers (redacted): ${stringifyForLog(redactForLog(headers), 4_000)}\n`,
+    `[openclaw-gateway] outbound headers (redacted): ${stringifyForLog(redactForLog(headers, redactOutput), 4_000)}\n`,
   );
   await ctx.onLog(
     "stdout",
-    `[openclaw-gateway] outbound payload (redacted): ${stringifyForLog(redactForLog(agentParams), 12_000)}\n`,
+    `[openclaw-gateway] outbound payload (redacted): ${stringifyForLog(redactForLog(agentParams, redactOutput), 12_000)}\n`,
   );
   await ctx.onLog("stdout", `[openclaw-gateway] outbound header keys: ${outboundHeaderKeys.join(", ")}\n`);
   if (transportHint) {
@@ -1244,7 +1240,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         if (frame.event === "shutdown") {
           await ctx.onLog(
             "stdout",
-            `[openclaw-gateway] gateway shutdown notice: ${stringifyForLog(frame.payload ?? {}, 2_000)}\n`,
+            `[openclaw-gateway] gateway shutdown notice: ${stringifyForLog(forLog(frame.payload ?? {}), 2_000)}\n`,
           );
         }
         return;
@@ -1260,7 +1256,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       const data = asRecord(payload.data) ?? {};
       await ctx.onLog(
         "stdout",
-        `[openclaw-gateway:event] run=${runId} stream=${stream} data=${stringifyForLog(data, 8_000)}\n`,
+        `[openclaw-gateway:event] run=${runId} stream=${stream} data=${stringifyForLog(forLog(data), 8_000)}\n`,
       );
 
       if (stream === "assistant") {

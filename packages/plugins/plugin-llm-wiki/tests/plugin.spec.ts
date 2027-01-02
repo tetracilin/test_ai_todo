@@ -671,7 +671,7 @@ describe("LLM Wiki plugin scaffold", () => {
       "wiki/log.md",
     ]);
     expect(manifest.agents?.[0]?.agentKey).toBe("wiki-maintainer");
-    expect(manifest.agents?.[0]?.adapterType).toBe("claude_local");
+    expect(manifest.agents?.[0]?.adapterType).toBe("hermes_gateway");
     expect(manifest.agents?.[0]?.adapterConfig).toMatchObject({
       dangerouslySkipPermissions: false,
       dangerouslyBypassApprovalsAndSandbox: false,

@@ -268,6 +268,36 @@ describe("execute", () => {
     expect(body.input).toBe(rawInput);
   });
 
+  it("masks the JSON-escaped form of a configured secret in the recorded prompt", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/v1/runs")) {
+        return new Response(JSON.stringify({ run_id: "run-hermes-1", status: "started" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: "completed", output: "done" }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const apiKey = 'inv"quoted\\secretvalue';
+    const ctx = makeCtx({
+      apiBaseUrl: "http://127.0.0.1:8642",
+      apiKey,
+      timeoutSec: 5,
+      payloadTemplate: { input: `Serialized context: ${JSON.stringify({ key: apiKey })}` },
+    });
+    await execute(ctx);
+    const meta = (ctx.onMeta as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { prompt?: string };
+    expect(meta.prompt).toContain("[redacted len=");
+    expect(meta.prompt).not.toContain("secretvalue");
+  });
+
+  it("masks a custom header value echoed back in an error", async () => {
+    const value = "custom-header-secret-123";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: `rejected ${value}` }), { status: 500 })));
+    const ctx = makeCtx({ apiBaseUrl: "http://127.0.0.1:8642", apiKey: "secret-key", timeoutSec: 5, headers: { "x-gateway-pass": value } });
+    const result = await execute(ctx);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.stringify([result, (ctx.onLog as ReturnType<typeof vi.fn>).mock.calls])).not.toContain(value);
+  });
+
   it("sends the task brief once on fresh runs and compacts it on stable-session resumes", async () => {
     const description = "Update launch-card.svg and change the CTA to Try Team free.";
     const fullTaskMarkdown = [
