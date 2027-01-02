@@ -872,6 +872,7 @@ const BOARD_ONLY_PREFIXES = [
 
 const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/companies/{companyId}/evidence/wedge-metric",
+  "GET /api/companies/{companyId}/evidence/override-metric",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/promote",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/archive",
   "POST /api/companies/{companyId}/story-map/activities/{itemId}/move",
@@ -6399,6 +6400,28 @@ registry.registerPath({
     }),
   },
   responses: { 200: r.ok(z.array(evidenceWedgeMetricRowSchema)), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+// Slice 2 exit gate: overrides on at most 1 in 5 closed Issues, per evidence template. Board-only.
+const evidenceOverrideCountsSchema = z.object({
+  closedCount: z.number(), overriddenCount: z.number(), withinLimit: z.boolean().nullable(),
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/evidence/override-metric",
+  tags: ["issues"],
+  summary: "Read how often each evidence template was overridden on closed issues",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({ from: z.string().optional(), to: z.string().optional() }),
+  },
+  responses: {
+    200: r.ok(z.object({
+      rows: z.array(evidenceOverrideCountsSchema.extend({ templateKey: z.string() })), total: evidenceOverrideCountsSchema,
+    })),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
 });
 
 // F-010-2 (PC-010 AC1/AC4/AC6, Slice-1 append-only subset): creates one row in the company's

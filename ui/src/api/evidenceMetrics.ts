@@ -35,3 +35,21 @@ export function getWedgeMetric(
     `/companies/${companyId}/evidence/wedge-metric${query ? `?${query}` : ""}`,
   );
 }
+
+export interface EvidenceOverrideCounts { closedCount: number; overriddenCount: number; withinLimit: boolean | null; }
+export interface EvidenceOverrideMetricRow extends EvidenceOverrideCounts { templateKey: string; }
+export interface EvidenceOverrideMetricResult { rows: EvidenceOverrideMetricRow[]; total: EvidenceOverrideCounts; }
+export interface EvidenceOverrideMetricQuery { from?: string; to?: string; }
+
+export function getOverrideMetric(
+  companyId: string,
+  options: EvidenceOverrideMetricQuery = {},
+): Promise<EvidenceOverrideMetricResult> {
+  const params = new URLSearchParams();
+  if (options.from) params.set("from", options.from);
+  if (options.to) params.set("to", options.to);
+  const query = params.toString();
+  return api.get<EvidenceOverrideMetricResult>(
+    `/companies/${companyId}/evidence/override-metric${query ? `?${query}` : ""}`,
+  );
+}

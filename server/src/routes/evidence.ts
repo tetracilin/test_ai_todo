@@ -5,6 +5,10 @@ import {
   type EvidenceWedgeGroupBy,
   type EvidenceWedgeMetricInput,
 } from "../services/evidence-provenance.js";
+import {
+  evidenceOverrideMetricService,
+  type EvidenceOverrideMetricInput,
+} from "../services/evidence-override-metric.js";
 import { badRequest } from "../errors.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 
@@ -62,9 +66,20 @@ export function parseEvidenceWedgeMetricQuery(
   return { companyId, from, to, groupBy, exclude: excludeValues.map(parseExcludeWindow) };
 }
 
+export function parseEvidenceOverrideMetricQuery(
+  query: Record<string, unknown>,
+  companyId: string,
+): EvidenceOverrideMetricInput {
+  const from = parseOptionalDate(query.from, "from");
+  const to = parseOptionalDate(query.to, "to");
+  if (from && to && to.getTime() < from.getTime()) throw badRequest("'to' must not be before 'from'");
+  return { companyId, from, to };
+}
+
 export function evidenceRoutes(db: Db) {
   const router = Router();
   const provenance = evidenceProvenanceService(db);
+  const overrideMetric = evidenceOverrideMetricService(db);
 
   // PC-011 AC3 / WP-0 op AC9: one call answers the pilot band for a time range
   // with logged downtime windows left out, instead of the operator splitting
@@ -76,6 +91,17 @@ export function evidenceRoutes(db: Db) {
     assertBoard(req);
     const input = parseEvidenceWedgeMetricQuery(req.query as Record<string, unknown>, companyId);
     res.json(await provenance.getWedgeMetric(input));
+  });
+
+  // Slice 2 exit gate (SPEC.md "Release gates"): overrides on at most 1 in 5
+  // closed Issues, read per evidence template. Board-only for the same reason
+  // as the wedge metric, and the same from/to guards.
+  router.get("/companies/:companyId/evidence/override-metric", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    assertBoard(req);
+    const input = parseEvidenceOverrideMetricQuery(req.query as Record<string, unknown>, companyId);
+    res.json(await overrideMetric.getOverrideMetric(input));
   });
 
   return router;

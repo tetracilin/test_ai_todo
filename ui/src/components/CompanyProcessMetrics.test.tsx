@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompanyProcessMetrics } from "./CompanyProcessMetrics";
 
 const mockGetWedgeMetric = vi.hoisted(() => vi.fn());
+const mockGetOverrideMetric = vi.hoisted(() => vi.fn());
 const mockListUserDirectory = vi.hoisted(() => vi.fn());
-vi.mock("../api/evidenceMetrics", () => ({ getWedgeMetric: mockGetWedgeMetric }));
+vi.mock("../api/evidenceMetrics", () => ({ getWedgeMetric: mockGetWedgeMetric, getOverrideMetric: mockGetOverrideMetric }));
 vi.mock("../api/access", () => ({ accessApi: { listUserDirectory: mockListUserDirectory } }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -64,10 +65,15 @@ function rowsText(container: ParentNode): string[] {
   return Array.from(container.querySelectorAll("[data-testid='process-metrics-row']")).map((n) => n.textContent ?? "");
 }
 
+function overrideRowsText(container: ParentNode): string[] {
+  return Array.from(container.querySelectorAll("[data-testid='override-metric-row']")).map((n) => n.textContent ?? "");
+}
+
 describe("CompanyProcessMetrics", () => {
   beforeEach(() => {
     mockListUserDirectory.mockResolvedValue(directory);
     mockGetWedgeMetric.mockResolvedValue([]);
+    mockGetOverrideMetric.mockResolvedValue({ rows: [], total: { closedCount: 0, overriddenCount: 0, withinLimit: null } });
   });
 
   afterEach(() => {
@@ -85,6 +91,7 @@ describe("CompanyProcessMetrics", () => {
     const to = `${today.toISOString().slice(0, 10)}T23:59:59.999Z`;
     expect(mockGetWedgeMetric).toHaveBeenCalledWith("company-1", { from, to, groupBy: "company" });
     expect(mockGetWedgeMetric).toHaveBeenCalledWith("company-1", { from, to, groupBy: "engineer" });
+    expect(mockGetOverrideMetric).toHaveBeenCalledWith("company-1", { from, to });
     expect(container.textContent).toContain("Tính theo người phụ trách Issue, không phải người gửi tệp.");
     await act(() => root.unmount());
   });
@@ -205,6 +212,45 @@ describe("CompanyProcessMetrics", () => {
     await waitForAssertion(() => {
       expect(container.textContent).toContain("Could not load evidence metrics.");
       expect(container.textContent).toContain("Request failed: 500");
+    });
+    await act(() => root.unmount());
+  });
+
+  it("shows the override table per template with the 1-in-5 verdict", async () => {
+    mockGetOverrideMetric.mockResolvedValue({
+      rows: [
+        { templateKey: "goods-receipt", closedCount: 5, overriddenCount: 1, withinLimit: true },
+        { templateKey: "software", closedCount: 4, overriddenCount: 1, withinLimit: false },
+      ],
+      total: { closedCount: 9, overriddenCount: 2, withinLimit: false },
+    });
+    const { container, root } = renderMetrics();
+    await waitForAssertion(() => {
+      const texts = overrideRowsText(container);
+      expect(texts.length).toBe(2);
+      expect(texts[0]).toContain("goods-receipt");
+      expect(texts[0]).toContain("5"); expect(texts[0]).toContain("1");
+      expect(texts[0]).toContain("Trong giới hạn");
+      expect(texts[1]).toContain("software");
+      expect(texts[1]).toContain("Vượt giới hạn 1/5");
+      expect(texts[1]).not.toContain("Trong giới hạn");
+    });
+    await act(() => root.unmount());
+  });
+
+  it("says no Issue closed by template when the override table has no rows", async () => {
+    const { container, root } = renderMetrics();
+    await waitForAssertion(() => { expect(container.textContent).toContain("Chưa có Issue nào đóng theo mẫu"); });
+    expect(overrideRowsText(container).length).toBe(0);
+    await act(() => root.unmount());
+  });
+
+  it("shows a visible error when the override request fails", async () => {
+    mockGetOverrideMetric.mockRejectedValue(new Error("Override failed: 500"));
+    const { container, root } = renderMetrics();
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("Không tải được số liệu ghi đè.");
+      expect(container.textContent).toContain("Override failed: 500");
     });
     await act(() => root.unmount());
   });
