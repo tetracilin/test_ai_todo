@@ -141,3 +141,12 @@ Design record: `technical-spec/specs/2026-10-14-kanban-run-queue-design.md`.
   - Why: the egress guard in the upstream-adapters spec pins the provider base URL at config write and run start, but a DNS rebind inside the subprocess is a documented residual risk (eng review H3, 2026-10-23).
   - Context: `technical-spec/specs/2026-10-23-upstream-adapters-ai-connections-design.md` 4.4 and 4.6.
   - Depends on: PR 5 (`feature/custom-model-providers`).
+
+## From the owner (2027-01-02)
+
+- [ ] **Store photos sent to the Discord bot (F-CAP-1, F-CAP-2)** (P1, human: ~1w / CC: ~4h)
+  - What: a photo or file sent to the bot in a DM is stored and linked as evidence to one of the engineer's own open Issues, or to a triage Issue when the match is not clear.
+  - Why: the owner asked for this with priority. Today the bot writes only the file name into the Issue and the photo itself is lost, so engineers must upload it by hand or give it to the PM.
+  - Context: do not start from zero. PR #224 already builds this, into `develop`, and is open with 12 unresolved Greptile findings (9 of them P1: lost captions, dropped photos, the same photo on two Issues). Fix those and land it through `beta`. It also needs the external evidence store (`PAPERCLIP_STORAGE_EXTERNAL_*`) on the server; without it every photo DM gets a 503.
+  - When it ships: change the photo line in `renderWp0HelpMessage()`, set `shipped` for the evidence verb in `packages/shared/src/wp0-phrases.ts` if it works by then, and update `technical-spec/fork/WP0-QUICKSTART-VI.md`.
+  - Depends on: none blocking.

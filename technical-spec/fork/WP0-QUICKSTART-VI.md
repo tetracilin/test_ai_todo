@@ -36,10 +36,9 @@ Quên từ khoá thì gõ `trợ giúp` — bot gửi lại đúng danh sách �
 
 ```text
 Mình nhận các từ khoá sau (viết có dấu hay không dấu đều được):
-- "ghi nhận" — gửi ảnh hoặc chuyển tiếp tin nhắn việc mới, mình tạo thẻ và ghi lại giúp bạn.
-- "tóm tắt" — mình nhắc bạn đang ở thẻ nào, còn thiếu bằng chứng gì, việc tiếp theo là gì.
-- "nộp bằng chứng" — gắn ảnh, tệp hoặc link vào thẻ làm bằng chứng để đóng được thẻ.
-- "báo cáo ngày" — bản tổng hợp trong ngày cho PM/CTO: ai nộp bằng chứng gì, thẻ nào đang kẹt.
+- "ghi nhận" — nhắn "ghi nhận:" rồi viết nội dung việc, mình tạo thẻ giúp bạn.
 - "trợ giúp" — gửi lại đúng danh sách từ khoá này.
-Gửi ảnh hoặc chuyển tiếp tin nhắn thì mình tự hiểu, không cần gõ từ khoá.
+Chuyển tiếp tin nhắn việc mới có chữ thì mình tự tạo thẻ, không cần gõ từ khoá.
+Ảnh và tệp thì mình chưa lưu được, bạn tải lên thẻ trên Paperclip hoặc đưa cho PM nhé.
+Sắp có, hiện chưa dùng được: "tóm tắt", "nộp bằng chứng", "báo cáo ngày".
 ```
