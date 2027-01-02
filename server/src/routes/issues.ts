@@ -165,7 +165,11 @@ import { badRequest, conflict, forbidden, HttpError, notFound, unauthorized, unp
 import { privateJsonEtag } from "../middleware/private-json-etag.js";
 import { createRequestPromiseMemo } from "../lib/request-promise-memo.js";
 import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
-import { registerIssueEvidenceRequirementRoutes } from "./issue-evidence-requirements.js";
+import {
+  registerIssueEvidenceRequirementRoutes,
+  type IssueEvidenceRequirementGuards,
+} from "./issue-evidence-requirements.js";
+import { registerIssueTemplateRoutes } from "./issue-templates.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
   collectIssueWorkspaceCommandPaths,
@@ -6029,7 +6033,7 @@ export function issueRoutes(
     }
   });
 
-  registerIssueEvidenceRequirementRoutes(router, db, {
+  const evidenceGuards: IssueEvidenceRequirementGuards = {
     loadReadableIssue: async (req, res, issueId) => {
       const issue = await getAccessibleResource(req, res, getIssueById(req, issueId), "Issue not found");
       return issue && (await assertIssueReadAllowed(req, res, issue)) ? issue : null;
@@ -6041,7 +6045,9 @@ export function issueRoutes(
       if (!(await assertAgentIssueMutationAllowed(req, res, issue))) return null;
       return (await assertDeliverableMutationAllowedByRunContext(req, res, issue)) ? issue : null;
     },
-  });
+  };
+  registerIssueEvidenceRequirementRoutes(router, db, evidenceGuards);
+  registerIssueTemplateRoutes(router, db, evidenceGuards);
 
   // Common malformed path when companyId is empty in "/api/companies/{companyId}/issues".
   router.get("/issues", (_req, res) => {

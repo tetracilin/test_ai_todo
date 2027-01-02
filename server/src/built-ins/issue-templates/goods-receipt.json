@@ -1,0 +1,58 @@
+{
+  "key": "goods-receipt",
+  "version": 1,
+  "title": "Nhận hàng (B1–B5)",
+  "description": "Kiểm tra và ghi nhận một lần giao hàng của nhà cung cấp, từ tình trạng bao bì đến kiểm tra kỹ thuật.",
+  "approver": "pm",
+  "requirements": [
+    {
+      "key": "packaging_photos",
+      "label": "B1 – Ảnh tình trạng bao bì (rách, móp méo, ẩm ướt)",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "unboxing_media",
+      "label": "B2 – Ảnh hoặc video mở hộp, có kiểm tra chủng loại và số lượng",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "certificate_of_origin",
+      "label": "B3 – Chứng nhận xuất xứ (CO)",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "certificate_of_quality",
+      "label": "B3 – Chứng nhận chất lượng (CQ)",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "supplier_test_report",
+      "label": "B3 – Biên bản thử nghiệm của nhà cung cấp",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "technical_inspection_media",
+      "label": "B4 – Ảnh hoặc video kiểm tra kỹ thuật (ngoại quan, thử nguồn, kết nối)",
+      "minCount": 1,
+      "required": true,
+      "phase": "before_done"
+    },
+    {
+      "key": "supplier_issue_log",
+      "label": "B5 – Nhật ký sự cố với nhà cung cấp (chỉ khi có vấn đề)",
+      "minCount": 1,
+      "required": false,
+      "phase": "before_done"
+    }
+  ]
+}
