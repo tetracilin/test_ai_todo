@@ -24,6 +24,13 @@ export const DM_REPLAY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  */
 export const DM_REPLAY_LOOKBACK_MS = 30 * 60 * 1000;
 
+/**
+ * An unsettled message is re-read together with what came just before it: the
+ * text before a photo may be its caption (F-CAP-1), and the bridge can only
+ * pair the two again when it gets both.
+ */
+export const DM_CAPTION_LOOKBACK_MS = 60 * 1000;
+
 const DISCORD_EPOCH_MS = 1_420_070_400_000n;
 
 /** The smallest Discord snowflake at `ms`; "after" it means "created at or after `ms`". */
@@ -31,9 +38,30 @@ export function discordSnowflakeAt(ms: number): string {
   return ((BigInt(Math.max(0, Math.floor(ms))) - DISCORD_EPOCH_MS) << 22n).toString();
 }
 
-export type DmClaimResult = { claimed: true } | { claimed: false };
+/** `attempt` identifies this claim: once another attempt takes over, writes that name the old one do nothing. */
+export type DmClaimResult = { claimed: true; attempt: number } | { claimed: false };
+
+interface DmClaimWrite {
+  attempt: number;
+  now?: Date;
+  /** Settle inside the caller's transaction, so the answer and its effects commit together. */
+  tx?: Db;
+}
 
 export function discordDmInbox(db: Db) {
+  /** Updates the row only while `attempt` still holds the claim. Returns whether it did. */
+  async function writeClaim(discordMessageId: string, { attempt, now = new Date(), tx = db }: DmClaimWrite, set: Partial<typeof discordDmInboundMessages.$inferInsert>) {
+    const rows = await tx.update(discordDmInboundMessages)
+      .set({ ...set, updatedAt: now })
+      .where(and(
+        eq(discordDmInboundMessages.discordMessageId, discordMessageId),
+        eq(discordDmInboundMessages.status, "processing"),
+        eq(discordDmInboundMessages.attempts, attempt),
+      ))
+      .returning({ id: discordDmInboundMessages.id });
+    return rows.length > 0;
+  }
+
   return {
     /**
      * Claims a message for processing. A new id, a `failed` id, or a stale
@@ -56,17 +84,39 @@ export function discordDmInbox(db: Db) {
             ),
           ),
         })
-        .returning({ id: discordDmInboundMessages.id });
-      return rows.length > 0 ? { claimed: true } : { claimed: false };
+        .returning({ attempt: discordDmInboundMessages.attempts });
+      return rows[0] ? { claimed: true, attempt: rows[0].attempt } : { claimed: false };
     },
 
-    async succeed(discordMessageId: string, now = new Date()) {
-      await db.update(discordDmInboundMessages).set({ status: "succeeded", errorCode: null, updatedAt: now }).where(eq(discordDmInboundMessages.discordMessageId, discordMessageId));
+    /** Keeps a slow attempt's claim fresh, so a replay does not take it for a crashed one. */
+    async renew(discordMessageId: string, claim: DmClaimWrite): Promise<boolean> {
+      return writeClaim(discordMessageId, claim, {});
+    },
+
+    /** Settles the message. `false` means another attempt took over, so this one must not take effect. */
+    async succeed(discordMessageId: string, claim: DmClaimWrite): Promise<boolean> {
+      return writeClaim(discordMessageId, claim, { status: "succeeded", errorCode: null });
     },
 
     /** Releases the claim: the next delivery of this id (replay or retry) is processed again. */
-    async fail(discordMessageId: string, errorCode: string, now = new Date()) {
-      await db.update(discordDmInboundMessages).set({ status: "failed", errorCode, updatedAt: now }).where(eq(discordDmInboundMessages.discordMessageId, discordMessageId));
+    async fail(discordMessageId: string, errorCode: string, claim: DmClaimWrite): Promise<boolean> {
+      return writeClaim(discordMessageId, claim, { status: "failed", errorCode });
+    },
+
+    /**
+     * Releases the claim without using up an attempt. For an outage that is not
+     * the message's fault: it stays replayable for the whole replay window,
+     * however often the bridge retries while the outage lasts.
+     */
+    async release(discordMessageId: string, errorCode: string, claim: DmClaimWrite): Promise<boolean> {
+      return writeClaim(discordMessageId, claim, { status: "failed", errorCode, attempts: claim.attempt - 1 });
+    },
+
+    /** F-CAP-1: this text message was used as a photo's caption, so it gets no answer of its own. */
+    async settleCaption(input: { companyId: string; discordUserId: string; discordMessageId: string; channelId: string; messageCreatedAt: Date }, tx: Db = db, now = new Date()) {
+      await tx.insert(discordDmInboundMessages)
+        .values({ ...input, status: "succeeded", attempts: 1, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({ target: discordDmInboundMessages.discordMessageId, set: { status: "succeeded", errorCode: null, updatedAt: now } });
     },
 
     /** One replay cursor per actively linked Discord user: replay messages after `afterMessageId`. */
@@ -102,10 +152,11 @@ export function discordDmInbox(db: Db) {
           if (unsettled) oldestUnsettledMs = Math.min(oldestUnsettledMs ?? createdMs, createdMs);
           else if (row.status === "succeeded") newestSucceededMs = Math.max(newestSucceededMs ?? createdMs, createdMs);
         }
-        // An unsettled message must be re-read itself; otherwise re-read the
+        // An unsettled message must be re-read itself, with the text that may be
+        // its caption; otherwise re-read the
         // lookback behind the newest success; with no history, everything since linking.
         const fromMs = oldestUnsettledMs !== null
-          ? oldestUnsettledMs - 1
+          ? oldestUnsettledMs - DM_CAPTION_LOOKBACK_MS
           : newestSucceededMs !== null ? newestSucceededMs - DM_REPLAY_LOOKBACK_MS : 0;
         const floorMs = Math.max(windowStart.getTime(), linkedAtMs);
         return { discordUserId, afterMessageId: discordSnowflakeAt(Math.max(floorMs, fromMs)) };

@@ -17,7 +17,7 @@ import {
   issues,
   projects,
 } from "@paperclipai/db";
-import { classifyWp0Inbound, renderWp0HelpMessage, renderWp0Message, splitWp0IntakeText } from "@paperclipai/shared";
+import { classifyWp0Inbound, renderWp0HelpMessage, renderWp0Message, resolveWp0Verb, splitWp0IntakeText } from "@paperclipai/shared";
 import {
   isAllowedContentType,
   normalizeIssueAttachmentMaxBytes,
@@ -25,9 +25,13 @@ import {
 } from "../attachment-types.js";
 import { badRequest, forbidden, HttpError } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
+import { discordCaptureService, type MediaFetch } from "../services/discord-capture.js";
 import { discordDmInbox } from "../services/discord-dm-inbox.js";
 import { discordIntakeService } from "../services/discord-intake.js";
 import { issueService } from "../services/issues.js";
+import { createStructuringClient, type StructuringClientOptions } from "../services/wp0-structuring.js";
+import { createStorageService } from "../storage/service.js";
+import type { StorageProvider } from "../storage/types.js";
 import { assertCompanyAccess, assertInstanceAdmin } from "./authz.js";
 
 export const DISCORD_NOTIFICATION_EVENTS = [
@@ -86,6 +90,9 @@ const dmAttachmentsSchema = z.array(z.object({
   filename: z.string().trim().min(1).max(260),
   contentType: z.string().trim().max(255).nullable(),
   size: z.number().int().min(0),
+  // F-CAP-1: where Discord serves the bytes. Optional so a bridge from before
+  // F-CAP-1 still works; the capture service re-checks the host before fetching.
+  url: z.string().url().max(2_048).optional(),
 }).strict()).max(10).default([]);
 const dmInboundSchema = z.object({
   discordUserId: z.string().trim().min(1).max(128),
@@ -106,6 +113,14 @@ const dmInboundSchema = z.object({
   // the bridge missed. Optional so a bridge from before F-DM-3 still works.
   messageCreatedAt: z.string().datetime({ offset: true }).optional(),
   replay: z.boolean().optional(),
+  // F-CAP-1 message pairing: the text message the bridge paired with this media
+  // message (photo first and caption next, or the other way round). The two
+  // form ONE capture, so the caption's own message id is settled with it.
+  caption: z.object({
+    messageId: z.string().trim().min(1).max(128),
+    content: z.string().max(4_000),
+    messageCreatedAt: z.string().datetime({ offset: true }).optional(),
+  }).strict().optional(),
 }).strict();
 const dmDowntimeSchema = z.object({
   startedAt: z.string().datetime({ offset: true }),
@@ -120,6 +135,16 @@ const TASK_CREATE_GUILD_RATE_LIMIT = { max: 60, windowMs: 60 * 1000 };
 const TASK_CREATE_INTERACTION_RATE_LIMIT = { max: 3, windowMs: 60 * 1000 };
 const DM_INBOUND_USER_RATE_LIMIT = { max: 30, windowMs: 60 * 1000 };
 const DM_ECHO_MAX_CHARS = 80;
+/** Verbs an engineer types next to a photo to have it filed ("nộp bằng chứng"): they ask for the capture, they do not describe it. */
+const FILING_VERBS: readonly string[] = ["capture", "evidence"];
+
+/** What a text means next to a photo: words that describe it, a request to file it, or a message of its own. */
+function captionRole(text: string): "caption" | "filing_verb" | "own_message" {
+  if (splitWp0IntakeText(text)) return "own_message";
+  const verb = resolveWp0Verb(text);
+  if (!verb) return "caption";
+  return FILING_VERBS.includes(verb) ? "filing_verb" : "own_message";
+}
 
 function createSlidingWindowRateLimiter() {
   const attempts = new Map<string, number[]>();
@@ -163,11 +188,28 @@ function issueUrl(issue: { id: string; identifier: string | null }) {
   return `${base}/issues/${encodeURIComponent(issue.identifier ?? issue.id)}`;
 }
 
-export function discordIntegrationRoutes(db: Db) {
+export interface DiscordIntegrationRouteOptions {
+  externalStorage?: StorageProvider | null;
+  /** Overrides for the capture pipeline's outbound calls (the model provider and the Discord CDN). */
+  capture?: { structuring?: StructuringClientOptions; fetchMedia?: MediaFetch };
+}
+
+export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOptions = {}) {
   const router = Router();
   const issueSvc = issueService(db);
   const dmInbox = discordDmInbox(db);
   const intakeSvc = discordIntakeService(db);
+  // F-CAP-1: captured bytes go to the evidence bucket (PC-007 AC1), the same
+  // store the evidence upload route uses. Without one there is nowhere to keep
+  // a capture, and the engineer is told so.
+  const captureSvc = opts.externalStorage
+    ? discordCaptureService(db, {
+      storage: createStorageService(opts.externalStorage),
+      structuring: createStructuringClient(db, opts.capture?.structuring),
+      fetchMedia: opts.capture?.fetchMedia,
+    })
+    : null;
+  const helpMessage = renderWp0HelpMessage({ photosStored: captureSvc !== null });
   const allowRequest = createSlidingWindowRateLimiter();
 
 
@@ -465,6 +507,26 @@ export function discordIntegrationRoutes(db: Db) {
       messageCreatedAt: input.messageCreatedAt ? new Date(input.messageCreatedAt) : new Date(),
     });
     if (!claim.claimed) return res.json({ linked: true, companyId: link.companyId, duplicate: true });
+    const { attempt } = claim;
+
+    // F-CAP-1: a job order or another verb that merely follows a photo is not
+    // its caption. It is left unsettled and the bridge sends it on its own.
+    const pairedText = input.caption?.content.trim() ?? "";
+    const captionUsed = input.caption ? captionRole(pairedText) !== "own_message" : undefined;
+    /** Settles this message, and the caption it used up, in one step. `false`: another attempt took over. */
+    const settle = async (tx?: Db) => {
+      if (!await dmInbox.succeed(input.messageId, { attempt, tx })) return false;
+      if (input.caption && captionUsed) {
+        await dmInbox.settleCaption({
+          companyId: link.companyId,
+          discordUserId: input.discordUserId,
+          discordMessageId: input.caption.messageId,
+          channelId: input.channelId,
+          messageCreatedAt: input.caption.messageCreatedAt ? new Date(input.caption.messageCreatedAt) : new Date(),
+        }, tx);
+      }
+      return true;
+    };
 
     try {
       const company = await db.select({ attachmentMaxBytes: companies.attachmentMaxBytes }).from(companies).where(eq(companies.id, link.companyId)).then((rows) => rows[0] ?? null);
@@ -482,6 +544,11 @@ export function discordIntegrationRoutes(db: Db) {
       // A forward is always a job order; typed text is one only after the
       // capture phrase and a delimiter ("việc mới: ...").
       const jobOrderText = input.forwarded ? input.forwarded.content.trim() : splitWp0IntakeText(text);
+      // Only the DM's own files are a capture, and only when the bridge said
+      // where to fetch them; a forward's files belong to the job order.
+      const capturable = input.forwarded ? [] : input.attachments.flatMap((attachment) => attachment.url ? [{ ...attachment, url: attachment.url }] : []);
+      let holdReplyForCaption = false;
+      let settled = false;
       let reply: string;
       if (rejected) {
         reply = renderWp0Message("media_rejected", { item: `tệp ${rejected.filename}` });
@@ -505,20 +572,69 @@ export function discordIntegrationRoutes(db: Db) {
         reply = intake.duplicate
           ? renderWp0Message("intake_duplicate", { card, url })
           : renderWp0Message(intake.triage ? "intake_created_triage" : "intake_created", { card, title: intake.issue.title, url });
+      } else if (capturable.length > 0) {
+        // F-CAP-1: a DM carrying files is a capture. Its caption is the text
+        // sent with the files plus the message the bridge paired with them.
+        if (!captureSvc) {
+          reply = renderWp0Message("media_not_stored", { item: capturable.length === 1 ? `tệp ${capturable[0]!.filename}` : `${capturable.length} tệp` });
+        } else {
+          const captionText = [text, pairedText].filter((part) => part && captionRole(part) === "caption").join("\n");
+          const captured = await captureSvc.capture({
+            companyId: link.companyId,
+            userId: link.userId,
+            discordUserId: input.discordUserId,
+            discordMessageId: input.messageId,
+            caption: captionText || null,
+            attachments: capturable,
+            maxBytes,
+            claim: { renew: () => dmInbox.renew(input.messageId, { attempt }), settle },
+          });
+          if (captured.kind === "superseded") return res.json({ linked: true, companyId: link.companyId, duplicate: true });
+          if (captured.kind === "media_fetch_failed") {
+            reply = renderWp0Message("media_fetch_failed", { item: `tệp ${captured.filename}` });
+          } else if (captured.kind === "media_rejected") {
+            reply = renderWp0Message("media_rejected", { item: `tệp ${captured.filename}` });
+          } else {
+            settled = true; // together with the evidence, in the capture's own transaction
+            const card = captured.card.identifier ?? captured.card.id;
+            reply = renderWp0Message(captured.kind === "filed" ? "capture_stored" : "capture_stored_triage", { card, summary: captured.summary });
+          }
+        }
       } else if (!text) {
-        reply = renderWp0HelpMessage();
+        reply = helpMessage;
       } else {
         const classification = classifyWp0Inbound(text, { pendingCaptureCardId: null });
-        // Until capture (F-CAP-1) and brief (F-BRIEF-1) ship, every recognized verb
-        // answers with the help table; those units replace this branch per verb.
-        reply = classification.kind === "unknown"
-          ? renderWp0Message("unknown_phrase", { input: text.slice(0, DM_ECHO_MAX_CHARS) })
-          : renderWp0HelpMessage();
+        // Until brief (F-BRIEF-1) and the correction turn (F-CAP-5) ship, every
+        // recognized verb answers with the help table.
+        const filingVerb = captionRole(text) === "filing_verb";
+        if (classification.kind === "unknown") {
+          reply = renderWp0Message("unknown_phrase", { input: text.slice(0, DM_ECHO_MAX_CHARS) });
+        } else {
+          reply = helpMessage;
+        }
+        // Text first, photo second: unrecognized text may be the caption of a
+        // photo that is seconds away, and a filing verb announces one. The bridge
+        // holds this reply for its pairing window and drops it if the photo arrives.
+        holdReplyForCaption = Boolean(captureSvc) && input.attachments.length === 0 && !input.replay
+          && (filingVerb || classification.kind === "unknown");
       }
-      await dmInbox.succeed(input.messageId);
-      res.json({ linked: true, companyId: link.companyId, duplicate: false, reply, attachments });
+      if (!settled && !await settle()) return res.json({ linked: true, companyId: link.companyId, duplicate: true });
+      res.json({
+        linked: true,
+        companyId: link.companyId,
+        duplicate: false,
+        reply,
+        attachments,
+        ...(holdReplyForCaption ? { holdReplyForCaption: true } : {}),
+        ...(captionUsed === false ? { captionUsed: false } : {}),
+      });
     } catch (error) {
-      await dmInbox.fail(input.messageId, "processing_failed").catch(() => undefined);
+      // An evidence store that is down is not the message's fault: it must not
+      // use up the attempts, or a long outage would cost the engineer the photo.
+      const release = error instanceof HttpError && error.status === 503
+        ? dmInbox.release(input.messageId, "evidence_storage_unavailable", { attempt })
+        : dmInbox.fail(input.messageId, "processing_failed", { attempt });
+      await release.catch(() => undefined);
       throw error;
     }
   });

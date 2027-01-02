@@ -144,9 +144,14 @@ Design record: `technical-spec/specs/2026-10-14-kanban-run-queue-design.md`.
 
 ## From the owner (2027-01-02)
 
-- [ ] **Store photos sent to the Discord bot (F-CAP-1, F-CAP-2)** (P1, human: ~1w / CC: ~4h)
-  - What: a photo or file sent to the bot in a DM is stored and linked as evidence to one of the engineer's own open Issues, or to a triage Issue when the match is not clear.
-  - Why: the owner asked for this with priority. Today the bot writes only the file name into the Issue and the photo itself is lost, so engineers must upload it by hand or give it to the PM.
-  - Context: do not start from zero. PR #224 already builds this, into `develop`, and is open with 12 unresolved Greptile findings (9 of them P1: lost captions, dropped photos, the same photo on two Issues). Fix those and land it through `beta`. It also needs the external evidence store (`PAPERCLIP_STORAGE_EXTERNAL_*`) on the server; without it every photo DM gets a 503.
-  - When it ships: change the photo line in `renderWp0HelpMessage()`, set `shipped` for the evidence verb in `packages/shared/src/wp0-phrases.ts` if it works by then, and update `technical-spec/fork/WP0-QUICKSTART-VI.md`.
+- [ ] **Switch on photo storage for the Discord bot** (P1, human: ~1h / CC: 0 — needs server settings)
+  - What: give the server an evidence store (`PAPERCLIP_STORAGE_EXTERNAL_*`) and a model (`PAPERCLIP_WP0_LLM_BASE_URL`, `PAPERCLIP_WP0_LLM_MODEL`, company secret `WP0_LLM_API_KEY`), run the Discord bridge, and send real photos.
+  - Why: the owner asked for photo upload with priority. The code is there (F-CAP-1, F-CAP-2) but stores nothing until these are set; until then the bot says so.
+  - Context: settings are in `technical-spec/fork/WP0-OPERATIONS.md` §2, the test steps in `report/2026-11-19-f-cap-1-2-capture-pipeline.md`. Without the model, every photo goes to the engineer's triage Issue. When it is on, update `technical-spec/fork/WP0-QUICKSTART-VI.md`.
+  - Depends on: none blocking.
+
+- [ ] **Store photos that come with a job order** (P2, human: ~1d / CC: ~1h)
+  - What: link the files of a forwarded or typed job order as evidence to the Issue it creates.
+  - Why: today only their names are written into the description, so the engineer still uploads those by hand.
+  - Context: `discord-intake.ts` creates the Issue, `discord-capture.ts` already downloads, stores and links. No model call is needed: the Issue is known.
   - Depends on: none blocking.

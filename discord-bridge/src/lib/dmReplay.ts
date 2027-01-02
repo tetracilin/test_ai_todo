@@ -1,6 +1,6 @@
 import type { Message } from "discord.js";
 import type { DiscordDmDowntime, DiscordDmReplayPlan, DiscordIntegrationClient } from "./discordIntegrationClient.js";
-import { handleDirectMessage, type DirectMessageOutcome } from "./dmHandler.js";
+import { DmPairing, handleDirectMessage, pairReplayedCaptions, type DirectMessageOutcome } from "./dmHandler.js";
 
 /** Matches the WP-0 retry promise "mình sẽ thử lại trong 5 phút" in the downtime notice. */
 export const DM_RETRY_INTERVAL_MS = 5 * 60 * 1000;
@@ -22,6 +22,8 @@ export interface DmRecoveryContext {
   client: { users: { createDM(userId: string): Promise<DmChannelLike> } };
   paperclip: Pick<DiscordIntegrationClient, "sendDirectMessage" | "getDmReplayPlan" | "reportDmDowntime">;
   now?: () => number;
+  /** F-CAP-1 photo/caption pairing window for live DMs; the default is `DM_PAIRING_WINDOW_MS`. */
+  pairingWindowMs?: number;
 }
 
 interface Outage {
@@ -47,8 +49,13 @@ export class DmRecovery {
   private sweeping: Promise<void> | null = null;
   private pendingSweep: DowntimeCause | null = null;
   private stopped = false;
+  /** Engineers whose live DM failed while a sweep was running; the sweep's success says nothing about those. */
+  private readonly failedDuringSweep = new Set<string>();
+  private readonly pairing: DmPairing;
 
-  constructor(private readonly ctx: DmRecoveryContext) {}
+  constructor(private readonly ctx: DmRecoveryContext) {
+    this.pairing = new DmPairing(ctx, ctx.pairingWindowMs);
+  }
 
   private now() {
     return this.ctx.now?.() ?? Date.now();
@@ -56,8 +63,11 @@ export class DmRecovery {
 
   /** Handles a DM delivered live by the gateway. */
   async handleLive(message: Message): Promise<DirectMessageOutcome> {
-    const outcome = await handleDirectMessage(this.ctx, message);
+    // F-CAP-1: live DMs go through the pairing window, so a photo and its
+    // caption reach Paperclip as one capture.
+    const outcome = await this.pairing.handle(message);
     if (outcome === "unavailable") {
+      if (this.sweeping) this.failedDuringSweep.add(message.author.id);
       this.markOutage("paperclip_unreachable", message.author.id);
       await this.notifyDowntime();
     }
@@ -78,6 +88,7 @@ export class DmRecovery {
 
   stop() {
     this.stopped = true;
+    this.pairing.stop();
     this.clearRetry();
   }
 
@@ -137,6 +148,7 @@ export class DmRecovery {
   }
 
   private async runSweep(cause: DowntimeCause) {
+    this.failedDuringSweep.clear();
     let plan: DiscordDmReplayPlan;
     try {
       plan = await this.ctx.paperclip.getDmReplayPlan();
@@ -186,6 +198,7 @@ export class DmRecovery {
     }
     this.outage = null;
     this.clearRetry();
+    for (const discordUserId of this.failedDuringSweep) this.markOutage("paperclip_unreachable", discordUserId);
   }
 
   private async replayUser(discordUserId: string, afterMessageId: string) {
@@ -208,9 +221,13 @@ export class DmRecovery {
       }
       // Discord returns a page newest-first; answer in the order it was sent.
       batch.sort((left, right) => (BigInt(left.id) < BigInt(right.id) ? -1 : 1));
-      for (const message of batch) {
-        if (message.author.id !== discordUserId) continue;
-        const outcome = await handleDirectMessage(this.ctx, message, { replay: true });
+      const sent = batch.filter((message) => message.author.id === discordUserId);
+      const captions = pairReplayedCaptions(sent, this.ctx.pairingWindowMs);
+      for (const message of sent) {
+        // The live flow has this one in hand, perhaps waiting for its caption.
+        if (this.pairing.isLive(message.id)) continue;
+        const caption = captions.get(message.id);
+        const outcome = await handleDirectMessage(this.ctx, message, { replay: true, ...(caption ? { caption } : {}) });
         if (outcome === "unavailable") {
           result.unavailable = true;
           return result;

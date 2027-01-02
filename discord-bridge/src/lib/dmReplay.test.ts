@@ -199,6 +199,53 @@ describe("DmRecovery (F-DM-3)", () => {
     expect(paperclip.getDmReplayPlan).not.toHaveBeenCalled();
   });
 
+  const attachment = { id: "a-1", name: "IMG_2041.jpg", contentType: "image/jpeg", size: 512, url: "https://cdn.discordapp.com/attachments/1/2/IMG_2041.jpg" };
+  const asPhoto = (message: any) => Object.assign(message, { content: "", attachments: new Map([[attachment.id, attachment]]) });
+
+  it("leaves a photo alone that the live flow is holding for its caption", async () => {
+    const { recovery, dm, paperclip } = fakeWorld();
+    const image = asPhoto(dm("101"));
+    const held = recovery.handleLive(image);
+
+    await recovery.sweep("gateway_disconnected");
+    expect(paperclip.sendDirectMessage).not.toHaveBeenCalled();
+
+    const caption = dm("102");
+    await recovery.handleLive(caption);
+    expect(await held).toBe("answered");
+    expect(paperclip.sendDirectMessage.mock.calls[0]![0]).toMatchObject({ messageId: "101", caption: { messageId: "102" } });
+    recovery.stop();
+  });
+
+  it("gives a replayed photo its caption back", async () => {
+    const { world, recovery, dm, paperclip } = fakeWorld();
+    asPhoto(dm("101", "u1", T0));
+    dm("102", "u1", T0 + 5_000);
+    world.advance(10 * 60_000);
+
+    await recovery.sweep("bridge_restarted");
+
+    expect(paperclip.sendDirectMessage.mock.calls[0]![0]).toMatchObject({ messageId: "101", replay: true, caption: { messageId: "102" } });
+  });
+
+  it("keeps retrying for a live message that failed while a sweep was succeeding", async () => {
+    const { recovery, dm, paperclip } = fakeWorld();
+    let finishPlan!: () => void;
+    const plan = { cursors: [], statusMessages };
+    paperclip.getDmReplayPlan.mockImplementationOnce(() => new Promise((resolve) => { finishPlan = () => resolve(plan); }));
+    const sweep = recovery.sweep("gateway_disconnected");
+    paperclip.sendDirectMessage.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const message = dm("101");
+    expect(await recovery.handleLive(message)).toBe("unavailable");
+    finishPlan();
+    await sweep;
+    expect(message.reply).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(DM_RETRY_INTERVAL_MS);
+    expect(message.reply).toHaveBeenCalledTimes(1);
+    recovery.stop();
+  });
+
   it("queues one more sweep when asked during a sweep, never two at once", async () => {
     const { recovery, paperclip } = fakeWorld();
 
