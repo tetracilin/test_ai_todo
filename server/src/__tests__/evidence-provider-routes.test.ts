@@ -26,6 +26,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
+import { notFound } from "../errors.js";
 import { issueRoutes } from "../routes/issues.js";
 import { createEvidenceStorageReaper } from "../services/evidence-storage-reaper.js";
 import { uploadMinioEvidenceFile } from "../services/evidence-provider-minio.js";
@@ -57,7 +58,7 @@ function createFakeStorageProvider(): StorageProvider & { objects: Map<string, B
     },
     async getObject(input: GetObjectInput): Promise<GetObjectResult> {
       const body = objects.get(input.objectKey);
-      if (!body) throw new Error("not found");
+      if (!body) throw notFound("Object not found");
       const { Readable } = await import("node:stream");
       return { stream: Readable.from(body), contentLength: body.length };
     },
@@ -398,6 +399,44 @@ describeEmbeddedPostgres("evidence providers routes (F-007-2/3/4)", () => {
     const res = await request(createApp(provider)).get(`/api/issues/${issueId}/evidence-links/${link.id}/content`);
     expect(res.status).toBe(200);
     expect(res.headers["content-security-policy"]).toBe("sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+  });
+
+  it("serves a stored file whose display name is not Latin-1", async () => {
+    const { companyId, prefix } = await seedCompany();
+    const issueId = await seedIssue(companyId, prefix);
+    const provider = createFakeStorageProvider();
+    const objectKey = `${companyId}/evidence/2027/01/02/anh.png`;
+    provider.objects.set(objectKey, PNG_BYTES);
+    const [object] = await db.insert(externalObjects).values({
+      companyId, providerKey: "minio", objectType: "file", externalId: randomUUID(), displayTitle: "ảnh.png",
+      data: { objectKey, contentType: "image/png" },
+    }).returning();
+    const { link } = await issueEvidenceLinkService(db).link(issueId, { externalObjectId: object!.id }, "manual", async () => {});
+    const res = await request(createApp(provider))
+      .get(`/api/issues/${issueId}/evidence-links/${link.id}/content`)
+      .buffer(true)
+      .parse(parseBinaryResponse);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(PNG_BYTES);
+    expect(res.headers["content-disposition"]).toContain('filename="_nh.png"');
+    expect(res.headers["content-disposition"]).toContain("filename*=UTF-8''%E1%BA%A3nh.png");
+  });
+
+  it("answers 404 for a missing stored object and 503 when storage fails", async () => {
+    const { issueId, provider, app, linkId, objectId } = await seedStoredEvidence();
+    const [object] = await db.select().from(externalObjects).where(eq(externalObjects.id, objectId));
+    const url = `/api/issues/${issueId}/evidence-links/${linkId}/content`;
+
+    provider.objects.delete(String(object!.data.objectKey));
+    const missing = await request(app).get(url);
+    expect(missing.status).toBe(404);
+
+    provider.getObject = async () => {
+      throw new Error("AccessDenied");
+    };
+    const failed = await request(app).get(url);
+    expect(failed.status).toBe(503);
+    expect(failed.body.code).toBe("evidence_storage_unavailable");
   });
 
   it("answers 404 for a link not on the issue, not its company or not a stored file", async () => {

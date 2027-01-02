@@ -535,6 +535,21 @@ function resolveAttachmentResponseContentType(input: {
   return inferVideoContentTypeFromFilename(input.originalFilename) ?? storedContentType;
 }
 
+/** Node rejects non-Latin-1 header values, so non-ASCII names need RFC 5987 encoding. */
+function buildContentDisposition(disposition: string, originalFilename: string | null | undefined): string {
+  const sanitized =
+    (originalFilename ?? "attachment").replace(/[\r\n]/g, "").replaceAll('"', "").trim() || "attachment";
+  if (/^[\x20-\x7e]+$/.test(sanitized)) {
+    return `${disposition}; filename="${sanitized}"`;
+  }
+  const fallback = sanitized.replace(/[^\x20-\x7e]/g, "_") || "attachment";
+  const encoded = encodeURIComponent(sanitized).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 /** Response headers shared by every stored attachment/evidence file (PC-007). */
 function applyAttachmentContentHeaders(
   res: Response,
@@ -565,11 +580,10 @@ function applyAttachmentContentHeaders(
   if (responseContentType === SVG_CONTENT_TYPE) {
     res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
   }
-  const filename = input.originalFilename ?? "attachment";
   const disposition = input.download
     ? "attachment"
     : isInlineAttachmentContentType(responseContentType) ? "inline" : "attachment";
-  res.setHeader("Content-Disposition", `${disposition}; filename="${filename.replaceAll('"', "")}"`);
+  res.setHeader("Content-Disposition", buildContentDisposition(disposition, input.originalFilename));
 }
 
 function requiresPaperclipAttachmentMetadata(input: {
@@ -8679,8 +8693,15 @@ export function issueRoutes(
     let object;
     try {
       object = await externalStorageService.getObject(issue.companyId, stored.objectKey);
-    } catch {
-      res.status(404).json({ error: "Evidence link not found" });
+    } catch (err) {
+      // Only a missing object is a 404; an outage or bad credentials must not
+      // look like the link does not exist.
+      if (err instanceof HttpError && err.status === 404) {
+        res.status(404).json({ error: "Evidence link not found" });
+        return;
+      }
+      logger.error({ err, issueId: issue.id, linkId }, "evidence content storage read failed");
+      res.status(503).json({ error: "Evidence storage is unavailable", code: "evidence_storage_unavailable" });
       return;
     }
     applyAttachmentContentHeaders(res, {
@@ -8690,7 +8711,9 @@ export function issueRoutes(
       download: parseBooleanQuery(req.query.download),
     });
     object.stream.on("error", (err) => next(err));
-    res.setHeader("Content-Length", String(object.contentLength ?? 0));
+    if (object.contentLength !== undefined) {
+      res.setHeader("Content-Length", String(object.contentLength));
+    }
     object.stream.pipe(res);
   });
 
