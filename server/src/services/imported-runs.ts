@@ -42,12 +42,21 @@ export function scrubImportedText(text: string): string {
   return redactHomePathUserSegments(redactDiagnosticText(text.replace(PRIVATE_KEY_BLOCK_RE, REDACTED)));
 }
 
+const SECRET_KEY_RE = /pass(word|wd)?|secret|token|authorization|api[-_]?key|private[-_]?key|credential|cookie/i;
+
 export function scrubImportedValue<T>(value: T): T {
   if (typeof value === "string") return scrubImportedText(value) as T;
   if (Array.isArray(value)) return value.map((item) => scrubImportedValue(item)) as T;
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) out[key] = scrubImportedValue(item);
+    for (const [key, item] of Object.entries(value)) {
+      // Values under secret-looking field names are redacted whole, even when
+      // the value itself has no recognisable secret shape.
+      out[key] =
+        SECRET_KEY_RE.test(key) && typeof item === "string" && item !== ""
+          ? REDACTED
+          : scrubImportedValue(item);
+    }
     return out as T;
   }
   return value;
@@ -75,12 +84,12 @@ export function prepareImportedEntries(entries: Array<Record<string, unknown> & 
 }
 
 export function importedRunService(db: Db) {
-  async function findIssueId(companyId: string, issueRef: string | number | null | undefined) {
+  async function findIssueId(tx: Pick<Db, "select">, companyId: string, issueRef: string | number | null | undefined) {
     if (issueRef === null || issueRef === undefined) return null;
     const text = String(issueRef).trim().replace(/^#/, "");
     if (!text) return null;
     const number = /^\d+$/.test(text) ? Number(text) : null;
-    const rows = await db
+    const rows = await tx
       .select({ id: issues.id })
       .from(issues)
       .where(
@@ -119,7 +128,7 @@ export function importedRunService(db: Db) {
         const existing = await find(tx);
         if (existing) return { created: false, run: existing };
 
-        const issueId = await findIssueId(agent.companyId, input.issueRef);
+        const issueId = await findIssueId(tx, agent.companyId, input.issueRef);
         const entries = prepareImportedEntries(input.entries as Array<Record<string, unknown> & { kind: string }>);
         const startedAt = new Date(input.startedAt);
         const finishedAt = new Date(input.endedAt);

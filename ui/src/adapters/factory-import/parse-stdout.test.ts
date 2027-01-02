@@ -18,6 +18,13 @@ describe("factory_import UI parser", () => {
     ]);
   });
 
+  it("renders an entry with missing required fields as stdout text", () => {
+    const line = JSON.stringify({ kind: "result", ts, text: "done", subtype: "success" });
+    expect(parseFactoryImportStdoutLine(line, ts)).toEqual([{ kind: "stdout", ts, text: line }]);
+    const toolResult = JSON.stringify({ kind: "tool_result", ts, toolUseId: "t1" });
+    expect(parseFactoryImportStdoutLine(toolResult, ts)).toEqual([{ kind: "stdout", ts, text: toolResult }]);
+  });
+
   it("renders an imported run's prompt, tool calls with results and final output", () => {
     const entries = [
       { kind: "user", ts, text: "fix the bug" },

@@ -137,6 +137,11 @@ export function errorHandler(
     return;
   }
 
+  if (isBodyParserTooLarge(err)) {
+    res.status(413).json({ error: "Request body too large" });
+    return;
+  }
+
   const rootError = err instanceof Error ? err : new Error(String(err));
   attachErrorContext(
     req,
@@ -154,6 +159,12 @@ export function errorHandler(
     error: "Internal server error",
     ...(shouldExposeTrustedCloudTenantImportError(req) ? { message: rootError.message } : {}),
   });
+}
+
+function isBodyParserTooLarge(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const { type, status, statusCode } = err as { type?: unknown; status?: unknown; statusCode?: unknown };
+  return type === "entity.too.large" || status === 413 || statusCode === 413;
 }
 
 function shouldExposeTrustedCloudTenantImportError(req: Request) {

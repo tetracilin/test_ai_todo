@@ -11,6 +11,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { execute } from "../adapters/factory-import/index.js";
 import { getServerAdapter } from "../adapters/registry.js";
 import { IMPORTED_RUN_BODY_LIMIT } from "../http/body-limits.js";
+import { errorHandler } from "../middleware/error-handler.js";
 import { heartbeatService } from "../services/heartbeat.ts";
 import {
   MAX_TOOL_RESULT_BYTES,
@@ -74,6 +75,37 @@ describe("factory_import adapter", () => {
       .set("content-type", "application/json")
       .send(big);
     expect(res.status).toBe(413);
+  });
+
+  it("answers an oversized body with 413 through the real error handler", async () => {
+    const app = express();
+    app.use("/api/agents/:id/imported-runs", express.json({ limit: IMPORTED_RUN_BODY_LIMIT }));
+    app.post("/api/agents/:id/imported-runs", (_req, res) => res.json({ ok: true }));
+    app.use(errorHandler);
+    const big = JSON.stringify({ blob: "x".repeat(8 * 1024 * 1024 + 10) });
+    const res = await request(app)
+      .post("/api/agents/abc/imported-runs")
+      .set("content-type", "application/json")
+      .send(big);
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe("Request body too large");
+  });
+});
+
+describe("imported run scrubbing by field name", () => {
+  it("redacts values under secret field names", () => {
+    const [entry] = prepareImportedEntries([
+      {
+        kind: "tool_call",
+        ts: "2027-01-01T00:00:00Z",
+        name: "Http",
+        input: { password: "opaque", headers: { Authorization: "Bearer-opaque" }, apiKey: "plain", note: "ok" },
+      },
+    ]);
+    const text = JSON.stringify(entry);
+    expect(text).not.toContain("opaque");
+    expect(text).not.toContain("plain");
+    expect(text).toContain("ok");
   });
 });
 
