@@ -100,7 +100,7 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
     gloss: "re-brief: current card, open evidence gaps, next task",
     help: "mình nhắc bạn đang ở thẻ nào, còn thiếu bằng chứng gì, việc tiếp theo là gì.",
     audience: "engineer",
-    shipped: false,
+    shipped: true,
   },
   evidence: {
     canonical: "nộp bằng chứng",
@@ -194,6 +194,10 @@ export const WP0_MESSAGE_IDS = [
   "capture_pick_no_match",
   "capture_pick_too_early",
   "capture_not_movable",
+  "brief_current",
+  "brief_no_current",
+  "brief_no_open_issue",
+  "brief_nothing_ready",
   "confidential_refused",
   "confidential_refused_no_path",
   "agent_downtime",
@@ -374,6 +378,45 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
     vars: ["card"],
     retryOwner: null,
     usage: "The files of the last capture are no longer where the bot filed them, or that card is done.",
+  },
+  // WP-0 verb 2 (story 9): deterministic re-brief — current card, its missing
+  // evidence, then the next card. `{{next}}` carries either the next card with
+  // its link or one line saying nothing else is waiting.
+  brief_current: {
+    template: [
+      "Đang làm: thẻ {{card}} — {{title}}",
+      "{{url}}",
+      "Bằng chứng:",
+      "{{evidence}}",
+      "{{next}}",
+    ].join("\n"),
+    vars: ["card", "title", "url", "evidence", "next"],
+    retryOwner: null,
+    usage: "Re-brief with a current in-progress Issue: its missing required evidence and the next Issue.",
+  },
+  brief_no_current: {
+    template: [
+      "Bạn chưa có thẻ nào đang làm dở.",
+      "Việc tiếp theo: thẻ {{card}} — {{title}}",
+      "{{url}}",
+    ].join("\n"),
+    vars: ["card", "title", "url"],
+    retryOwner: null,
+    usage: "Re-brief with no in-progress Issue but a next todo Issue without an open blocker.",
+  },
+  brief_no_open_issue: {
+    template:
+      'Bạn chưa có thẻ nào đang mở. Nhắn "{{phrase.capture}}:" rồi viết nội dung việc để mình mở thẻ mới.',
+    vars: [],
+    retryOwner: null,
+    usage: "Re-brief with no open Issue of this engineer at all.",
+  },
+  brief_nothing_ready: {
+    template:
+      "Bạn có thẻ đang mở nhưng chưa có thẻ nào sẵn sàng để làm: thẻ đang ở cột chờ, đang bị chặn hoặc đang chờ duyệt. Bạn xem trên Paperclip nhé.",
+    vars: [],
+    retryOwner: null,
+    usage: "Re-brief with open Issues of this engineer, but none in progress and none ready to start.",
   },
   // PC-004 AC3 / C16: confidential content is refused and nothing is stored.
   confidential_refused: {

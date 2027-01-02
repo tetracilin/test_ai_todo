@@ -422,7 +422,7 @@ describe("renderWp0HelpMessage", () => {
     expect(help).toContain(`- "nộp bằng chứng" — ${WP0_VERB_PHRASES.evidence.help}`);
     expect(help).toContain("Gửi ảnh hoặc tệp, kèm vài chữ mô tả");
     expect(help).not.toContain("chưa lưu được");
-    expect(comingSoon).toBe(`${COMING_SOON} "tóm tắt", "báo cáo ngày".`);
+    expect(comingSoon).toBe(`${COMING_SOON} "báo cáo ngày".`);
   });
 });
 
@@ -449,6 +449,10 @@ describe("messages the DM route sends today", () => {
     "confidential_refused_no_path",
     "agent_downtime",
     "agent_recovered",
+    "brief_current",
+    "brief_no_current",
+    "brief_no_open_issue",
+    "brief_nothing_ready",
   ] as const;
 
   it("never send an engineer to a verb that only answers with the help text", () => {

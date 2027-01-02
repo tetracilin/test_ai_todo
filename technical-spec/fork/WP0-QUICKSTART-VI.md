@@ -1,6 +1,6 @@
 # Hướng dẫn nhanh cho kỹ sư hiện trường (WP-0)
 
-> **English header.** One-page Vietnamese quickstart for a newly linked field engineer: link the chat account, send a first job order, and ask for a brief (not available yet) — about five minutes. It also says what to do with site photos today: keep them in the Issue or give them to the PM.
+> **English header.** One-page Vietnamese quickstart for a newly linked field engineer: link the chat account, send a first job order, and ask for a brief — about five minutes. It also says what to do with site photos today: keep them in the Issue or give them to the PM.
 > Every Vietnamese phrase quoted below comes from `packages/shared/src/wp0-phrases.ts` (`WP0_VERB_PHRASES` and `renderWp0HelpMessage()`); the operator runbook is [`WP0-OPERATIONS.md`](WP0-OPERATIONS.md).
 
 Bạn chỉ cần làm ba bước dưới đây. Mỗi bước khoảng một đến hai phút.
@@ -22,7 +22,7 @@ Nhắn tin trực tiếp (DM) cho bot Paperclip trên Discord. Cách đang dùng
 
 ## 3. Hỏi tóm tắt công việc
 
-Gõ `tóm tắt` cho bot. **Hiện tại bản tóm tắt chưa có**: bot mới chỉ trả lời lại danh sách từ khoá ở phần phụ lục dưới đây. Trong lúc chờ, bạn xem các Issue được giao cho mình trên Paperclip.
+Gõ `tóm tắt` cho bot. Bot trả lời ngay, không cần chờ: thẻ bạn đang làm, bằng chứng còn thiếu trên thẻ đó (hoặc `chưa có bằng chứng nào` / `không thiếu bằng chứng`) và thẻ tiếp theo bạn nên làm. Nếu chưa có thẻ nào đang mở, bot nhắc bạn gửi việc mới.
 
 Quên từ khoá thì gõ `trợ giúp` — bot gửi lại đúng danh sách ở phần phụ lục dưới đây.
 
@@ -37,8 +37,9 @@ Quên từ khoá thì gõ `trợ giúp` — bot gửi lại đúng danh sách �
 ```text
 Mình nhận các từ khoá sau (viết có dấu hay không dấu đều được):
 - "ghi nhận" — nhắn "ghi nhận:" rồi viết nội dung việc, mình tạo thẻ giúp bạn.
+- "tóm tắt" — mình nhắc bạn đang ở thẻ nào, còn thiếu bằng chứng gì, việc tiếp theo là gì.
 - "trợ giúp" — gửi lại đúng danh sách từ khoá này.
 Chuyển tiếp tin nhắn việc mới có chữ thì mình tự tạo thẻ, không cần gõ từ khoá.
 Ảnh và tệp thì mình chưa lưu được, bạn tải lên thẻ trên Paperclip hoặc đưa cho PM nhé.
-Sắp có, hiện chưa dùng được: "tóm tắt", "nộp bằng chứng", "báo cáo ngày".
+Sắp có, hiện chưa dùng được: "nộp bằng chứng", "báo cáo ngày".
 ```
