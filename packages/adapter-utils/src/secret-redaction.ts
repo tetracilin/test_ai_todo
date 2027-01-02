@@ -26,18 +26,24 @@ export function createSecretRedactor(
       forms.add(JSON.stringify(form).slice(1, -1));
     }
   }
+  // A secret the adapter's pattern hides completely by itself keeps that pattern's placeholder.
+  const placeholder = (form: string) => {
+    const sanitized = sanitize(form);
+    const hidden = sanitized !== form && sanitized.replace(/(Bearer )?\[redacted[^\]]*\]/g, "").trim() === "";
+    return hidden ? sanitized : `[redacted len=${form.length}]`;
+  };
+  // Longest first, so a secret that contains another one is masked whole.
   const entries = [...forms]
     .sort((a, b) => b.length - a.length)
-    .map((form) => ({ form, regex: new RegExp(escapeRegExp(form), "g") }));
-  const mask = (value: string, list: typeof entries) =>
-    list.reduce((result, { form, regex }) => result.replace(regex, `[redacted len=${form.length}]`), value);
-  // A secret the sanitizer would only partly hide (one containing a scheme word, say) is masked whole, before it
-  // runs. One the sanitizer hides completely keeps the sanitizer's own placeholder.
-  const leftVisible = (form: string) => sanitize(form).replace(/(Bearer )?\[redacted[^\]]*\]/g, "").trim() !== "";
-  const first = entries.filter(({ form }) => sanitize(form) !== form && leftVisible(form));
-  const rest = entries.filter((entry) => !first.includes(entry));
+    .map((form) => ({ regex: new RegExp(escapeRegExp(form), "g"), shown: placeholder(form) }));
 
-  return (value) => mask(sanitize(mask(value, first)), rest);
+  // Secrets are matched before the adapter's pattern runs, so the pattern cannot cut one in two. Each is held as one
+  // private-use character: the pattern can still hide it (after a scheme word, say), and no shorter secret matches it.
+  const MARK = 0xe000;
+  return (value) => {
+    const held = entries.reduce((text, { regex }, index) => text.replace(regex, String.fromCharCode(MARK + index)), value);
+    return sanitize(held).replace(/[\ue000-\uf8ff]/g, (mark) => entries[mark.charCodeAt(0) - MARK]?.shown ?? mark);
+  };
 }
 
 // A header that is not named like a credential counts as one only if it is long enough not to be an ordinary word.

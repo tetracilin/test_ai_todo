@@ -13,6 +13,11 @@ describe("createSecretRedactor", () => {
     expect(createSecretRedactor(["abcdef"], { sanitize: bearer })("Bearer abcdef and abcdef")).toBe("Bearer [redacted] and [redacted len=6]");
   });
 
+  it("masks a secret with spaces whole when the adapter's pattern would cut it after a scheme word", () => {
+    const redact = createSecretRedactor(["alpha bravo invented"], { sanitize: bearer });
+    expect(redact("Authorization: Bearer alpha bravo invented")).not.toMatch(/alpha|bravo|invented/);
+  });
+
   it("masks the JSON-escaped form and leaves values below the minimum", () => {
     const redact = createSecretRedactor(['a"secret', "ok", null, ""], { minLength: 4 });
     expect(redact(JSON.stringify({ k: 'a"secret', s: "ok" }))).toBe('{"k":"[redacted len=9]","s":"ok"}');
