@@ -3478,6 +3478,7 @@ export function IssueDetail() {
     onSuccess: () => {
       setAttachmentError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId!) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceRequirements(issueId!) });
       invalidateIssueDetail();
     },
     onError: (err) => {
@@ -3515,6 +3516,7 @@ export function IssueDetail() {
     onSuccess: () => {
       setAttachmentError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId!) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceRequirements(issueId!) });
       invalidateIssueDetail();
     },
     onError: (err) => {
