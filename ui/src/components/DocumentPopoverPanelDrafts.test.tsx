@@ -97,7 +97,7 @@ describe("DocumentPopoverPanel drafts", () => {
 
   it("opens two new document tabs, keeps a draft across a switch and shows the saved name", async () => {
     mocks.list.mockResolvedValue({ artifacts: [], nextCursor: null });
-    const saved = { id: "d3", key: "meeting", title: "Meeting notes", format: "markdown", body: "hello", latestRevisionId: "r1" };
+    const saved = { id: "d3", key: "meeting", title: "Meeting notes", format: "markdown", body: "hello\nworld", latestRevisionId: "r1" };
     mocks.listDocuments.mockResolvedValue([...docs, saved]);
     mocks.getDocument.mockImplementation(async (_issue: string, key: string) => [...docs, saved].find((d) => d.key === key));
     mocks.upsertDocument.mockResolvedValue(saved);
@@ -119,13 +119,16 @@ describe("DocumentPopoverPanel drafts", () => {
     await wait(); await click('[data-testid="new"]'); await click('[data-testid="new"]');
     expect(tabs()).toEqual(["New document", "New document 2"]);
     await click('[data-tab-id="new-document:1"]');
-    await typeInto('input[placeholder="Document key"]', "meeting"); await typeInto('input[placeholder="Optional title"]', "Meeting notes"); await typeInto('[data-testid="md"]', "hello");
+    await typeInto('input[placeholder="Document key"]', "meeting"); await typeInto('input[placeholder="Optional title"]', "Meeting notes"); await typeInto('[data-testid="md"]', "hello\nworld");
     expect(document.querySelector('[data-tab-id="new-document:1"]')?.textContent).toContain("*");
     await click('[data-tab-id="new-document:2"]'); await click('[data-tab-id="new-document:1"]');
-    expect(visible('input[placeholder="Document key"]').value).toBe("meeting"); expect(visible('[data-testid="md"]').value).toBe("hello");
+    expect(visible('input[placeholder="Document key"]').value).toBe("meeting"); expect(visible('[data-testid="md"]').value).toBe("hello\nworld");
     const create = [...document.querySelectorAll('[data-testid="document-panel-edit"] button')].find((button) => button.textContent === "Create document") as HTMLButtonElement;
     await act(async () => { create.click(); }); await wait(); await wait();
-    expect(mocks.upsertDocument).toHaveBeenCalledWith("i1", "meeting", expect.objectContaining({ title: "Meeting notes", format: "markdown", body: "hello", baseRevisionId: null }));
+    expect(mocks.upsertDocument).toHaveBeenCalledWith("i1", "meeting", expect.objectContaining({ title: "Meeting notes", format: "markdown", body: "hello\nworld", baseRevisionId: null }));
     expect(tabs()).toEqual(["Meeting notes", "New document 2"]);
+    // The tab now shows the saved document with exactly the text that was sent.
+    await wait();
+    expect(visible('[data-testid="md"]').value).toBe("hello\nworld");
   });
 });
