@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({
     endCalls: unknown[];
   }>,
   copyMode: "stalled" as "stalled" | "complete",
+  copyOpenMode: "resolve" as "resolve" | "hang",
   copyChunkCount: 1,
   copyChunkDelayMs: 0,
   copyEndMode: "resolve" as "resolve" | "hang",
@@ -79,7 +80,12 @@ vi.mock("postgres", () => {
       callable.unsafe = (text: string) => {
         client.queries.push(text);
         if (text.startsWith("COPY ")) {
-          return { readable: () => Promise.resolve(createStream()) };
+          return {
+            readable: () =>
+              fake.copyOpenMode === "hang"
+                ? new Promise<never>(() => {})
+                : Promise.resolve(createStream()),
+          };
         }
         if (text.includes("SELECT count(*)")) {
           fake.onCount?.();
@@ -136,6 +142,7 @@ function delay(ms: number): Promise<void> {
 beforeEach(() => {
   fake.clients = [];
   fake.copyMode = "stalled";
+  fake.copyOpenMode = "resolve";
   fake.copyChunkCount = 1;
   fake.copyChunkDelayMs = 0;
   fake.copyEndMode = "resolve";
@@ -199,6 +206,43 @@ describe("runDatabaseBackup stalled COPY protection", () => {
   it("closes an unresponsive COPY connection and leaves no partial backup files", async () => {
     const backupDir = createTempDir();
     process.env.PAPERCLIP_PG_DUMP_PATH = path.join(backupDir, "missing-pg-dump");
+    fake.copyEndMode = "hang";
+
+    let caught: unknown;
+    try {
+      await withDeadline(
+        runDatabaseBackup({
+          connectionString: "postgres://fake/paperclip",
+          backupDir,
+          retention: { dailyDays: 7, weeklyWeeks: 4, monthlyMonths: 1 },
+          copyStallTimeoutMs: 50,
+        }),
+        2000,
+        "backup",
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain("public.stalled_copy_table");
+
+    const copyClient = fake.clients.find((client) =>
+      client.queries.some((query) => query.startsWith("COPY ")),
+    );
+    expect(copyClient).toBeDefined();
+    expect(copyClient!.endCalls.length).toBeGreaterThan(0);
+    expect(copyClient!.endCalls[0]).toMatchObject({ timeout: expect.any(Number) });
+
+    const files = fs.readdirSync(backupDir);
+    expect(files.filter((name) => name.endsWith(".sql") || name.endsWith(".sql.gz"))).toEqual([]);
+    expect(files.filter((name) => name.includes("pgdump"))).toEqual([]);
+  });
+
+  it("fails a backup whose COPY stream never opens, closes the connection and leaves no files", async () => {
+    const backupDir = createTempDir();
+    process.env.PAPERCLIP_PG_DUMP_PATH = path.join(backupDir, "missing-pg-dump");
+    fake.copyOpenMode = "hang";
     fake.copyEndMode = "hang";
 
     let caught: unknown;

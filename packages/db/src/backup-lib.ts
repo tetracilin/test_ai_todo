@@ -346,6 +346,31 @@ async function waitForNextChunk(
   }
 }
 
+async function openCopyStream(
+  copySql: ReturnType<typeof postgres>,
+  copyCommand: string,
+  tableName: string,
+  stallTimeoutMs: number,
+): Promise<AsyncIterable<unknown>> {
+  const timeoutMs = Math.max(1, Math.trunc(stallTimeoutMs));
+  let timer: NodeJS.Timeout | undefined;
+  const pending = copySql.unsafe(copyCommand).readable() as Promise<AsyncIterable<unknown>>;
+  // If the timeout wins the race, a later rejection from the stalled call must not go unhandled.
+  pending.catch(() => {});
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Database backup stalled: COPY stream for table ${tableName} did not open within ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function copyTableDataWithStallTimeout(
   copyStream: AsyncIterable<unknown>,
   tableName: string,
@@ -420,6 +445,7 @@ async function runPgDumpBackup(opts: {
       pipePromise,
       waitForChildExit(child, pgDumpBin),
     ]);
+    renameSync(partialFile, opts.backupFile);
   } catch (error) {
     child.stdout.destroy();
     output.destroy();
@@ -429,7 +455,6 @@ async function runPgDumpBackup(opts: {
     }
     throw error;
   }
-  renameSync(partialFile, opts.backupFile);
 }
 
 async function restoreWithPsql(opts: RunDatabaseRestoreOptions, connectTimeout: number): Promise<void> {
@@ -1031,9 +1056,12 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
         await writer.writeRaw("\n");
         const copySql = postgres(opts.connectionString, { max: 1, connect_timeout: connectTimeout });
         try {
-          const copyStream = await copySql
-            .unsafe(`COPY ${qualifiedTableName} (${colNames}) TO STDOUT`)
-            .readable();
+          const copyStream = await openCopyStream(
+            copySql,
+            `COPY ${qualifiedTableName} (${colNames}) TO STDOUT`,
+            currentTableKey,
+            copyStallTimeoutMs,
+          );
           await copyTableDataWithStallTimeout(
             copyStream,
             currentTableKey,
