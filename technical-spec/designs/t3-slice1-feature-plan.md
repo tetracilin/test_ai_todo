@@ -788,7 +788,7 @@ is **not** consumed, so a resend still works (the F-DM-3 rule).
   - **Filing.** Bytes go to the evidence bucket (provider `minio`), linked with
     `source = bot`, with one dossier Evidence-log line holding the caption verbatim (as a
     JSON string, so a line break or a backtick survives) and the English gloss.
-  - **All or nothing.** Download, model call and upload come first and file nothing. One
+  - **All or nothing.** Download, upload and model call come first, in this order, and file nothing. One
     transaction then settles the message, checks that the engineer still owns the Issue,
     links every file and writes the dossier lines. A slow capture renews its ledger claim,
     and an attempt that lost its claim cannot file.

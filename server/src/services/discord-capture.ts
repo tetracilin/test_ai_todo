@@ -27,7 +27,7 @@ import {
 // store the bytes in the evidence bucket, link them with `source = bot`, and
 // write one dossier Evidence-log line carrying the caption verbatim.
 //
-// Everything slow (download, model, upload) happens first and leaves nothing
+// Everything slow (download, upload, model) happens first and leaves nothing
 // behind that counts as filed. Everything that files the capture happens in ONE
 // transaction: settling the message, checking that the engineer still owns the
 // Issue, every link, every dossier line. So a capture is filed whole, on one
@@ -415,12 +415,15 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     // 1. Bytes first, all or nothing.
     const files = await download(input);
     if (!Array.isArray(files)) return files;
+    // Stored before the model is asked: while the store is down the bridge
+    // retries for a day, and every retry would pay for the same answer again.
+    const stored = await store(input, files);
     const summary = captureSummary(files.map(({ attachment }) => attachment.filename), input.caption);
 
     // 2. Zero open Issues goes to triage explicitly, with no model call at all.
     const cards = await openCards(input.companyId, input.userId);
     if (cards.length === 0) {
-      const card = await file(input, null, await store(input, files), null, { outcome: "triage", reason: "no_open_cards", llmCalls: 0 });
+      const card = await file(input, null, stored, null, { outcome: "triage", reason: "no_open_cards", llmCalls: 0 });
       return { kind: "triage", reason: "no_open_cards", card, summary, llmCalls: 0 };
     }
 
@@ -442,7 +445,6 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       structured = parseStructuringOutput(reply.text, identifiers);
       previousReply = reply.text;
     }
-    const stored = await store(input, files);
 
     // 4. A usable answer naming one of the engineer's own Issues files the evidence there.
     const chosen = structured?.card ? cards.find((card) => card.identifier === structured!.card) ?? null : null;

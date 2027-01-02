@@ -387,9 +387,12 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1, F-CAP-2)", () 
     const cabinet = await who.openCard("Thay tủ điện tầng 3");
     who.storage.state.down = true;
     const fetchMedia = mediaServer({ [`${CDN}/IMG_2041.jpg`]: JPEG("store-down") });
+    const unasked = scriptedModel();
 
-    await expect(discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(answer(cabinet.identifier)), fetchMedia }).capture(photo(who)))
+    await expect(discordCaptureService(db, { storage: who.storage.service, structuring: unasked, fetchMedia }).capture(photo(who)))
       .rejects.toMatchObject({ status: 503 });
+    // The bridge retries for a day; a paid model call on each retry would buy nothing.
+    expect(unasked.call).not.toHaveBeenCalled();
     expect(await links(cabinet.id)).toHaveLength(0);
 
     // The replay, once the store is back, files it: the failed attempt left nothing behind to block it.
