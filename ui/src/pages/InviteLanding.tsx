@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentAdapterType, JoinRequest } from "@paperclipai/shared";
 import { Button } from "@/components/ui/button";
+import { EmailCodeForm, openFormAtMailLimit } from "@/components/EmailCodeForm";
 import { CompanyPatternIcon } from "@/components/CompanyPatternIcon";
 import { useCompany } from "@/context/CompanyContext";
 import { Link, useNavigate, useParams } from "@/lib/router";
@@ -208,6 +209,8 @@ export function InviteLandingPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
+  // The credentials that the server accepted, and not the fields, which can change during the request.
+  const [waitsForCode, setWaitsForCode] = useState<{ email: string; password: string } | null>(null);
   // The server can ask for the code when the health request failed and the field was not shown.
   const [serverAskedForCode, setServerAskedForCode] = useState(false);
   const [agentName, setAgentName] = useState("");
@@ -370,51 +373,57 @@ export function InviteLandingPage() {
     acceptMutation.mutate();
   }, [acceptMutation, autoAcceptStarted, shouldAutoAcceptHumanInvite]);
 
+  const finishSignIn = async () => {
+    setAuthFeedback(null);
+    rememberPendingInviteToken(token);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
+    await queryClient.invalidateQueries({ queryKey: queryKeys.health });
+    await queryClient.invalidateQueries({ queryKey: queryKeys.access.currentBoardAccess });
+    // Keyed to the account that just signed in — the helper resolves the
+    // identity past the invalidation above rather than trusting the session
+    // entry still sitting in the cache — and forced past whatever is cached
+    // for it. This replaces the hand-rolled cancel-and-refetch this PR
+    // originally carried, which #11488 made both unnecessary and weaker.
+    const { companies: freshCompanies } = await fetchCompanyListForCurrentAccount(queryClient);
+
+    if (invite?.companyId && freshCompanies.some((company) => company.id === invite.companyId)) {
+      clearPendingInviteToken(token);
+      setSelectedCompanyId(invite.companyId, { source: "manual" });
+      navigate("/", { replace: true });
+      return;
+    }
+
+    if (!invite || invite.inviteType !== "bootstrap_ceo") {
+      return;
+    }
+
+    try {
+      const payload = await acceptMutation.mutateAsync();
+      if (isBootstrapAcceptancePayload(payload)) {
+        navigate("/", { replace: true });
+      }
+    } catch {
+      return;
+    }
+  };
+
   const authMutation = useMutation({
     mutationFn: async () => {
-      if (authMode === "sign_in") {
-        await authApi.signInEmail({ email: email.trim(), password });
-        return;
-      }
-      await authApi.signUpEmail({
-        name: name.trim(),
-        email: email.trim(),
-        password,
-        ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
-      });
+      const credentials = { email: email.trim(), password };
+      const result =
+        authMode === "sign_in"
+          ? await authApi.signInEmail(credentials).catch(openFormAtMailLimit)
+          : await authApi.signUpEmail({
+              name: name.trim(),
+              ...credentials,
+              ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
+            });
+      return result?.needsEmailCode ? credentials : null;
     },
-    onSuccess: async () => {
+    onSuccess: async (credentials) => {
+      if (!credentials) return finishSignIn();
       setAuthFeedback(null);
-      rememberPendingInviteToken(token);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.access.currentBoardAccess });
-      // Keyed to the account that just signed in — the helper resolves the
-      // identity past the invalidation above rather than trusting the session
-      // entry still sitting in the cache — and forced past whatever is cached
-      // for it. This replaces the hand-rolled cancel-and-refetch this PR
-      // originally carried, which #11488 made both unnecessary and weaker.
-      const { companies: freshCompanies } = await fetchCompanyListForCurrentAccount(queryClient);
-
-      if (invite?.companyId && freshCompanies.some((company) => company.id === invite.companyId)) {
-        clearPendingInviteToken(token);
-        setSelectedCompanyId(invite.companyId, { source: "manual" });
-        navigate("/", { replace: true });
-        return;
-      }
-
-      if (!invite || invite.inviteType !== "bootstrap_ceo") {
-        return;
-      }
-
-      try {
-        const payload = await acceptMutation.mutateAsync();
-        if (isBootstrapAcceptancePayload(payload)) {
-          navigate("/", { replace: true });
-        }
-      } catch {
-        return;
-      }
+      setWaitsForCode(credentials);
     },
     onError: (err) => {
       if (getAuthErrorCode(err) === "SIGN_UP_CODE_REQUIRED") setServerAskedForCode(true);
@@ -664,6 +673,16 @@ export function InviteLandingPage() {
                 >
                   {acceptMutation.isPending ? "Working..." : joinButtonLabel}
                 </Button>
+              </div>
+            ) : requiresHumanAccount && waitsForCode ? (
+              <div>
+                <h2 className="text-lg font-semibold">Confirm your email address</h2>
+                <EmailCodeForm
+                  {...waitsForCode}
+                  inputClassName={fieldClassName}
+                  onVerified={finishSignIn}
+                  onBack={() => setWaitsForCode(null)}
+                />
               </div>
             ) : requiresHumanAccount ? (
               <div className="space-y-5">

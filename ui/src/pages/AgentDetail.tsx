@@ -25,6 +25,7 @@ import { useCompany } from "../context/CompanyContext";
 import { useToastActions } from "../context/ToastContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
+import { resolveCensorUsernameInLogs } from "../lib/censor-settings";
 import { copyTextToClipboard } from "../lib/clipboard";
 import { AgentSkillsTab } from "./agent-skills/AgentSkillsTab";
 import { AgentConfigForm } from "../components/AgentConfigForm";
@@ -624,10 +625,7 @@ export function isFinishedRunStatus(status: HeartbeatRun["status"]): boolean {
   return !ACTIVE_RUN_STATUSES.has(status);
 }
 
-// Fail closed: keep censoring usernames until the settings query explicitly says false.
-export function resolveCensorUsernameInLogs(settings: unknown): boolean {
-  return asRecord(settings)?.censorUsernameInLogs !== false;
-}
+export { resolveCensorUsernameInLogs };
 
 export function formatFinalOutputForDisplay(resultJson: unknown, censorUsernameInLogs: boolean): string | null {
   const result = asRecord(resultJson);
@@ -4370,10 +4368,12 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
     };
   }, [isLive, run.companyId, run.id, run.agentId]);
 
-  const censorUsernameInLogs = useQuery({
-    queryKey: queryKeys.instance.generalSettings,
-    queryFn: () => instanceSettingsApi.getGeneral(),
-  }).data?.censorUsernameInLogs === true;
+  const censorUsernameInLogs = resolveCensorUsernameInLogs(
+    useQuery({
+      queryKey: queryKeys.instance.generalSettings,
+      queryFn: () => instanceSettingsApi.getGeneral(),
+    }).data,
+  );
 
   const adapterInvokePayload = useMemo(
     () => redactPathValue(adapterInvokeEventPayload, censorUsernameInLogs),

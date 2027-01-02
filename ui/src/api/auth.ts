@@ -162,12 +162,25 @@ export const authApi = {
     return nested;
   },
 
-  signInEmail: async (input: { email: string; password: string }) => {
-    await authPost("/sign-in/email", input);
+  /** `needsEmailCode`: the password is right, but the address needs its proof. The server sent a code. */
+  signInEmail: async (input: { email: string; password: string }): Promise<{ needsEmailCode: boolean }> => {
+    try {
+      await authPost("/sign-in/email", input);
+      return { needsEmailCode: false };
+    } catch (error) {
+      if (error instanceof AuthApiError && error.code === "EMAIL_NOT_VERIFIED") return { needsEmailCode: true };
+      throw error;
+    }
   },
 
-  signUpEmail: async (input: { name: string; email: string; password: string; signUpCode?: string }) => {
-    await authPost("/sign-up/email", input);
+  signUpEmail: async (input: { name: string; email: string; password: string; signUpCode?: string }): Promise<{ needsEmailCode: boolean }> => {
+    // No session token in the answer means that the address needs its proof first.
+    const payload = (await authPost("/sign-up/email", input)) as { token?: string | null } | null;
+    return { needsEmailCode: payload?.token === null };
+  },
+
+  verifyEmailCode: async (input: { email: string; password: string; otp: string }) => {
+    await authPost("/email-proof/verify", input);
   },
 
   getProfile: async (): Promise<CurrentUserProfile> => {

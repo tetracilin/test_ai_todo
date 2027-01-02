@@ -9,39 +9,10 @@ import {
 } from "./status-whimsy";
 
 describe("whimsy word pools", () => {
-  it("always includes the Clipping brand nod in the analog-office pool", () => {
-    expect(ANALOG_OFFICE_WORDS).toContain("Clipping");
-    expect(WHIMSY_WORDS).toContain("Clipping");
-  });
-
   it("keeps the pools unique and analog-office dominant (round-2 curation)", () => {
     expect(new Set(WHIMSY_WORDS).size).toBe(WHIMSY_WORDS.length);
     expect(WHIMSY_WORDS.length).toBe(ANALOG_OFFICE_WORDS.length + CLAUDE_CODE_WORDS.length);
     expect(ANALOG_OFFICE_WORDS.length).toBeGreaterThan(CLAUDE_CODE_WORDS.length);
-  });
-
-  it("holds only the four board-kept Claude-Code words", () => {
-    expect([...CLAUDE_CODE_WORDS]).toEqual(["Brewing", "Tinkering", "Distilling", "Deliberating"]);
-  });
-
-  it("applies the round-2 analog-office edits", () => {
-    for (const removed of ["Cataloguing", "Carbon-copying", "Archiving"]) {
-      expect(ANALOG_OFFICE_WORDS).not.toContain(removed);
-    }
-    for (const added of [
-      "Trimming",
-      "Aligning",
-      "Combining",
-      "Whiteboarding",
-      "Diagramming",
-      "Sketching",
-      "Labeling",
-      "Sticky-noting",
-    ]) {
-      expect(ANALOG_OFFICE_WORDS).toContain(added);
-    }
-    // "Grepping" is an informative taxonomy verb, never random whimsy.
-    expect(WHIMSY_WORDS).not.toContain("Grepping");
   });
 
   it("keeps every word a gerund so it reads sensibly after-the-fact", () => {

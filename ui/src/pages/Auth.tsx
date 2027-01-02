@@ -6,6 +6,7 @@ import { healthApi } from "../api/health";
 import { queryKeys } from "../lib/queryKeys";
 import { getRememberedInvitePath } from "../lib/invite-memory";
 import { Button } from "@/components/ui/button";
+import { EmailCodeForm, openFormAtMailLimit } from "@/components/EmailCodeForm";
 import { AsciiArtAnimation } from "@/components/AsciiArtAnimation";
 import { PaperclipLoading } from "@/components/AnimatedPaperclipIcon";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -22,6 +23,8 @@ export function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signUpCode, setSignUpCode] = useState("");
+  // The credentials that the server accepted, and not the fields, which can change during the request.
+  const [waitsForCode, setWaitsForCode] = useState<{ email: string; password: string } | null>(null);
   // The server can ask for the code when the health request failed and the field was not shown.
   const [serverAskedForCode, setServerAskedForCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,29 +53,35 @@ export function AuthPage() {
     }
   }, [session, navigate, nextPath]);
 
+  const finishSignIn = async () => {
+    setError(null);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
+    await queryClient.invalidateQueries({ queryKey: queryKeys.health });
+    // Reset rather than invalidate: the `["companies"]` entry is shared app-wide and
+    // is not account-scoped, so invalidating leaves the previous account's list
+    // readable (and any fetch for that session in flight) until the refetch lands.
+    // Sign-in can change accounts, so drop the list outright.
+    await queryClient.resetQueries({ queryKey: queryKeys.companies.all });
+    navigate(nextPath, { replace: true });
+  };
+
   const mutation = useMutation({
     mutationFn: async () => {
-      if (mode === "sign_in") {
-        await authApi.signInEmail({ email: email.trim(), password });
-        return;
-      }
-      await authApi.signUpEmail({
-        name: name.trim(),
-        email: email.trim(),
-        password,
-        ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
-      });
+      const credentials = { email: email.trim(), password };
+      const result =
+        mode === "sign_in"
+          ? await authApi.signInEmail(credentials).catch(openFormAtMailLimit)
+          : await authApi.signUpEmail({
+              name: name.trim(),
+              ...credentials,
+              ...(needsSignUpCode ? { signUpCode: signUpCode.trim() } : {}),
+            });
+      return result?.needsEmailCode ? credentials : null;
     },
-    onSuccess: async () => {
+    onSuccess: async (credentials) => {
+      if (!credentials) return finishSignIn();
       setError(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.health });
-      // Reset rather than invalidate: the `["companies"]` entry is shared app-wide and
-      // is not account-scoped, so invalidating leaves the previous account's list
-      // readable (and any fetch for that session in flight) until the refetch lands.
-      // Sign-in can change accounts, so drop the list outright.
-      await queryClient.resetQueries({ queryKey: queryKeys.companies.all });
-      navigate(nextPath, { replace: true });
+      setWaitsForCode(credentials);
     },
     onError: (err) => {
       if ((err as { code?: unknown }).code === "SIGN_UP_CODE_REQUIRED") setServerAskedForCode(true);
@@ -108,12 +117,25 @@ export function AuthPage() {
           </div>
 
           <h1 className="text-xl font-semibold">
-            {mode === "sign_in" ? "Sign in to Paperclip" : "Create your Paperclip account"}
+            {waitsForCode
+              ? "Confirm your email address"
+              : mode === "sign_in"
+                ? "Sign in to Paperclip"
+                : "Create your Paperclip account"}
           </h1>
+          {waitsForCode ? (
+            <EmailCodeForm
+              {...waitsForCode}
+              inputClassName="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+              onVerified={finishSignIn}
+              onBack={() => setWaitsForCode(null)}
+            />
+          ) : (
+          <>
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "sign_in"
               ? "Use your email and password to access this instance."
-              : "Create an account for this instance. Email confirmation is not required in v1."}
+              : "Create an account for this instance."}
           </p>
 
           <form
@@ -230,6 +252,8 @@ export function AuthPage() {
               {mode === "sign_in" ? "Create one" : "Sign in"}
             </button>
           </div>
+          </>
+          )}
         </div>
       </div>
 
