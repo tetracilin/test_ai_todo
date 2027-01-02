@@ -72,6 +72,25 @@ describe("company portability registration", () => {
     },
   );
 
+  // The insert runs after the issues are written, so a value that the table
+  // refuses must be dropped here: later it would leave half an import behind.
+  it.each([
+    ["minCount: 1", "minCount: 0"],
+    ["minCount: 1", "minCount: 2147483648"],
+    ['phase: "before_done"', 'phase: "later"'],
+    ['label: "Packaging photos"', 'label: ""'],
+    ["required: true", "required: true\n        templateVersion: 2147483648"],
+  ])("drops an evidence requirement the database would refuse (%s -> %s)", (valid, invalid) => {
+    const extension = WATCHLIST_FIXTURE_FILES[".paperclip.yaml"]!;
+    expect(extension).toContain(valid);
+    const parsed = buildManifestFromPackageFiles({
+      ...WATCHLIST_FIXTURE_FILES,
+      ".paperclip.yaml": extension.replace(valid, invalid),
+    });
+    expect(resolveManifestPath(parsed.manifest, "issues[].evidenceRequirements[]")).toEqual([]);
+    expect(parsed.warnings).toEqual(["Task evidence-card evidence requirement 1 was ignored because it is not valid."]);
+  });
+
   it("gives every exclusion a recognized reason code and a note", () => {
     for (const entry of PORTABILITY_WATCHLIST_EXCLUDED) {
       expect(

@@ -36,6 +36,7 @@ import {
   REQUEST_CHECKBOX_CONFIRMATION_OPTION_LIMIT,
   REQUEST_ITEM_VERDICTS_ITEM_LIMIT,
 } from "../constants.js";
+import { evidenceOverrideReasonSchema } from "../evidence-requirements.js";
 import { multilineTextSchema } from "./text.js";
 import { lowTrustReviewPresetPolicySchema, trustAuthorizationPolicySchema } from "./trust-policy.js";
 import { objectWithoutDefaults } from "./partial.js";
@@ -570,6 +571,8 @@ export const updateIssueSchema = objectWithoutDefaults(
   resume: z.boolean().optional(),
   interrupt: z.boolean().optional(),
   hiddenAt: z.string().datetime().nullable().optional(),
+  // Owner or admin only; the server checks the role and refuses agents.
+  evidenceOverrideReason: evidenceOverrideReasonSchema.optional(),
 });
 
 export type UpdateIssue = z.infer<typeof updateIssueSchema>;

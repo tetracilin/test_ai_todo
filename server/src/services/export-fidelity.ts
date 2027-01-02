@@ -14,6 +14,7 @@ import {
   issueAttachments,
   issueDocuments,
   issueEvidenceLinks,
+  issueEvidenceRequirements,
   issueLabels,
   issueRelations,
   issueWorkProducts,
@@ -30,6 +31,7 @@ export async function collectExportFidelityCounts(db: Db, companyId: string): Pr
     issueWorkProductCount,
     issueAttachmentCount,
     issueEvidenceLinkCount,
+    issueEvidenceRequirementCount,
     externalObjectCount,
     approvalCount,
     costEventCount,
@@ -47,6 +49,11 @@ export async function collectExportFidelityCounts(db: Db, companyId: string): Pr
     db.select({ count: count() }).from(issueWorkProducts).where(eq(issueWorkProducts.companyId, companyId)).then(firstCount),
     db.select({ count: count() }).from(issueAttachments).where(eq(issueAttachments.companyId, companyId)).then(firstCount),
     db.select({ count: count() }).from(issueEvidenceLinks).where(eq(issueEvidenceLinks.companyId, companyId)).then(firstCount),
+    db
+      .select({ count: count() })
+      .from(issueEvidenceRequirements)
+      .where(eq(issueEvidenceRequirements.companyId, companyId))
+      .then(firstCount),
     // Every external object, not just the evidence-linked ones: an object the
     // export leaves behind is still a row the destination company will not
     // have, and the gap is only visible if the report counts the whole table.
@@ -71,6 +78,7 @@ export async function collectExportFidelityCounts(db: Db, companyId: string): Pr
     issueWorkProducts: issueWorkProductCount,
     issueAttachments: issueAttachmentCount,
     issueEvidenceLinks: issueEvidenceLinkCount,
+    issueEvidenceRequirements: issueEvidenceRequirementCount,
     externalObjects: externalObjectCount,
     approvals: approvalCount,
     costEvents: costEventCount,

@@ -159,6 +159,7 @@ function buildFidelityReport(warnings: ExportFidelityReport["warnings"]): Export
       issueWorkProducts: 0,
       issueAttachments: 0,
       issueEvidenceLinks: 0,
+      issueEvidenceRequirements: 0,
       externalObjects: 0,
       approvals: 0,
       costEvents: 0,

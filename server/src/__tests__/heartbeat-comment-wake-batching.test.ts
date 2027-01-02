@@ -10,6 +10,7 @@ import {
   createDb,
   heartbeatRuns,
   issueComments,
+  issueEvidenceRequirements,
   issues,
 } from "@paperclipai/db";
 import { runningProcesses } from "../adapters/index.js";
@@ -1534,6 +1535,84 @@ describeEmbeddedPostgres("heartbeat comment wake batching", () => {
         },
       });
       expect(String(secondPayload.message ?? "")).toContain("Real follow-up from a human after the run closes");
+    } finally {
+      gateway.releaseFirstWait();
+      await gateway.close();
+    }
+  }, 120_000);
+
+  it("runs the agent without a checkout when the issue still misses its brief", async () => {
+    const gateway = await createControlledGatewayServer();
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const issueId = randomUUID();
+    const issuePrefix = `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+
+    try {
+      await db.insert(companies).values({
+        id: companyId,
+        name: "Paperclip",
+        issuePrefix,
+        requireBoardApprovalForNewAgents: false,
+        defaultResponsibleUserId: "responsible-user",
+      });
+      await db.insert(agents).values({
+        id: agentId,
+        companyId,
+        name: "Gateway Agent",
+        role: "engineer",
+        status: "idle",
+        adapterType: "openclaw_gateway",
+        adapterConfig: {
+          url: gateway.url,
+          headers: { "x-openclaw-token": "gateway-token" },
+          payloadTemplate: { message: "wake now" },
+          waitTimeoutMs: 2_000,
+        },
+        runtimeConfig: {},
+        permissions: {},
+      });
+      await db.insert(issues).values({
+        id: issueId,
+        companyId,
+        title: "Needs a brief first",
+        status: "todo",
+        priority: "medium",
+        responsibleUserId: "responsible-user",
+        assigneeAgentId: agentId,
+        issueNumber: 1,
+        identifier: `${issuePrefix}-1`,
+      });
+      await db.insert(issueEvidenceRequirements).values({
+        companyId,
+        issueId,
+        key: "brief",
+        label: "Brief",
+        phase: "before_start",
+      });
+
+      const run = await heartbeatService(db).wakeup(agentId, {
+        source: "assignment",
+        triggerDetail: "system",
+        reason: "issue_assigned",
+        payload: { issueId },
+        contextSnapshot: { issueId, taskId: issueId, wakeReason: "issue_assigned" },
+        requestedByActorType: "system",
+        requestedByActorId: null,
+      });
+      await waitFor(() => gateway.getAgentPayloads().length === 1);
+
+      expect(parseWakePayloadFromMessage(gateway.getAgentPayloads()[0]?.message)).toMatchObject({
+        checkedOutByHarness: false,
+      });
+      const [issue] = await db.select().from(issues).where(eq(issues.id, issueId));
+      expect(issue).toMatchObject({ status: "todo", checkoutRunId: null });
+
+      gateway.releaseFirstWait();
+      await waitFor(async () => {
+        const [row] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run!.id));
+        return row?.status === "succeeded";
+      });
     } finally {
       gateway.releaseFirstWait();
       await gateway.close();

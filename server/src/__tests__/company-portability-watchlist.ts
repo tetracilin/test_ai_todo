@@ -47,6 +47,7 @@ import {
   issueComments,
   issueDocuments,
   issueEvidenceLinks,
+  issueEvidenceRequirements,
   issueLabels,
   issueRelations,
   issueWorkProducts,
@@ -108,6 +109,7 @@ export const PORTABILITY_WATCHLIST_CARRIED: CarriedWatchlistEntry[] = [
   // restored link.
   { table: externalObjects, manifestPath: "externalObjects" },
   { table: issueEvidenceLinks, manifestPath: "issues[].evidenceLinks" },
+  { table: issueEvidenceRequirements, manifestPath: "issues[].evidenceRequirements" },
 ];
 
 export const PORTABILITY_WATCHLIST_EXCLUDED: ExcludedWatchlistEntry[] = [
@@ -210,7 +212,7 @@ export const WATCHLIST_FIXTURE_FILES: Record<string, string> = {
   "tasks/evidence-card/documents/dossier.md": "Dossier body.\n",
   ".paperclip.yaml": [
     'schema: "paperclip/v1"',
-    "schemaVersion: 8",
+    "schemaVersion: 9",
     "labels:",
     "  -",
     '    name: "evidence"',
@@ -274,6 +276,14 @@ export const WATCHLIST_FIXTURE_FILES: Record<string, string> = {
     '        objectRef: "teable:row:tbl-1/rec-1"',
     '        source: "bot"',
     '        createdAt: "2026-09-01T00:00:00.000Z"',
+    '        requirementKey: "packaging_photos"',
+    "    evidenceRequirements:",
+    "      -",
+    '        key: "packaging_photos"',
+    '        label: "Packaging photos"',
+    "        minCount: 1",
+    "        required: true",
+    '        phase: "before_done"',
     "",
   ].join("\n"),
 };

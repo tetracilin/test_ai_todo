@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { issues } from "./issues.js";
+import { issueEvidenceRequirements } from "./issue_evidence_requirements.js";
 import { externalObjects } from "./external_objects.js";
 
 // PC-011 AC1: evidence provenance is recorded per FILING ACT, not per object.
@@ -27,10 +28,14 @@ export const issueEvidenceLinks = pgTable(
       .notNull()
       .references(() => externalObjects.id, { onDelete: "cascade" }),
     source: text("source").$type<EvidenceSource>().notNull().default("manual"),
+    // The evidence item this filing act fills, if any. Must belong to the same
+    // Issue; the services check that, and the count ignores a row that does not.
+    requirementId: uuid("requirement_id").references(() => issueEvidenceRequirements.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     companyIssueIdx: index("issue_evidence_links_company_issue_idx").on(table.companyId, table.issueId),
+    requirementIdx: index("issue_evidence_links_requirement_idx").on(table.requirementId),
     // F-007-1: idempotent re-filing is a DATABASE invariant, not an app-level
     // check-then-insert -- two concurrent filings of the same object race
     // straight through that check, and the second row inflates both the

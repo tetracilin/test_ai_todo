@@ -1449,6 +1449,8 @@ export interface IssueAttachment {
   companyId: string;
   issueId: string;
   issueCommentId: string | null;
+  /** The evidence item this file fills, if any. */
+  requirementId?: string | null;
   assetId: string;
   provider: string;
   objectKey: string;

@@ -1,6 +1,7 @@
 import type { AgentEnvConfig } from "./secrets.js";
 import type { RoutineVariable } from "./routine.js";
 import type { IssueCommentAuthorType, PermissionKey } from "../constants.js";
+import type { EvidenceRequirementPhase } from "../evidence-requirements.js";
 import type { IssueCommentMetadata, IssueCommentPresentation } from "./issue.js";
 
 export interface CompanyPortabilityInclude {
@@ -190,6 +191,8 @@ export interface CompanyPortabilityIssueAttachmentManifestEntry {
    * before schemaVersion 8 carry no value and normalize to the column default.
    */
   source: string;
+  /** `key` of the evidence item of the same task that this file fills (schemaVersion >= 9). */
+  requirementKey?: string;
 }
 
 /**
@@ -226,6 +229,19 @@ export interface CompanyPortabilityIssueEvidenceLinkManifestEntry {
   /** PC-011 provenance of the filing act; see the attachment entry's `source`. */
   source: string;
   createdAt: string | null;
+  /** `key` of the evidence item of the same task that this link fills (schemaVersion >= 9). */
+  requirementKey?: string;
+}
+
+/** One item of a task's evidence list (`issue_evidence_requirements`). */
+export interface CompanyPortabilityIssueEvidenceRequirementManifestEntry {
+  key: string;
+  label: string;
+  minCount: number;
+  required: boolean;
+  phase: EvidenceRequirementPhase;
+  templateKey: string | null;
+  templateVersion: number | null;
 }
 
 export interface CompanyPortabilityIssueManifestEntry {
@@ -255,6 +271,8 @@ export interface CompanyPortabilityIssueManifestEntry {
   attachments?: CompanyPortabilityIssueAttachmentManifestEntry[];
   /** Evidence links filed against this task (schemaVersion >= 8). */
   evidenceLinks?: CompanyPortabilityIssueEvidenceLinkManifestEntry[];
+  /** The task's evidence list in display order (schemaVersion >= 9). */
+  evidenceRequirements?: CompanyPortabilityIssueEvidenceRequirementManifestEntry[];
   /** Slug of the parent task when it is part of the same bundle (schemaVersion >= 7). */
   parentSlug?: string | null;
   /** Preserved source timestamps as ISO strings (schemaVersion >= 7); absent in older bundles. */

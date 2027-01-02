@@ -5083,8 +5083,10 @@ describe("company portability", () => {
       include: { company: true, agents: false, projects: false, issues: false },
     })).manifest.schemaVersion;
 
+    // `current + 1` is the version of a bundle with an evidence list, which this
+    // board reads; an export without one is stamped with the version below it.
     await expect(portability.importBundle({
-      source: { type: "inline", rootPath: "future-package", files: legacyPackageFiles([`schemaVersion: ${current + 1}`]) },
+      source: { type: "inline", rootPath: "future-package", files: legacyPackageFiles([`schemaVersion: ${current + 2}`]) },
       include: { company: true, agents: false, projects: false, issues: true },
       target: { mode: "new_company", newCompanyName: "Future Import" },
       agents: "all",

@@ -5,6 +5,7 @@ import {
   createDb,
   externalObjects,
   issueEvidenceLinks,
+  issueEvidenceRequirements,
   issueLabels,
   issueRelations,
   issues,
@@ -37,6 +38,7 @@ describeEmbeddedPostgres("export fidelity counts", () => {
 
   afterEach(async () => {
     await db.delete(issueEvidenceLinks);
+    await db.delete(issueEvidenceRequirements);
     await db.delete(externalObjects);
     await db.delete(issueLabels);
     await db.delete(issueRelations);
@@ -108,6 +110,11 @@ describeEmbeddedPostgres("export fidelity counts", () => {
       },
     ]);
 
+    await db.insert(issueEvidenceRequirements).values([
+      { companyId, issueId: issueA, key: "photos", label: "Photos" },
+      { companyId: otherCompanyId, issueId: otherIssue, key: "photos", label: "Photos" },
+    ]);
+
     const counts = await collectExportFidelityCounts(db, companyId);
     expect(counts).toEqual({
       labelDefinitions: 1,
@@ -117,6 +124,7 @@ describeEmbeddedPostgres("export fidelity counts", () => {
       issueWorkProducts: 0,
       issueAttachments: 0,
       issueEvidenceLinks: 1,
+      issueEvidenceRequirements: 1,
       externalObjects: 1,
       approvals: 0,
       costEvents: 0,
