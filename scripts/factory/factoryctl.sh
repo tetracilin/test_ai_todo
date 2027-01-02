@@ -6,7 +6,7 @@
 #   factoryctl.sh drain     pause, then wait until no card is running
 #   factoryctl.sh spend     DeepSeek balance and estimated spend per profile
 #   factoryctl.sh blocked   cards that are blocked
-#   factoryctl.sh release <card>   start gate: check one triage card, then make it ready
+#   factoryctl.sh release <card>   start gate: check one triage card, reserve what it shares, then make it ready
 #   factoryctl.sh sync      read GitHub: finish merged cards, return failed ones to the worker
 #   factoryctl.sh tick      health check for cron: silent unless something changed for the worse
 set -euo pipefail
@@ -92,6 +92,19 @@ cmd_blocked() { kanban list --status blocked; }
 # `hermes kanban specify` also leaves triage, but it lets a model rewrite the card. This does not.
 cmd_release() {
   [ $# -eq 1 ] || die "usage: factoryctl.sh release <card>"
+  # Before the card starts: two cards that both generate a migration would take the same number.
+  # Exit 75 means that another card holds the resource; the card stays in triage, try again later.
+  local rc=0
+  exec 8> "$FACTORY_HOME/release.lock"
+  flock 8  # one release at a time, so a failed one cannot give back what another just took for the same card
+  reservations admit "$1" || return $?
+  refresh_base || rc=$?
+  [ "$rc" -ne 0 ] || start_card "$1" || rc=$?
+  [ "$rc" -eq 0 ] || reservations cancel "$1" >/dev/null
+  return "$rc"
+}
+
+start_card() {
   HERMES_HOME="$HERMES_ROOT" HERMES_KANBAN_BOARD="$BOARD" "$HERMES_SRC/.venv/bin/python" - "$1" "$HERMES_SRC" "$HERMES_ROOT" <<'PY'
 import os, re, sys
 card, src, root = sys.argv[1:]
@@ -151,6 +164,7 @@ cmd_sync() {
   adopt_waiting_cards || rc=$?
   BOARD="$BOARD" GH_REPO="$GH_REPO" BASE_BRANCH="$BASE_BRANCH" REPO_DIR="$REPO_DIR" REVIEWER="$REVIEWER" \
     FACTORY_HOME="$FACTORY_HOME" python3 "$(dirname "$(readlink -f "$0")")/card-sync.py" || rc=$?
+  reservations reconcile || rc=$?
   refresh_base
   return "$rc"
 }

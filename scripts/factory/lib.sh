@@ -43,6 +43,12 @@ dispatcher_running() {
   ! flock -n "$DISPATCHER_LOCK" true
 }
 
+# Shared resources (next migration number, lockfile, workflow files). See reservations.py.
+reservations() {
+  FACTORY_HOME="$FACTORY_HOME" FACTORY_HERMES_ROOT="$HERMES_ROOT" FACTORY_BOARD="$BOARD" FACTORY_GH_REPO="$GH_REPO" \
+    FACTORY_BASE_BRANCH="$BASE_BRANCH" python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/reservations.py" "$@"
+}
+
 count_status() {
   kanban stats --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["by_status"].get(sys.argv[1], 0))' "$1"
 }
