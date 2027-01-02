@@ -61,8 +61,9 @@ class Runners(unittest.TestCase):
         for file, runner in (
             ("server/src/__tests__/health.test.ts", ("vitest", ".")), ("packages/db/src/client.test.ts", ("vitest", ".")),
             ("packages/adapter-utils/src/new.test.ts", ("vitest", ".")), ("discord-bridge/src/config.test.ts", ("vitest", "discord-bridge")),
-            ("packages/plugins/plugin-workspace-diff/tests/diff-model.spec.ts", ("vitest", "packages/plugins/plugin-workspace-diff")),
-            ("packages/mcp-server/src/new.test.ts", ("vitest", "packages/mcp-server")),
+            ("packages/plugins/plugin-workspace-diff/tests/diff-model.spec.ts", ("vitest", ".")), ("packages/mcp-server/src/new.test.ts", ("vitest", ".")),
+            ("packages/plugins/paperclip-plugin-fake-sandbox/src/plugin.test.ts", ("vitest", "packages/plugins/paperclip-plugin-fake-sandbox")),
+            ("packages/plugins/sandbox-providers/daytona/src/new.test.ts", ("vitest", "packages/plugins/sandbox-providers/daytona")),
             ("scripts/__tests__/already-tested.test.mjs", ("node", ".")), ("tests/e2e/hermes-gateway-fixture.test.mjs", ("node", ".")),
             ("tests/e2e/smoke-lab-routine-classifier.test.mts", ("node", ".")), ("scripts/factory/test_card_sync.py", ("python", ".")),
         ):
