@@ -13,6 +13,7 @@ import {
   selectPaperclipTaskMarkdown,
   stringifyPaperclipWakePayload,
 } from "@paperclipai/adapter-utils/server-utils";
+import { createSecretRedactor, headerSecrets, type TextRedactor } from "@paperclipai/adapter-utils/secret-redaction";
 import {
   ADAPTER_TYPE,
   DEFAULT_EVENT_RECONNECT_MS,
@@ -66,7 +67,6 @@ type ExecutionState = {
   terminalPromise: Promise<TerminalState>;
 };
 
-type TextRedactor = (value: string) => string;
 
 const CRITICAL_HEADERS = new Set([
   "authorization",
@@ -185,27 +185,6 @@ function sanitizeSensitiveText(value: string): string {
     .replace(BEARER_TOKEN_PATTERN, "Bearer [redacted]")
     .replace(HERMES_SESSION_KEY_HEADER_PATTERN, "$1[redacted]")
     .replace(PAPERCLIP_SESSION_KEY_PATTERN, "[redacted-session-key]");
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function createTextRedactor(secrets: Array<string | null | undefined>): TextRedactor {
-  const exactSecrets = [...new Set(secrets.filter((secret): secret is string => typeof secret === "string" && secret.length >= 4))]
-    .sort((a, b) => b.length - a.length)
-    .map((secret) => ({
-      secret,
-      regex: new RegExp(escapeRegExp(secret), "g"),
-    }));
-
-  return (value: string) => {
-    let result = sanitizeSensitiveText(value);
-    for (const entry of exactSecrets) {
-      result = result.replace(entry.regex, `[redacted len=${entry.secret.length}]`);
-    }
-    return result;
-  };
 }
 
 function redactForLog(value: unknown, keyPath: string[] = [], depth = 0, redactText: TextRedactor = sanitizeSensitiveText): unknown {
@@ -962,13 +941,17 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     extraHeaders,
     accept: "text/event-stream",
   });
-  const redactText = createTextRedactor([
-    apiKey,
-    ctx.authToken,
-    sessionKey,
-    runHeaders.Authorization,
-    runHeaders["X-Hermes-Session-Key"],
-  ]);
+  const redactText = createSecretRedactor(
+    [
+      apiKey,
+      ctx.authToken,
+      sessionKey,
+      runHeaders.Authorization,
+      runHeaders["X-Hermes-Session-Key"],
+      ...headerSecrets(extraHeaders, (key) => SENSITIVE_KEY_PATTERN.test(key)),
+    ],
+    { minLength: 4, sanitize: sanitizeSensitiveText },
+  );
   const body = buildRunBody(ctx, sessionKey);
   const runKeySent = Boolean(ctx.authToken && body.instructions.includes(ctx.authToken));
   const { prompt, promptMetrics } = buildRecordedPrompt({
