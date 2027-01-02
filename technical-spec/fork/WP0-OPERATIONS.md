@@ -133,6 +133,7 @@ component that is not there yet.
 | …but `t3-staging` is not running it — evidence bytes land on the container's **local disk** | **No — pilot-start gate item, §8** | `deploy-staging/paperclip-config.json` sets `storage.provider = "local_disk"` (`/paperclip/instances/default/data/storage`, on the `paperclip-data` volume); `deploy-staging/compose.yaml` sets only `PAPERCLIP_STORAGE_EXTERNAL_*` (the read-only open-file source), never `PAPERCLIP_STORAGE_PROVIDER` or `PAPERCLIP_STORAGE_S3_*` |
 | Agent runtime (`eng-<name>` via Hermes gateway) | **Yes** | `packages/adapters/hermes-gateway`, PC-003 |
 | Evidence gate on `done` | **Yes** | `server/src/services/issues.ts` (PC-001) |
+| Confidential refusal (F-004-3) | **Yes — needs `PAPERCLIP_WP0_CONFIDENTIAL_TERMS_FILE`** | `server/src/services/confidential-terms.ts`; see §2.1 |
 | Vietnamese phrase table | **Yes** | `packages/shared/src/wp0-phrases.ts` (op AC10) |
 | DM surface: message-content intent, DM auth gate, media fetch | **No — WP-0 pilot build** | privileged-intent request is on the critical path |
 | Inbound capture persistence + replay on reconnect (op AC9) | **No — WP-0 pilot build** | no message handler and no inbound table in `discord-bridge/src/`; §4 and §7 depend on this |
@@ -147,6 +148,36 @@ component that is not there yet.
 A row whose surface is not built yet still tells you the intended response; treat its
 commands as the shape to implement against, and say so in the incident note rather than
 inventing a workaround.
+
+### 2.1 Refusing confidential content
+
+This is the second line of defence. The first is that confidential projects never use the bot.
+Set both values before the pilot, in the environment of the server, not of the bridge.
+
+| Setting | Meaning |
+| --- | --- |
+| `PAPERCLIP_WP0_CONFIDENTIAL_TERMS_FILE` | Path of a UTF-8 text file on the server. One word or phrase on each line. A line that starts with `#` is a comment |
+| `PAPERCLIP_WP0_CONFIDENTIAL_NAS_PATH` | The NAS folder that the refusal tells the engineer to use. Without it, the reply tells the engineer to ask the PM |
+
+- **Keep the list out of the repository, tickets and chat.** It names what is confidential. Mount
+  it read-only, and let only the server read it.
+- **What is compared.** The text of the message, its caption, a forwarded text, and the file names.
+  Case, Vietnamese accents and punctuation do not count, so `du an mat` also finds
+  `Dự_Án-Mật.pdf`. Only whole words count: `mat` does not find `material`. Write each spelling
+  that people use on its own line, such as `X 12` and `X12`.
+- **What is not compared.** What a photo shows, what is inside a file, and the slash command
+  `/paperclip task create`.
+- **When it matches.** Nothing is fetched or stored, and no Issue or activity entry is made. Only
+  the message id is kept, so a replay does not read it again. The log does not say what matched.
+  The message itself stays in Discord: ask the engineer to delete it there.
+- **A photo and the text next to it** are refused together when they are sent within 20 seconds of
+  each other. Of several photos sent one by one, only the one next to the text is refused. A photo
+  that was filed before the text came is not taken back: remove it by hand.
+- **The file cannot be read, is not UTF-8, or has no terms.** The bot accepts nothing. The server
+  answers `503`, logs `the chat bot accepts nothing`, and the bridge retries each message for 24
+  hours. Repair the file; no restart is needed.
+- **The first setting is missing.** The bot refuses nothing, and the server logs one warning when
+  it starts. A change of either setting needs a restart.
 
 ---
 

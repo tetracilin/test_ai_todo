@@ -536,6 +536,57 @@ function resolveAttachmentResponseContentType(input: {
   return inferVideoContentTypeFromFilename(input.originalFilename) ?? storedContentType;
 }
 
+/** Node rejects non-Latin-1 header values, so non-ASCII names need RFC 5987 encoding. */
+function buildContentDisposition(disposition: string, originalFilename: string | null | undefined): string {
+  const sanitized =
+    (originalFilename ?? "attachment").replace(/[\r\n]/g, "").replaceAll('"', "").trim() || "attachment";
+  if (/^[\x20-\x7e]+$/.test(sanitized)) {
+    return `${disposition}; filename="${sanitized}"`;
+  }
+  const fallback = sanitized.replace(/[^\x20-\x7e]/g, "_") || "attachment";
+  const encoded = encodeURIComponent(sanitized).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+/** Response headers shared by every stored attachment/evidence file (PC-007). */
+function applyAttachmentContentHeaders(
+  res: Response,
+  input: {
+    storedContentType: string | null | undefined;
+    objectContentType?: string | null;
+    originalFilename?: string | null;
+    download: boolean;
+  },
+) {
+  const responseContentType = resolveAttachmentResponseContentType({
+    storedContentType: input.storedContentType,
+    objectContentType: input.objectContentType,
+    originalFilename: input.originalFilename,
+  });
+  // Markdown bodies are stored as UTF-8; declare the charset so inline
+  // (raw) views do not mojibake. SVG/inline checks below stay on the bare type.
+  const isMarkdownResponse = isMarkdownAttachmentContent({
+    contentType: responseContentType,
+    originalFilename: input.originalFilename,
+  });
+  res.setHeader(
+    "Content-Type",
+    isMarkdownResponse ? `${responseContentType}; charset=utf-8` : responseContentType,
+  );
+  res.setHeader("Cache-Control", "private, max-age=60");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (responseContentType === SVG_CONTENT_TYPE) {
+    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+  }
+  const disposition = input.download
+    ? "attachment"
+    : isInlineAttachmentContentType(responseContentType) ? "inline" : "attachment";
+  res.setHeader("Content-Disposition", buildContentDisposition(disposition, input.originalFilename));
+}
+
 function requiresPaperclipAttachmentMetadata(input: {
   type?: unknown;
   provider?: unknown;
@@ -8635,6 +8686,52 @@ export function issueRoutes(
     res.json(links);
   });
 
+  // PC-007 stories 11-12: a stored (minio) evidence file, served like an attachment.
+  router.get("/issues/:id/evidence-links/:linkId/content", async (req, res, next) => {
+    const id = req.params.id as string;
+    const linkId = req.params.linkId as string;
+    const issue = await getAccessibleResource(req, res, getIssueById(req, id), "Issue not found");
+    if (!issue) return;
+    if (!(await assertIssueReadAllowed(req, res, issue))) return;
+
+    const stored = await issueEvidenceLinksSvc.getStoredFile(id, linkId);
+    // Missing, cross-company and not-a-stored-file share one 404 (no existence oracle).
+    if (!stored || stored.companyId !== issue.companyId || stored.providerKey !== "minio" || !stored.objectKey) {
+      res.status(404).json({ error: "Evidence link not found" });
+      return;
+    }
+    if (!externalStorageService) {
+      res.status(503).json({ error: "External evidence storage is not configured for this instance", code: "evidence_storage_unavailable" });
+      return;
+    }
+
+    let object;
+    try {
+      object = await externalStorageService.getObject(issue.companyId, stored.objectKey);
+    } catch (err) {
+      // Only a missing object is a 404; an outage or bad credentials must not
+      // look like the link does not exist.
+      if (err instanceof HttpError && err.status === 404) {
+        res.status(404).json({ error: "Evidence link not found" });
+        return;
+      }
+      logger.error({ err, issueId: issue.id, linkId }, "evidence content storage read failed");
+      res.status(503).json({ error: "Evidence storage is unavailable", code: "evidence_storage_unavailable" });
+      return;
+    }
+    applyAttachmentContentHeaders(res, {
+      storedContentType: stored.contentType,
+      objectContentType: object.contentType,
+      originalFilename: stored.displayTitle ?? stored.externalId,
+      download: parseBooleanQuery(req.query.download),
+    });
+    object.stream.on("error", (err) => next(err));
+    if (object.contentLength !== undefined) {
+      res.setHeader("Content-Length", String(object.contentLength));
+    }
+    object.stream.pipe(res);
+  });
+
   router.post("/issues/:id/evidence-links", validate(linkIssueEvidenceSchema), async (req, res) => {
     const id = req.params.id as string;
     const issue = await getAccessibleResource(req, res, svc.getById(id), "Issue not found");
@@ -13784,31 +13881,12 @@ export function issueRoutes(
       attachment.objectKey,
       range.kind === "range" ? { range: { start: range.start, end: range.end } } : undefined,
     );
-    const responseContentType = resolveAttachmentResponseContentType({
+    applyAttachmentContentHeaders(res, {
       storedContentType: attachment.contentType,
       objectContentType: object.contentType,
       originalFilename: attachment.originalFilename,
+      download: parseBooleanQuery(req.query.download),
     });
-    // Markdown bodies are stored as UTF-8; declare the charset so inline
-    // (raw) views do not mojibake. SVG/inline checks below stay on the bare type.
-    const isMarkdownResponse = isMarkdownAttachmentContent({
-      contentType: responseContentType,
-      originalFilename: attachment.originalFilename,
-    });
-    res.setHeader(
-      "Content-Type",
-      isMarkdownResponse ? `${responseContentType}; charset=utf-8` : responseContentType,
-    );
-    res.setHeader("Cache-Control", "private, max-age=60");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    if (responseContentType === SVG_CONTENT_TYPE) {
-      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
-    }
-    const filename = attachment.originalFilename ?? "attachment";
-    const disposition = parseBooleanQuery(req.query.download)
-      ? "attachment"
-      : isInlineAttachmentContentType(responseContentType) ? "inline" : "attachment";
-    res.setHeader("Content-Disposition", `${disposition}; filename=\"${filename.replaceAll("\"", "")}\"`);
 
     object.stream.on("error", (err) => {
       next(err);
