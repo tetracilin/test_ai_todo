@@ -38,6 +38,8 @@ export type HealthStatus = {
     companyDeletionEnabled?: boolean;
     /** Present only when a signed-in person may create a company. */
     memberCompanyCreationEnabled?: true;
+    /** Present only when this server has the Word and Excel editor turned on. */
+    officeEditorEnabled?: true;
   };
   serverInfo?: ServerInfoSnapshot;
   devServer?: DevServerHealthStatus;

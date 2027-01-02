@@ -2353,7 +2353,9 @@ rl.on("line", (line) => {
         name: "One connected call",
         policyType: "rate_limit",
         selectors: { connectionId: rateTool.connection.id },
-        config: { limit: 1, windowSeconds: 60 },
+        // Long on purpose: windows are aligned to the clock, and a one-minute window can
+        // end between the two calls.
+        config: { limit: 1, windowSeconds: 365 * 24 * 60 * 60 },
         priority: 1,
       });
       const rateToolName = (await gateway.listToolsForSession(session.token))

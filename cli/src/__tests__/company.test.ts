@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompanyPortabilityPreviewResult } from "@paperclipai/shared";
@@ -73,6 +75,8 @@ describe("company CLI commands", () => {
     process.env = { ...ORIGINAL_ENV };
     delete process.env.PAPERCLIP_API_URL;
     delete process.env.PAPERCLIP_API_KEY;
+    // Without this the commands read the CLI profile of the person who runs the tests.
+    process.env.PAPERCLIP_CONTEXT = path.join(os.tmpdir(), "paperclip-cli-company-test", "no-context.json");
     delete process.env.PAPERCLIP_COMPANY_ID;
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

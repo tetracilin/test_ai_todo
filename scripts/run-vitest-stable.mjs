@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadShardDurations, selectGeneralServerShard } from "./general-server-shard.mjs";
 import { createRunTracker, formatSummary, normalizeExitStatus } from "./vitest-run-summary.mjs";
+import { TEMPLATE_DIR_ENV } from "./vitest-host.mjs";
 import { applySuiteFilter, validateSuiteFilter } from "./vitest-suite-filter.mjs";
 
 const repoRoot = process.cwd();
@@ -93,6 +94,11 @@ const serializedServerVitestArgs = [
   "--maxWorkers=1",
 ];
 const sourceOnlyVitestArgs = ["--exclude", "**/dist/**"];
+// Output of passing tests is dropped. It made single job logs 25 MB long and buried the
+// one failure that a person or a factory worker has to find.
+const quietVitestArgs = ["--silent=passed-only"];
+// Every invocation of this run copies the same migrated database template.
+let templateDir = null;
 
 function walk(dir) {
   const entries = readdirSync(dir);
@@ -318,10 +324,20 @@ function selectSerializedSuites(routeTests, shardIndex, shardCount) {
   return shardFiles.map((file) => byRepoPath.get(file));
 }
 
+// Leftovers of a killed database process must not fail a run whose tests passed.
+function removeTempDir(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    console.error(`[test:run] could not remove ${dir}: ${error.message}`);
+  }
+}
+
 function runVitest(args, label) {
   console.log(`\n[test:run] ${label}`);
   invocationIndex += 1;
   const tempRootParent = process.platform === "win32" ? os.tmpdir() : "/tmp";
+  templateDir ??= mkdtempSync(path.join(tempRootParent, `pcvt-${process.pid}-template-`));
   const testRoot = mkdtempSync(path.join(tempRootParent, `pcvt-${process.pid}-${invocationIndex}-`));
   // Keep per-run paths compact so Unix socket fixtures stay under macOS path limits.
   const env = {
@@ -330,16 +346,19 @@ function runVitest(args, label) {
     PAPERCLIP_HOME: path.join(testRoot, "h"),
     PAPERCLIP_INSTANCE_ID: `vt-${process.pid}-${invocationIndex}`,
     TMPDIR: path.join(testRoot, "t"),
+    [TEMPLATE_DIR_ENV]: templateDir,
+    PAPERCLIP_LOG_LEVEL: process.env.PAPERCLIP_LOG_LEVEL ?? "warn",
   };
   mkdirSync(env.PAPERCLIP_HOME, { recursive: true });
   mkdirSync(env.TMPDIR, { recursive: true });
   const startedAt = Date.now();
   // PAPERCLIP_VITEST_RUNNER_FAKE swaps pnpm for a node script; only the runner's own tests set it.
   const fake = process.env.PAPERCLIP_VITEST_RUNNER_FAKE;
-  const vitestArgs = ["exec", "vitest", "run", ...sourceOnlyVitestArgs, ...args];
+  const vitestArgs = ["exec", "vitest", "run", ...sourceOnlyVitestArgs, ...quietVitestArgs, ...args];
   const result = fake
     ? spawnSync(process.execPath, [fake, ...vitestArgs], { cwd: repoRoot, env, stdio: "inherit" })
     : spawnSync("pnpm", vitestArgs, { cwd: repoRoot, env, stdio: "inherit" });
+  removeTempDir(testRoot);
   if (result.error) {
     // Could not even start vitest: every later invocation would fail the same way.
     console.error(`[test:run] Failed to start Vitest: ${result.error.message}`);
@@ -355,6 +374,7 @@ function runVitest(args, label) {
 // Run every invocation and report all failures at the end. --bail restores the
 // old stop-at-first-failure behaviour for quick local runs.
 function finish() {
+  if (templateDir) removeTempDir(templateDir);
   console.log(formatSummary(tracker.results));
   process.exit(tracker.failures().length === 0 ? 0 : 1);
 }
@@ -445,18 +465,21 @@ function runSerializedSuites(routeTests, shardIndex, shardCount) {
     `\n[test:run] serialized shard ${shardIndex + 1}/${shardCount} running ${shardTests.length} of ${eligible.length} suites`,
   );
 
-  for (const routeTest of shardTests) {
-    runVitest(
-      [
-        "--project",
-        "@paperclipai/server",
-        routeTest.repoPath,
-        "--pool=forks",
-        "--isolate",
-      ],
-      routeTest.repoPath,
-    );
-  }
+  if (shardTests.length === 0) return;
+
+  // One vitest for the whole shard. Each file still gets its own process, one after the
+  // other. A separate vitest per file compiled the whole server again for every file.
+  runVitest(
+    [
+      "--project",
+      "@paperclipai/server",
+      ...serializedServerVitestArgs,
+      "--pool=forks",
+      "--isolate",
+      ...shardTests.map((routeTest) => routeTest.repoPath),
+    ],
+    `${serializedModeName} shard ${shardIndex + 1}/${shardCount}`,
+  );
 }
 
 const routeTests = walk(serverTestsDir)
