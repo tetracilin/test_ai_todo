@@ -132,10 +132,12 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
       if (provider === "web") {
         const address = linkUrl.trim();
         if (!isHttpAddress(address)) throw new Error("Địa chỉ phải bắt đầu bằng http:// hoặc https://");
+        // externalId is the link identity and the route caps it at 1024 characters;
+        // refuse a longer address instead of truncating two addresses into one identity.
+        if (address.length > 1024) throw new Error("Địa chỉ dài hơn 1024 ký tự.");
         return issuesApi.linkEvidence(issueId, {
           providerKey: "web", objectType: PROVIDERS.web.objectType,
-          // The route caps externalId at 1024 characters; the typed address is the url.
-          externalId: address.slice(0, 1024), url: address,
+          externalId: address, url: address,
           ...(title ? { displayTitle: title } : {}),
         });
       }
@@ -239,7 +241,7 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
               <div className="space-y-2">
                 <label className="text-sm font-medium" htmlFor="evidence-link-url">Địa chỉ liên kết</label>
                 <Input id="evidence-link-url" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" />
-                <p className="text-(length:--text-micro) text-muted-foreground">Only an http:// or https:// address can be filed as a link.</p>
+                <p className="text-(length:--text-micro) text-muted-foreground">Chỉ chấp nhận địa chỉ bắt đầu bằng http:// hoặc https://.</p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -427,6 +429,7 @@ export function IssueEvidenceLinkManager({ companyId, issueId }: { companyId: st
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceLinks(issueId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceRequirements(issueId) });
   };
   const links = useMemo(() => data ?? [], [data]);
   const gateCount = links.length + (attachments?.length ?? 0);

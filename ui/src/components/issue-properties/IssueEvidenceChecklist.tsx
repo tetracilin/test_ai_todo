@@ -10,32 +10,26 @@ const SMALL = "text-(length:--text-micro)";
 
 function statusText(item: IssueEvidenceRequirement): string {
   if (!item.required) return "Không bắt buộc";
-  if (item.filledCount >= item.minCount) return "Đủ";
-  return `Còn thiếu ${item.minCount - item.filledCount}`;
+  return item.filledCount >= item.minCount ? "Đủ" : `Còn thiếu ${item.minCount - item.filledCount}`;
 }
 
 /** One select on a filed link or attachment: says which item it fills, or clears it. */
 function AssignSelect({ issueId, kind, evidenceId, label, value, items }: {
-  issueId: string; kind: "link" | "attachment"; evidenceId: string; label: string;
-  value: string | null; items: IssueEvidenceRequirement[];
+  issueId: string; kind: "link" | "attachment"; evidenceId: string; label: string; value: string | null; items: IssueEvidenceRequirement[];
 }) {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState(value ?? "");
   useEffect(() => setSelected(value ?? ""), [value]);
   const mutation = useMutation({
     mutationFn: (requirementId: string | null) =>
-      kind === "link"
-        ? issueEvidenceRequirementsApi.assignLink(issueId, evidenceId, requirementId)
-        : issueEvidenceRequirementsApi.assignAttachment(issueId, evidenceId, requirementId),
+      kind === "link" ? issueEvidenceRequirementsApi.assignLink(issueId, evidenceId, requirementId) : issueEvidenceRequirementsApi.assignAttachment(issueId, evidenceId, requirementId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceRequirements(issueId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.evidenceLinks(issueId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(issueId) });
+      const keys = [queryKeys.issues.evidenceRequirements(issueId), queryKeys.issues.evidenceLinks(issueId), queryKeys.issues.attachments(issueId)];
+      for (const key of keys) void queryClient.invalidateQueries({ queryKey: key });
     },
     // A refused change keeps the old value in the select.
     onError: () => setSelected(value ?? ""),
   });
-
   return (
     <div className="flex min-w-0 shrink-0 flex-col items-end gap-0.5">
       <select
@@ -43,30 +37,23 @@ function AssignSelect({ issueId, kind, evidenceId, label, value, items }: {
         className="max-w-full rounded-md border border-border bg-transparent px-2 py-1 text-xs outline-none"
         value={selected}
         disabled={mutation.isPending}
-        onChange={(event) => {
-          setSelected(event.target.value);
-          mutation.mutate(event.target.value === "" ? null : event.target.value);
-        }}
+        onChange={(event) => { setSelected(event.target.value); mutation.mutate(event.target.value === "" ? null : event.target.value); }}
       >
         <option value="">Chưa gắn vào mục nào</option>
         {items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>
       {mutation.error ? (
         <p className={`${SMALL} text-destructive`} role="alert">
-          {mutation.error instanceof Error && mutation.error.message.trim() ? mutation.error.message : "Could not assign this evidence."}
+          {mutation.error instanceof Error && mutation.error.message.trim() ? mutation.error.message : "Không gắn được hồ sơ này."}
         </p>
       ) : null}
     </div>
   );
 }
 
-/**
- * The evidence list of an Issue (PC-007): which items are filed and which are
- * missing, and which filed link or attachment fills each item. An Issue without
- * requirements renders nothing.
- */
+/** The evidence list of an Issue (PC-007): which items are filed and which are missing, and which link or attachment fills each item. */
 export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
-  const { data: requirementList } = useQuery({
+  const { data: requirementList, isError, error, refetch } = useQuery({
     queryKey: queryKeys.issues.evidenceRequirements(issueId),
     queryFn: () => issueEvidenceRequirementsApi.list(issueId),
   });
@@ -79,40 +66,47 @@ export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
     queryFn: () => issuesApi.listAttachments(issueId),
   });
 
+  // A failed load must not look like an Issue without requirements.
+  if (isError) {
+    const message = error instanceof Error && error.message.trim() ? error.message : "Không tải được danh sách hồ sơ bắt buộc.";
+    return (
+      <section className="space-y-2">
+        <h3 className="px-1 text-sm font-semibold">Hồ sơ bắt buộc</h3>
+        <div className="space-y-2 rounded-md border border-border bg-card/50 p-2.5" role="alert">
+          <p className="text-sm text-destructive">{message}</p>
+          <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent/50" onClick={() => void refetch()}>Thử lại</button>
+        </div>
+      </section>
+    );
+  }
   const items = requirementList?.items ?? [];
   if (items.length === 0) return null;
-
   const itemIds = new Set(items.map((item) => item.id));
   const links = linkData ?? [];
   const attachments = attachmentData ?? [];
   const orphan = (requirementId?: string | null) => !(requirementId && itemIds.has(requirementId));
   const orphanLinks = links.filter((link) => orphan(link.requirementId));
   const orphanAttachments = attachments.filter((attachment) => orphan(attachment.requirementId));
-
   const rows = (itemLinks: IssueEvidenceLink[], itemAttachments: IssueAttachment[], requirementId: string | null) => (
     <ul className="space-y-1">
       {itemLinks.map((link) => (
         <li key={link.id} className={ROW}>
-          <span className="min-w-0 flex-1 truncate">{link.displayTitle?.trim() || link.externalId}</span>
-          <AssignSelect issueId={issueId} kind="link" evidenceId={link.id} label={link.displayTitle?.trim() || link.externalId} value={requirementId} items={items} />
+          <span className="min-w-0 flex-1 truncate">{link.displayTitle?.trim() || link.externalId}</span><AssignSelect issueId={issueId} kind="link" evidenceId={link.id} label={link.displayTitle?.trim() || link.externalId} value={requirementId} items={items} />
         </li>
       ))}
       {itemAttachments.map((attachment) => (
         <li key={attachment.id} className={ROW}>
-          <span className="min-w-0 flex-1 truncate">{attachment.originalFilename?.trim() || attachment.id}</span>
-          <AssignSelect issueId={issueId} kind="attachment" evidenceId={attachment.id} label={attachment.originalFilename?.trim() || attachment.id} value={requirementId} items={items} />
+          <span className="min-w-0 flex-1 truncate">{attachment.originalFilename?.trim() || attachment.id}</span><AssignSelect issueId={issueId} kind="attachment" evidenceId={attachment.id} label={attachment.originalFilename?.trim() || attachment.id} value={requirementId} items={items} />
         </li>
       ))}
     </ul>
   );
-
   return (
     <section className="space-y-2">
-      <h3 className="px-1 text-sm font-semibold">Evidence requirements</h3>
+      <h3 className="px-1 text-sm font-semibold">Hồ sơ bắt buộc</h3>
       <ul className="space-y-2">
         {items.map((item) => {
-          const itemLinks = links.filter((link) => link.requirementId === item.id);
-          const itemAttachments = attachments.filter((attachment) => attachment.requirementId === item.id);
+          const itemLinks = links.filter((link) => link.requirementId === item.id); const itemAttachments = attachments.filter((attachment) => attachment.requirementId === item.id);
           return (
             <li key={item.id} className="space-y-1.5 rounded-md border border-border bg-card/50 p-2.5">
               <div className="flex flex-wrap items-center gap-2">
