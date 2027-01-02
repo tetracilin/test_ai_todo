@@ -24,6 +24,9 @@ const KNOWN_SIGNATURE_TYPES = new Set([
   "video/quicktime",
   "video/x-m4v",
   "video/webm",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/webm",
 ]);
 
 function startsWith(buffer: Buffer, signature: number[]): boolean {
@@ -64,8 +67,11 @@ function sniffMatchesDeclaredType(buffer: Buffer, type: string): boolean {
     case "video/mp4":
     case "video/quicktime":
     case "video/x-m4v":
+    case "audio/mp4":
+    case "audio/x-m4a":
       return isFtypContainer(buffer);
     case "video/webm":
+    case "audio/webm":
       return startsWith(buffer, [0x1a, 0x45, 0xdf, 0xa3]);
     default:
       return true;

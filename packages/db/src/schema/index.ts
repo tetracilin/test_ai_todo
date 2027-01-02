@@ -51,6 +51,7 @@ export {
 } from "./story_map.js";
 export { issues } from "./issues.js";
 export { issueWatchdogs } from "./issue_watchdogs.js";
+export { watchdogSuggestions } from "./watchdog_suggestions.js";
 export { issuePlanDecompositions } from "./issue_plan_decompositions.js";
 export { issueRecoveryActions } from "./issue_recovery_actions.js";
 export { issueReferenceMentions } from "./issue_reference_mentions.js";
@@ -158,6 +159,7 @@ export { companySecretBindings } from "./company_secret_bindings.js";
 export { companySecretProposals } from "./company_secret_proposals.js";
 export { userSecretDeclarations } from "./user_secret_declarations.js";
 export { secretAccessEvents } from "./secret_access_events.js";
+export { aiAccountStates } from "./ai_account_states.js";
 export {
   toolApplications,
   toolConnections,

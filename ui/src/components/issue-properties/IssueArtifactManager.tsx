@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { OfficeEditorEmbed } from "@/components/OfficeEditorEmbed";
+import { OFFICE_EDITOR_DISABLED_NOTE, useOfficeEditorEnabled } from "@/components/DocumentPanelOfficeEditor";
 
 function artifactContentPath(companyId: string, artifact: Artifact) {
   return `/api/companies/${companyId}/artifacts/${artifact.id}/content`;
@@ -266,6 +267,7 @@ function ArtifactEditor({ artifact, companyId, onDone }: { artifact: Artifact; c
   const Icon = artifactIcon(artifact);
   const isOffice = artifact.format === "docx" || artifact.format === "xlsx";
   const isDocument = artifact.kind === "document";
+  const officeEditorEnabled = useOfficeEditorEnabled();
   const closeEditor = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (!nextOpen) setEditorSession(null);
@@ -298,21 +300,27 @@ function ArtifactEditor({ artifact, companyId, onDone }: { artifact: Artifact; c
               ) : isOffice ? (
                 <div className="flex h-full min-h-(--sz-560px) flex-col gap-3">
                   <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 p-3 text-sm">
-                    <label className="min-w-(--sz-220px) flex-1">
-                      <span className="sr-only">Version name for OpenOffice save</span>
-                      <Input
-                        aria-label="Version name for OpenOffice save"
-                        value={editorVersionName}
-                        onChange={(event) => setEditorVersionName(event.target.value)}
-                        placeholder="Required version name"
-                      />
-                    </label>
-                    <Button size="sm" disabled={!editorVersionName.trim() || createEditorSession.isPending} onClick={() => createEditorSession.mutate()}>
-                      {createEditorSession.isPending ? "Opening editor…" : "Edit with OpenOffice"}
-                    </Button>
+                    {officeEditorEnabled === false ? (
+                      <p className="text-muted-foreground">{OFFICE_EDITOR_DISABLED_NOTE}</p>
+                    ) : (
+                      <>
+                        <label className="min-w-(--sz-220px) flex-1">
+                          <span className="sr-only">Version name for OpenOffice save</span>
+                          <Input
+                            aria-label="Version name for OpenOffice save"
+                            value={editorVersionName}
+                            onChange={(event) => setEditorVersionName(event.target.value)}
+                            placeholder="Required version name"
+                          />
+                        </label>
+                        <Button size="sm" disabled={!editorVersionName.trim() || createEditorSession.isPending} onClick={() => createEditorSession.mutate()}>
+                          {createEditorSession.isPending ? "Opening editor…" : "Edit with OpenOffice"}
+                        </Button>
+                      </>
+                    )}
                     <Button asChild variant="outline" size="sm"><a href={contentPath} download={artifact.name}><Download className="mr-1.5 h-3.5 w-3.5" />Download</a></Button>
                   </div>
-                  {editorSession ? (
+                  {officeEditorEnabled === false ? null : editorSession ? (
                     <OfficeEditorEmbed session={editorSession} artifactName={artifact.name} />
                   ) : (
                     <div className="flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed border-border bg-muted/20 p-6 text-center text-sm text-muted-foreground">

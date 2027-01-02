@@ -20,6 +20,7 @@ import {
   type GovernanceSelectValue,
 } from "../components/InteractionGovernancePanel";
 import { CompanyPatternIcon } from "../components/CompanyPatternIcon";
+import { CompanyEstimatorSettings } from "../components/CompanyEstimatorSettings";
 import {
   Field,
   ToggleField,
@@ -427,6 +428,8 @@ export function CompanySettings() {
           )}
         </div>
       </div>
+
+      {selectedCompanyId ? <CompanyEstimatorSettings companyId={selectedCompanyId} /> : null}
 
       {/* Interaction governance */}
       <InteractionGovernancePanel

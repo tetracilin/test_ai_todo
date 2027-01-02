@@ -869,6 +869,7 @@ const BOARD_ONLY_PREFIXES = [
 ];
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  "GET /api/companies/{companyId}/evidence/wedge-metric",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/promote",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/archive",
   "POST /api/companies/{companyId}/story-map/activities/{itemId}/move",
@@ -914,6 +915,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/members/{memberId}/archive",
   "PATCH /api/companies/{companyId}/members/{memberId}/permissions",
   "GET /api/companies/{companyId}/user-directory",
+  "GET /api/companies/{companyId}/ai-accounts",
   "POST /api/execution-workspaces/{id}/reconcile-branch",
   "POST /api/execution-workspaces/{id}/login-handoff",
   "GET /api/board-api-keys",
@@ -1273,6 +1275,7 @@ registry.registerPath({
       features: z.object({
         companyDeletionEnabled: z.boolean(),
         memberCompanyCreationEnabled: z.literal(true).optional(),
+        officeEditorEnabled: z.literal(true).optional(),
       }).optional(),
       databaseBackup: z.object({
         enabled: z.boolean(),
@@ -6292,6 +6295,36 @@ registry.registerPath({
   },
 });
 
+// PC-011 AC3 / WP-0 op AC9: the evidence-via-chat pilot band for a time range,
+// with any number of logged downtime windows left out (`exclude=<start>/<end>`,
+// repeated; both ends inclusive). Board-only: the counts say how much of a
+// person's filing a bot did.
+const evidenceWedgeMetricRowSchema = z.object({
+  groupBy: z.enum(["company", "engineer", "work_package"]),
+  groupKey: z.string().nullable(),
+  botCount: z.number(), manualCount: z.number(), systemCount: z.number(), otherCount: z.number(),
+  sampleSize: z.number(),
+  ratio: z.number().nullable(),
+  band: z.enum(["pass", "iterate", "abort", "extend_window"]),
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/evidence/wedge-metric",
+  tags: ["issues"],
+  summary: "Read the evidence-via-chat wedge metric for a time range",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({
+      from: z.string().optional(),
+      to: z.string().optional(),
+      groupBy: z.enum(["company", "engineer", "work_package"]).optional(),
+      exclude: z.union([z.string(), z.array(z.string())]).optional(),
+    }),
+  },
+  responses: { 200: r.ok(z.array(evidenceWedgeMetricRowSchema)), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
 // F-010-2 (PC-010 AC1/AC4/AC6, Slice-1 append-only subset): creates one row in the company's
 // single allowlisted Teable table, links it on the card, and appends a dossier Evidence-log
 // line. 422 is the allowlist/not-configured refusal; 502/503 are upstream Teable failures.
@@ -7216,6 +7249,14 @@ registerCurrentRoute({
   tags: ["secrets"],
   summary: "Import remote secrets",
   body: remoteSecretImportSchema,
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/ai-accounts",
+  tags: ["ai-accounts"],
+  summary: "List AI provider accounts of a company",
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 for (const route of [
