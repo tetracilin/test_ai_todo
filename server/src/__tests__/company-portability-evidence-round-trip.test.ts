@@ -232,6 +232,12 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     expect(exported.manifest.company?.evidenceGateEnabled).toBe(true);
     // A board that would drop the evidence list must refuse the bundle.
     expect(exported.manifest.schemaVersion).toBe(9);
+    // Deselect that card, and the same company exports the older version again.
+    const withoutTheCard = await portability.exportBundle(sourceCompanyId, {
+      include: { company: true, agents: false, projects: false, issues: true },
+      selectedFiles: ["COMPANY.md", ".paperclip.yaml"],
+    });
+    expect(withoutTheCard.manifest.schemaVersion).toBe(8);
 
     const exportedTask = exported.manifest.issues.find((issue) => issue.title === "Commission the flow rig");
     expect(exportedTask).toBeDefined();

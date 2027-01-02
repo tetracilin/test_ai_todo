@@ -1292,6 +1292,9 @@ function readPortableRequirementKey(value: unknown): { requirementKey?: string }
   return requirementKey ? { requirementKey } : {};
 }
 
+/** The largest value of an `integer` column. */
+const MAX_DATABASE_INTEGER = 2_147_483_647;
+
 /** The evidence list of a task. An entry that the table would refuse is dropped with a warning. */
 function normalizePortableIssueEvidenceRequirements(
   value: unknown,
@@ -1310,7 +1313,12 @@ function normalizePortableIssueEvidenceRequirements(
     const label = asString(entry.label);
     const phase = EVIDENCE_REQUIREMENT_PHASES.find((candidate) => candidate === entry.phase);
     const minCount = asInteger(entry.minCount);
-    if (!key || !label || !phase || minCount === null || minCount < 1 || byKey.has(key)) {
+    const templateVersion = asInteger(entry.templateVersion);
+    if (
+      !key || !label || !phase || byKey.has(key)
+      || minCount === null || minCount < 1 || minCount > MAX_DATABASE_INTEGER
+      || (templateVersion !== null && Math.abs(templateVersion) > MAX_DATABASE_INTEGER)
+    ) {
       warnings.push(`${sourceLabel} evidence requirement ${index + 1} was ignored because it is not valid.`);
       continue;
     }
@@ -1321,7 +1329,7 @@ function normalizePortableIssueEvidenceRequirements(
       required: asBoolean(entry.required) ?? true,
       phase,
       templateKey: asString(entry.templateKey),
-      templateVersion: asInteger(entry.templateVersion),
+      templateVersion,
     });
   }
   return [...byKey.values()];
@@ -2205,6 +2213,13 @@ function sortAgentsBySidebarOrder<T extends { id: string; name: string; reportsT
   return sorted;
 }
 
+/** The version a bundle declares: what its tasks carry, not what the company has. */
+function portableBundleSchemaVersion(tasks: unknown): number {
+  const carriesEvidenceList = isPlainRecord(tasks)
+    && Object.values(tasks).some((task) => isPlainRecord(task) && Array.isArray(task.evidenceRequirements));
+  return carriesEvidenceList ? EVIDENCE_REQUIREMENTS_BUNDLE_SCHEMA_VERSION : BUNDLE_SCHEMA_VERSION;
+}
+
 function filterPortableExtensionYaml(
   yaml: string,
   selectedFiles: Set<string>,
@@ -2226,6 +2241,8 @@ function filterPortableExtensionYaml(
       delete parsed[section];
     }
   }
+  // The task that needed the newer version may be one the operator deselected.
+  parsed.schemaVersion = portableBundleSchemaVersion(parsed.tasks);
 
   const companySection = parsed.company;
   if (isPlainRecord(companySection)) {
@@ -5087,9 +5104,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
     files[paperclipExtensionPath] = buildYamlFile(
       {
         schema: "paperclip/v1",
-        schemaVersion: evidenceRequirementsByIssueId.size > 0
-          ? EVIDENCE_REQUIREMENTS_BUNDLE_SCHEMA_VERSION
-          : BUNDLE_SCHEMA_VERSION,
+        schemaVersion: portableBundleSchemaVersion(paperclipTasks),
         company: stripEmptyValues({
           brandColor: company.brandColor ?? null,
           logoPath: companyLogoPath,
