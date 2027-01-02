@@ -409,6 +409,9 @@ function OnboardingWizardInner({
   const [adapterEnvResult, setAdapterEnvResult] =
     useState<AdapterEnvironmentTestResult | null>(null);
   const [adapterEnvError, setAdapterEnvError] = useState<string | null>(null);
+  // The adapter settings the stored result/error was produced for. The review
+  // step only trusts a result that still matches the settings on screen.
+  const [adapterEnvTestedKey, setAdapterEnvTestedKey] = useState<string | null>(null);
   const [adapterEnvLoading, setAdapterEnvLoading] = useState(false);
   const [forceUnsetAnthropicApiKey, setForceUnsetAnthropicApiKey] =
     useState(false);
@@ -560,6 +563,9 @@ function OnboardingWizardInner({
     setCreatedProjectId(null);
     setCreatedIssueRef(null);
     setCreatedAgentId(null);
+    setAdapterEnvResult(null);
+    setAdapterEnvError(null);
+    setAdapterEnvTestedKey(null);
   }
 
   // Sync step and company when onboarding opens with explicit options.
@@ -774,11 +780,29 @@ function OnboardingWizardInner({
     command.trim() ||
     (COMMAND_PLACEHOLDERS[adapterType] ?? adapterType.replace(/_local$/, ""));
 
+  // Everything the adapter environment test depends on. A result produced for
+  // other settings says nothing about the current ones, so changing any of
+  // these discards it. Leaving step 4 does not: the review step shows the
+  // result (or its failure message) for the settings the agent was hired with.
+  const adapterSettingsKey = JSON.stringify([
+    adapterType, model, command, args, url, cwd,
+  ]);
+
   useEffect(() => {
-    if (step !== 4) return;
     setAdapterEnvResult(null);
     setAdapterEnvError(null);
-  }, [step, adapterType, model, command, args, url]);
+    setAdapterEnvTestedKey(null);
+  }, [adapterSettingsKey]);
+
+  const adapterTestMatchesSettings = adapterEnvTestedKey === adapterSettingsKey;
+  const modelTestPassed =
+    adapterTestMatchesSettings && adapterEnvResult?.status === "pass";
+  const modelTestFailure = !adapterTestMatchesSettings
+    ? null
+    : adapterEnvError ??
+      (adapterEnvResult && adapterEnvResult.status !== "pass"
+        ? describeAdapterEnvironmentFailure(adapterEnvResult)
+        : null);
 
   const selectedModel = (adapterModels ?? []).find((m) => m.id === model);
   const hasAnthropicApiKeyOverrideCheck =
@@ -854,6 +878,7 @@ function OnboardingWizardInner({
     setUrl("");
     setAdapterEnvResult(null);
     setAdapterEnvError(null);
+    setAdapterEnvTestedKey(null);
     setAdapterEnvLoading(false);
     setForceUnsetAnthropicApiKey(false);
     setUnsetAnthropicLoading(false);
@@ -1023,6 +1048,7 @@ function OnboardingWizardInner({
     }
     setAdapterEnvLoading(true);
     setAdapterEnvError(null);
+    const testedKey = adapterSettingsKey;
     try {
       const result = await agentsApi.testEnvironment(
         createdCompanyId,
@@ -1032,11 +1058,13 @@ function OnboardingWizardInner({
         }
       );
       setAdapterEnvResult(result);
+      setAdapterEnvTestedKey(testedKey);
       return result;
     } catch (err) {
       setAdapterEnvError(
         err instanceof Error ? err.message : "Adapter environment test failed"
       );
+      setAdapterEnvTestedKey(testedKey);
       return null;
     } finally {
       setAdapterEnvLoading(false);
@@ -1474,8 +1502,10 @@ function OnboardingWizardInner({
                           </>
                         ) : step === 4 ? (
                           <>Pick the adapter and model your lead will run on, then check the environment.</>
-                        ) : (
+                        ) : modelTestPassed ? (
                           <>Your first agent is online and ready to work.</>
+                        ) : (
+                          <>Your first agent is set up, but the model has not been verified.</>
                         )}
                       </p>
                     </div>
@@ -1488,7 +1518,13 @@ function OnboardingWizardInner({
                     )}
                   >
                     <AgentCapsule
-                      state={step === 3 ? "slot" : step === 4 ? "configured" : "online"}
+                      state={
+                        step === 3
+                          ? "slot"
+                          : step === 4 || !modelTestPassed
+                            ? "configured"
+                            : "online"
+                      }
                       gradient={5}
                       glow="blue"
                       size="md"
@@ -2211,7 +2247,7 @@ function OnboardingWizardInner({
                 </div>
               )}
 
-              {/* Step 5: Review — lead is online (shared capsule above) */}
+              {/* Step 5: Review — model check shown only when it really passed */}
               {step === 5 && (
                 <div className="space-y-5 py-1">
                   {/* Review checklist — everything that's now set up */}
@@ -2220,7 +2256,14 @@ function OnboardingWizardInner({
                       { label: "Organization name", done: Boolean(companyName.trim()) },
                       { label: "Mission", done: Boolean(companyGoal.trim()) },
                       { label: "Agent created", done: Boolean(createdAgentId) },
-                      { label: "Model connected", done: Boolean(createdAgentId) },
+                      {
+                        label: modelTestPassed
+                          ? "Model connected"
+                          : modelTestFailure
+                            ? "Model not connected"
+                            : "Model not checked yet",
+                        done: modelTestPassed,
+                      },
                     ].map(({ label, done }) => (
                       <div key={label} className="flex items-center gap-2 text-sm">
                         <span
@@ -2231,13 +2274,18 @@ function OnboardingWizardInner({
                               : "bg-muted text-muted-foreground"
                           )}
                         >
-                          <Check className="h-2.5 w-2.5" />
+                          {done ? <Check className="h-2.5 w-2.5" /> : null}
                         </span>
                         <span className={done ? "text-foreground" : "text-muted-foreground"}>
                           {label}
                         </span>
                       </div>
                     ))}
+                    {modelTestFailure && (
+                      <p className="pl-6 text-xs text-destructive break-words">
+                        {modelTestFailure}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
@@ -2368,6 +2416,19 @@ function OnboardingWizardInner({
       </DialogPortal>
     </Dialog>
   );
+}
+
+function describeAdapterEnvironmentFailure(
+  result: AdapterEnvironmentTestResult
+): string {
+  const errorMessages = result.checks
+    .filter((check) => check.level === "error")
+    .map((check) => check.message);
+  const messages =
+    errorMessages.length > 0
+      ? errorMessages
+      : result.checks.map((check) => check.message);
+  return messages.join(" ").trim() || "The environment test failed.";
 }
 
 function AdapterEnvironmentResult({

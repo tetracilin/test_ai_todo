@@ -1037,4 +1037,160 @@ describe("OnboardingWizard — which step it lands on", () => {
       expect(currentStep()).toBe("agent");
     });
   });
+
+  describe("the review step's model check", () => {
+    const failedTestResult = {
+      adapterType: "claude_local",
+      status: "fail" as const,
+      checks: [
+        {
+          code: "claude_auth",
+          level: "error" as const,
+          message: "Claude is not signed in",
+          detail: null,
+          hint: null,
+        },
+      ],
+      testedAt: new Date("2026-03-02T00:00:00Z").toISOString(),
+    };
+    const passedTestResult = {
+      adapterType: "claude_local",
+      status: "pass" as const,
+      checks: [],
+      testedAt: new Date("2026-03-02T00:00:00Z").toISOString(),
+    };
+
+    async function click(el: Element) {
+      await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    }
+    function buttonByText(text: string) {
+      return (
+        [...document.body.querySelectorAll("button")].find((b) =>
+          b.textContent?.includes(text),
+        ) ?? null
+      );
+    }
+    function reviewRow(label: string): Element | null {
+      return (
+        [...document.body.querySelectorAll("div")].find(
+          (el) =>
+            el.className === "flex items-center gap-2 text-sm" &&
+            el.textContent?.includes(label),
+        ) ?? null
+      );
+    }
+    async function openModelStep() {
+      dialogState.onboardingOpen = true;
+      dialogState.onboardingOptions = {
+        companyId: "company-1",
+        initialStep: ONBOARDING_AGENT_STEP,
+      };
+      await render();
+      await settle();
+      expect(currentStep()).toBe("agent");
+      await click(buttonByText("Next")!);
+      await settle();
+      expect(buttonByText("Test now")).not.toBeNull();
+    }
+
+    it("shows Model connected with a check mark only after the test passed", async () => {
+      await openModelStep();
+      await click(buttonByText("Test now")!);
+      await settle();
+      expect(document.body.textContent).toContain("Passed");
+
+      await click(buttonByText("Connect")!);
+      await settle();
+
+      expect(document.body.textContent).toContain("Review");
+      expect(document.body.textContent).toContain("Model connected");
+      expect(document.body.textContent).toContain("Your first agent is online and ready to work.");
+      expect(document.body.textContent).not.toContain("Model not connected");
+      expect(document.body.textContent).not.toContain("Model not checked yet");
+      expect(reviewRow("Model connected")?.querySelector("svg")).not.toBeNull();
+    });
+
+    it("says Model not connected with the test message after a failed test, and still lets the user finish or retry", async () => {
+      mockAgentsApi.testEnvironment.mockResolvedValue(failedTestResult);
+      await openModelStep();
+      await click(buttonByText("Test now")!);
+      await settle();
+      expect(document.body.textContent).toContain("Failed");
+
+      await click(buttonByText("Connect")!);
+      await settle();
+
+      expect(document.body.textContent).toContain("Review");
+      expect(document.body.textContent).toContain("Model not connected");
+      expect(document.body.textContent).toContain("Claude is not signed in");
+      expect(document.body.textContent).not.toContain("Model connected");
+      expect(document.body.textContent).not.toContain("Model not checked yet");
+      expect(document.body.textContent).not.toContain("online and ready to work");
+      expect(reviewRow("Model not connected")?.querySelector("svg")).toBeNull();
+      expect(mockAgentsApi.hire).toHaveBeenCalled();
+      const getStarted = buttonByText("Get started")!;
+      expect(getStarted.hasAttribute("disabled")).toBe(false);
+
+      // Going back to run the test again is possible and clears the review line.
+      await click(buttonByText("Back")!);
+      await settle();
+      mockAgentsApi.testEnvironment.mockResolvedValue(passedTestResult);
+      await click(buttonByText("Test now")!);
+      await settle();
+      expect(document.body.textContent).toContain("Passed");
+
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model connected");
+      expect(document.body.textContent).toContain("Your first agent is online and ready to work.");
+    });
+
+    it("says Model not checked yet when the review is reached without a passed test", async () => {
+      localStorage.setItem(
+        ONBOARDING_STORAGE_KEY,
+        JSON.stringify({
+          step: 5,
+          companyName: "Acme",
+          companyGoal: "Ship the thing",
+          createdCompanyId: "company-1",
+          createdCompanyPrefix: "PC1",
+          agentName: "Chief of staff",
+          createdAgentId: "agent-1",
+        }),
+      );
+      routerState.pathname = "/onboarding";
+      mockGoalsApi.list.mockResolvedValue([COMPANY_GOAL]);
+      await render();
+      await settle();
+
+      expect(document.body.textContent).toContain("Review");
+      expect(document.body.textContent).toContain("Model not checked yet");
+      expect(document.body.textContent).toContain("Agent created");
+      expect(document.body.textContent).not.toContain("Model connected");
+      expect(document.body.textContent).not.toContain("online and ready to work");
+      expect(reviewRow("Model not checked yet")?.querySelector("svg")).toBeNull();
+    });
+
+    it("does not carry a passed test over after the adapter settings change", async () => {
+      await openModelStep();
+      await click(buttonByText("Test now")!);
+      await settle();
+      expect(document.body.textContent).toContain("Passed");
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model connected");
+
+      await click(buttonByText("Back")!);
+      await settle();
+      await click(buttonByText("Codex")!);
+      await settle();
+      expect(document.body.textContent).not.toContain("Passed");
+
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model not checked yet");
+      expect(document.body.textContent).not.toContain("Model connected");
+      expect(document.body.textContent).not.toContain("online and ready to work");
+    });
+  });
 });
