@@ -65,8 +65,13 @@ one embedded database.
    turn every acceptance criterion into a test or a checkable command.
 3. **Implement** the smallest change that makes them pass. Touch only files the card needs.
    Contracts rule (AGENTS.md §5.2): schema → shared types → server → UI move together.
+   One card at a time may change the database schema, the lockfile or a workflow file. If the
+   hand-off says that another card holds it, do not work around it: block the card with that line.
 4. **Verify** — typecheck + targeted tests + any test you added must pass. Paste the
    exact commands and the pass lines into the card. "Should work" is not evidence.
+   After your last commit run `/root/factory/kit/scripts/factory/prove_tests.py run <test files>` with
+   every test file you changed (or the ones that cover your change). It records what was really
+   executed for that commit. The hand-off refuses without it, and a skipped test is not a pass.
 5. **Commit and push** — follow [GIT-WORKTREE.md](GIT-WORKTREE.md) exactly
    (checkpoint commits allowed; push after each). Push before any check that takes over 5 minutes:
    the run can end at its time limit, and only pushed work is safe.

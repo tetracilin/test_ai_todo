@@ -192,6 +192,10 @@ jobs:
         run: node --test ./scripts/__tests__/agent-patch.test.mjs ./scripts/__tests__/agent-guard.test.mjs ./scripts/__tests__/agent-state.test.mjs ./scripts/__tests__/agent-merge-policy.test.mjs ./scripts/__tests__/agent-review-render.test.mjs ./scripts/__tests__/agent-triage-policy.test.mjs ./scripts/__tests__/agent-release-policy.test.mjs ./scripts/__tests__/agent-breaker-policy.test.mjs
       - name: Test the factory card sync
         run: python3 scripts/factory/test_card_sync.py
+      - name: Test the factory reservations and the worker's test record
+        run: |
+          python3 scripts/factory/test_reservations.py
+          python3 scripts/factory/test_prove_tests.py
       - name: Lint the factory workflows
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
