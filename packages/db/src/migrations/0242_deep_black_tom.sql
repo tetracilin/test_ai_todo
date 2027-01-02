@@ -1,0 +1,2 @@
+ALTER TABLE "issue_evidence_requirements" ADD COLUMN "template_approver" text;--> statement-breakpoint
+ALTER TABLE "issue_evidence_requirements" ADD CONSTRAINT "issue_evidence_requirements_template_approver_check" CHECK ("issue_evidence_requirements"."template_approver" is null or "issue_evidence_requirements"."template_approver" in ('pm', 'director'));

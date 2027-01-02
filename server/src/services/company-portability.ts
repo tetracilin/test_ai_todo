@@ -55,6 +55,7 @@ import type {
 import {
   AGENT_DEFAULT_MAX_CONCURRENT_RUNS,
   EVIDENCE_REQUIREMENT_PHASES,
+  ISSUE_TEMPLATE_APPROVERS,
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
   PROJECT_ICON_NAMES,
@@ -1314,6 +1315,10 @@ function normalizePortableIssueEvidenceRequirements(
     const phase = EVIDENCE_REQUIREMENT_PHASES.find((candidate) => candidate === entry.phase);
     const minCount = asInteger(entry.minCount);
     const templateVersion = asInteger(entry.templateVersion);
+    // A bundle written before the approver was carried has no such field; it
+    // imports as null. A value outside the two known approvers is dropped the
+    // same way, so the CHECK of the table can never refuse the import.
+    const templateApprover = ISSUE_TEMPLATE_APPROVERS.find((candidate) => candidate === entry.templateApprover) ?? null;
     if (
       !key || !label || !phase || byKey.has(key)
       || minCount === null || minCount < 1 || minCount > MAX_DATABASE_INTEGER
@@ -1330,6 +1335,7 @@ function normalizePortableIssueEvidenceRequirements(
       phase,
       templateKey: asString(entry.templateKey),
       templateVersion,
+      templateApprover,
     });
   }
   return [...byKey.values()];
@@ -4727,6 +4733,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
           phase: row.phase,
           templateKey: row.templateKey,
           templateVersion: row.templateVersion,
+          templateApprover: row.templateApprover,
         });
         evidenceRequirementsByIssueId.set(row.issueId, requirements);
       }

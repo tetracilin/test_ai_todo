@@ -1681,6 +1681,13 @@
       "when": 1798891668840,
       "tag": "0241_lovely_puff_adder",
       "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1798900320676,
+      "tag": "0242_deep_black_tom",
+      "breakpoints": true
     }
   ]
 }

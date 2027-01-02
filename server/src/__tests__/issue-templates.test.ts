@@ -18,7 +18,12 @@ import {
 import type { IssueTemplate } from "@paperclipai/shared";
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
-import { applyIssueTemplate, getIssueTemplate, loadIssueTemplates } from "../services/issue-templates.js";
+import {
+  applyIssueTemplate,
+  getIssueTemplate,
+  getTemplateApproval,
+  loadIssueTemplates,
+} from "../services/issue-templates.js";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -217,7 +222,7 @@ describeEmbeddedPostgres("applying an issue template", () => {
 
   it("adds only the new items of a later version, and keeps the items that exist", async () => {
     const { issueId } = await seedIssue();
-    const base = { title: "Mẫu", description: "Mẫu thử.", key: "sample", approver: null } as const;
+    const base = { title: "Mẫu", description: "Mẫu thử.", key: "sample", approver: "pm" } as const;
     const item = { minCount: 1, required: true, phase: "before_done" } as const;
     const actor = { actorType: "system", actorId: "test" } as const;
     const applyVersion = (template: IssueTemplate) =>
@@ -227,7 +232,7 @@ describeEmbeddedPostgres("applying an issue template", () => {
       { ...item, key: "photos", label: "Ảnh" },
       { ...item, key: "old_report", label: "Biên bản cũ" },
     ] });
-    const result = await applyVersion({ ...base, version: 2, requirements: [
+    const result = await applyVersion({ ...base, version: 2, approver: "director", requirements: [
       { ...item, key: "photos", label: "Ảnh mới", minCount: 5 },
       { ...item, key: "video", label: "Video" },
     ] });
@@ -239,10 +244,118 @@ describeEmbeddedPostgres("applying an issue template", () => {
       .where(eq(issueEvidenceRequirements.issueId, issueId))
       .orderBy(issueEvidenceRequirements.position);
     expect(rows).toMatchObject([
-      { key: "photos", label: "Ảnh", minCount: 1, templateVersion: 1, position: 0 },
-      { key: "old_report", templateVersion: 1, position: 1 },
-      { key: "video", templateKey: "sample", templateVersion: 2, position: 2 },
+      { key: "photos", label: "Ảnh", minCount: 1, templateVersion: 1, templateApprover: "pm", position: 0 },
+      { key: "old_report", templateVersion: 1, templateApprover: "pm", position: 1 },
+      { key: "video", templateKey: "sample", templateVersion: 2, templateApprover: "director", position: 2 },
     ]);
+  });
+
+  it("keeps the approver of the template on every row it adds", async () => {
+    const { issueId: goodsIssueId } = await seedIssue();
+    const { issueId: orderIssueId } = await seedIssue();
+
+    await apply(goodsIssueId, "goods-receipt");
+    await apply(orderIssueId, "order-request");
+
+    const goodsRows = await db
+      .select()
+      .from(issueEvidenceRequirements)
+      .where(eq(issueEvidenceRequirements.issueId, goodsIssueId));
+    expect(goodsRows.map((row) => row.templateApprover)).toEqual(
+      getIssueTemplate("goods-receipt").requirements.map(() => "pm"),
+    );
+    const orderRows = await db
+      .select()
+      .from(issueEvidenceRequirements)
+      .where(eq(issueEvidenceRequirements.issueId, orderIssueId));
+    expect(orderRows.map((row) => row.templateApprover)).toEqual([null, null]);
+  });
+
+  it("refuses an approver other than pm or director in the table", async () => {
+    const { companyId, issueId } = await seedIssue();
+    await expect(db.insert(issueEvidenceRequirements).values({
+      companyId,
+      issueId,
+      key: "photos",
+      label: "Ảnh",
+      templateApprover: "ceo" as never,
+    })).rejects.toThrow();
+  });
+
+  describe("getTemplateApproval", () => {
+    const actor = { actorType: "system", actorId: "test" } as const;
+
+    it("reads the approver copied onto the Issue, not the template file", async () => {
+      const { companyId, issueId } = await seedIssue();
+      await apply(issueId, "goods-receipt");
+
+      expect(await getTemplateApproval(db, { companyId, issueId })).toEqual({
+        templateKey: "goods-receipt",
+        templateVersion: 1,
+        approver: "pm",
+      });
+    });
+
+    it("answers null when no template was applied, and keeps a template with no approver", async () => {
+      const { companyId, issueId } = await seedIssue();
+      expect(await getTemplateApproval(db, { companyId, issueId })).toBeNull();
+
+      await apply(issueId, "order-request");
+      expect(await getTemplateApproval(db, { companyId, issueId })).toEqual({
+        templateKey: "order-request",
+        templateVersion: 1,
+        approver: null,
+      });
+    });
+
+    it("lets a director row win over a pm row and a pm row over no approver", async () => {
+      const { companyId, issueId } = await seedIssue();
+      const item = { label: "Ảnh", minCount: 1, required: true, phase: "before_done" } as const;
+      const applyVersion = (key: string, approver: "pm" | "director" | null, itemKey: string) =>
+        db.transaction((tx) => applyIssueTemplate(tx as unknown as typeof db, {
+          issueId,
+          template: {
+            key,
+            version: 1,
+            title: "Mẫu",
+            description: "Mẫu thử.",
+            approver,
+            requirements: [{ ...item, key: itemKey }],
+          },
+          actor,
+        }, []));
+
+      await applyVersion("no-approver", null, "first_item");
+      await applyVersion("pm-template", "pm", "second_item");
+      expect(await getTemplateApproval(db, { companyId, issueId })).toEqual({
+        templateKey: "pm-template",
+        templateVersion: 1,
+        approver: "pm",
+      });
+
+      await applyVersion("later-null", null, "third_item");
+      expect(await getTemplateApproval(db, { companyId, issueId })).toEqual({
+        templateKey: "pm-template",
+        templateVersion: 1,
+        approver: "pm",
+      });
+
+      await applyVersion("director-template", "director", "fourth_item");
+      expect(await getTemplateApproval(db, { companyId, issueId })).toEqual({
+        templateKey: "director-template",
+        templateVersion: 1,
+        approver: "director",
+      });
+    });
+
+    it("answers null for another company's Issue", async () => {
+      const { companyId, issueId } = await seedIssue();
+      const other = await seedIssue();
+      await apply(issueId, "goods-receipt");
+
+      expect(await getTemplateApproval(db, { companyId: other.companyId, issueId })).toBeNull();
+      expect(await getTemplateApproval(db, { companyId, issueId })).not.toBeNull();
+    });
   });
 
   it("two calls at the same time add each item once", async () => {

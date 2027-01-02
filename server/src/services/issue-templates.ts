@@ -1,10 +1,15 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { issueEvidenceRequirements, issues } from "@paperclipai/db";
-import { issueTemplateSchema, type ApplyIssueTemplateResult, type IssueTemplate } from "@paperclipai/shared";
+import {
+  issueTemplateSchema,
+  type ApplyIssueTemplateResult,
+  type IssueTemplate,
+  type IssueTemplateApprover,
+} from "@paperclipai/shared";
 import { conflict, notFound } from "../errors.js";
 import { logActivity, type ActivityPublication, type LogActivityInput } from "./activity-log.js";
 import { listEvidenceRequirements } from "./issue-evidence-requirements.js";
@@ -86,6 +91,7 @@ export async function applyIssueTemplate(
       position: nextPosition + index,
       templateKey: template.key,
       templateVersion: template.version,
+      templateApprover: template.approver,
     })));
     await logActivity(tx, {
       companyId: issue.companyId,
@@ -108,4 +114,51 @@ export async function applyIssueTemplate(
     addedKeys: added.map((requirement) => requirement.key),
     ...(await listEvidenceRequirements(tx, scope)),
   };
+}
+
+export interface TemplateApproval {
+  templateKey: string;
+  templateVersion: number | null;
+  approver: IssueTemplateApprover | null;
+}
+
+const APPROVER_RANK: Record<IssueTemplateApprover, number> = { pm: 1, director: 2 };
+
+/**
+ * Who approves the work of an Issue, as copied onto it when its template was
+ * applied. Read only from the Issue's own rows, never from the template files,
+ * so a later template version cannot change who approves work in progress.
+ *
+ * When rows of several templates sit on the Issue, a director row wins over a
+ * pm row and a pm row over no approver. Returns null when no template row is
+ * there, and for an Issue of another company.
+ */
+export async function getTemplateApproval(
+  dbOrTx: Db,
+  input: { companyId: string; issueId: string },
+): Promise<TemplateApproval | null> {
+  const rows = await dbOrTx
+    .select({
+      templateKey: issueEvidenceRequirements.templateKey,
+      templateVersion: issueEvidenceRequirements.templateVersion,
+      approver: issueEvidenceRequirements.templateApprover,
+    })
+    .from(issueEvidenceRequirements)
+    .where(and(
+      eq(issueEvidenceRequirements.companyId, input.companyId),
+      eq(issueEvidenceRequirements.issueId, input.issueId),
+    ))
+    .orderBy(issueEvidenceRequirements.position, issueEvidenceRequirements.key);
+
+  let best: TemplateApproval | null = null;
+  let bestRank = -1;
+  for (const row of rows) {
+    if (row.templateKey === null) continue;
+    const rank = row.approver === null ? 0 : APPROVER_RANK[row.approver];
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = { templateKey: row.templateKey, templateVersion: row.templateVersion, approver: row.approver };
+    }
+  }
+  return best;
 }
