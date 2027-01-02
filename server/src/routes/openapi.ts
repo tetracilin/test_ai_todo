@@ -2142,6 +2142,15 @@ registry.registerPath({
 });
 
 registry.registerPath({
+  method: "post",
+  path: "/api/agents/{id}/imported-runs",
+  tags: ["agents"],
+  summary: "Import a finished run for a factory_import agent",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(), 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 404: r.notFound },
+});
+
+registry.registerPath({
   method: "get",
   path: "/api/agents/{id}/keys",
   tags: ["agents"],
