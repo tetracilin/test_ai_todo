@@ -72,7 +72,7 @@ test("render: PASS that merges automatically", () => {
   assert.ok(text.includes("- [ ] It has a test - none found"));
   assert.ok(text.includes("- note `ui/src/y.tsx:7` - Name. Use a clearer name."));
   assert.ok(text.includes("- pre-existing - Old issue. Was there before."));
-  assert.ok(text.includes("Auto-merge is on. GitHub merges this when the branch is up to date and every check is green. To undo it after the merge, use the Revert button on this pull request."));
+  assert.ok(text.includes("This is in the merge line. The factory updates the branch when its turn comes, and GitHub merges it when every check is green. To undo it after the merge, use the Revert button on this pull request."));
   assert.equal(lastLine(text), `<!-- t3-agent-review v1 sha=${SHA} patch=9f2c0000000000000000000000000000000000aa verdict=PASS mode=claude date=2026-11-17 -->`);
 });
 

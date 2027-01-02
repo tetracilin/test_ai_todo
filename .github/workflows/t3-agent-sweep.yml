@@ -2,10 +2,10 @@
 #
 # After every merge into develop or beta, on a timer, and on demand:
 #   1. kill switch off  -> auto-merge is disabled on every open pull request;
-#   2. the OLDEST pull request that has auto-merge and is behind its base (beta or develop)
-#      gets its branch updated, unless another one into the same base is already up to date
-#      and in CI. Pull requests merge one after another, so a second update would only buy
-#      a CI run that the first merge makes worthless;
+#   2. the merge line of each base (beta, develop) moves on: ONE pull request per base is updated
+#      and gets auto-merge, the others wait. scripts/agent-merge-queue.mjs is the only writer of
+#      branch updates and auto-merge; owner approvals from KVM8 enter the same line as a request
+#      comment (docs in that file). A request is never an approval;
 #   3. pull requests with green t3-ci and no review verdict are sent to
 #      t3-agent-review again (covers a capped day, a reviewer outage, a draft
 #      marked ready, and automation switched back on);
@@ -19,7 +19,11 @@
 # `completed` stays as a second chance when the first run found nothing to do.
 #
 # GitHub-hosted runner only. Runs no model and checks out no pull request code.
-# The plan is a pure function: scripts/agent-merge-policy.mjs `sweep`.
+# The plans are pure functions: scripts/agent-merge-policy.mjs `sweep` and
+# scripts/agent-merge-queue.mjs `planBase`.
+#
+# A failed t3-ci run of a pull request starts the sweep too: without it, a front pull request
+# that fails would hold the line until the next merge or timer.
 
 name: t3-agent-sweep
 
@@ -30,7 +34,8 @@ on:
     workflows: ["t3-ci"]
     types: [requested, completed]
   schedule:
-    - cron: "17 */3 * * *"
+    # Ends a turn that takes too long and notices a hold that was taken off.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -42,7 +47,8 @@ permissions:
 concurrency:
   group: >-
     ${{ (github.event_name != 'workflow_run' ||
-    (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'beta'))
+    (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'beta') ||
+    (github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)))
     && 't3-agent-sweep' || format('t3-agent-sweep-skip-{0}', github.run_id) }}
   cancel-in-progress: false
 
@@ -52,11 +58,12 @@ env:
 jobs:
   sweep:
     name: sweep
-    # workflow_run fires for every t3-ci run; only a push to beta is wanted here. Pushes to
-    # develop already start the sweep through the push trigger above.
+    # workflow_run fires for every t3-ci run; only a push to beta and a failed pull request run
+    # are wanted here. Pushes to develop start the sweep through the push trigger above.
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'beta')
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'beta') ||
+      (github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -70,7 +77,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: develop
-          fetch-depth: 1
+          # The merge line compares each change with its base. Pull request code is read as data.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -144,18 +152,20 @@ jobs:
               --body "This branch conflicts with \`${base}\`. Merge \`origin/${base}\` into it and resolve the conflict by reading both sides."
           done
 
-          n="$(jq -r '.updateBranch // empty' plan.json)"
-          if [ -n "${n}" ]; then
-            # The app token (not GITHUB_TOKEN) makes the update trigger t3-ci.
-            base="$(jq -r --argjson n "${n}" '.[] | select(.number == $n) | .baseRefName' enriched.json)"
-            if ! GH_TOKEN="${APP_TOKEN}" gh api -X PUT "repos/${REPO}/pulls/${n}/update-branch" > update.json 2> update.err; then
-              cat update.err
-              gh pr edit "${n}" --repo "${REPO}" --add-label needs-human
-              gh pr comment "${n}" --repo "${REPO}" \
-                --body "The factory could not update this branch from \`${base}\`. See the t3-agent-sweep run for the error."
-            fi
-          fi
-
           jq -r '.dispatchReview[]' plan.json | while IFS= read -r n; do
             gh workflow run t3-agent-review.yml --repo "${REPO}" --ref develop -f pr_number="${n}"
           done
+
+      # Also with automation off: then it only takes the factory's auto-merge away.
+      - name: Move the merge line
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The app token (not GITHUB_TOKEN) makes a branch update trigger t3-ci.
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          AUTOMATION: ${{ vars.T3_AGENT_AUTOMATION || 'off' }}
+          DIAL: ${{ vars.T3_FACTORY_DIAL || '0' }}
+          OWNER: ${{ github.repository_owner }}
+          FACTORY_APP: t3-factory-bot[bot]
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/agent-merge-queue.mjs --repo "${REPO}"
