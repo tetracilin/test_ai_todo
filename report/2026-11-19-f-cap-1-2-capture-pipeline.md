@@ -37,6 +37,17 @@ one of that engineer's open Issues, and the bot confirms in one Vietnamese line.
 | Saved captions change | The caption is kept as a JSON string | `discord-capture.test.ts` "gives back exactly what the engineer typed" |
 | Docs misname Issues | Reworded | - |
 
+An independent review of #450 found more, also fixed and tested:
+
+| Finding | Fix | Test |
+|---|---|---|
+| A photo is confirmed although an earlier upload died before it stored the bytes | A stored file is reused only when its row names the blob | `evidence-provider-routes.test.ts` "stores the bytes again" |
+| A failed upload deletes evidence that another message already filed | The row is written after the bytes, and a failure deletes no row | same file, "keeps evidence that is already linked" |
+| A locked dossier loses the photo | The line is skipped, the photo is filed, and the caption stays in the activity entry | `discord-capture.test.ts` "whose dossier is locked" |
+| Odd characters from the model or the caption block the filing | NUL and half emoji are removed | `discord-capture.test.ts` "text that Postgres would refuse" |
+| Captions reach the server log when a request fails | The log keeps only field names for DM requests | `http-log-redaction.test.ts` "never what the engineer wrote" |
+| Two captures that share photos can block each other | The files are locked in one order | `discord-capture.test.ts` "in opposite order" |
+
 Run against the code of #224, 10 of the bridge tests and 14 of the capture tests fail.
 
 ## What was not tested

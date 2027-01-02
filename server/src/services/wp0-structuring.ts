@@ -94,9 +94,15 @@ const SYSTEM_PROMPT = [
 const RETRY_PROMPT =
   'Your previous reply could not be used. Reply again with ONLY the JSON object: "card" must be null or an id copied exactly from `cards`, "evidence_type" one of the allowed values, "gloss" a short English sentence.';
 
+/** Postgres refuses NUL and half an emoji (a lone surrogate) in text and JSON; neither may cost a capture. */
+export function storableText(value: string): string {
+  return value.replace(/\0/gu, "").replace(/\p{Surrogate}/gu, "\uFFFD");
+}
+
 function clip(value: string, max: number): string {
   const flat = value.replace(/\s+/gu, " ").trim();
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+  // Cut between characters: a cut inside an emoji leaves half of it behind.
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).replace(/\p{Surrogate}$/u, "")}…`;
 }
 
 /** The single user message. JSON on purpose: captured text can never close a delimiter and become prose. */
@@ -117,7 +123,7 @@ export function buildStructuringUserMessage(cards: StructuringCard[], message: S
 const outputSchema = z.object({
   card: z.string().trim().min(1).max(64).nullable(),
   evidence_type: z.enum(CAPTURE_EVIDENCE_TYPES),
-  gloss: z.string().trim().min(1).max(400),
+  gloss: z.string().transform(storableText).pipe(z.string().trim().min(1).max(400)),
 }).strip();
 
 /**

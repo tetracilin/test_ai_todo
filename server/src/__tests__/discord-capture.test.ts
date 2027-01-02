@@ -121,9 +121,13 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1, F-CAP-2)", () 
       async putFile(input: { companyId: string; namespace: string; originalFilename: string | null; contentType: string; body: Buffer }) {
         if (state.down) throw new Error("evidence bucket unreachable");
         const sha256 = createHash("sha256").update(input.body).digest("hex");
-        const objectKey = `${input.companyId}/${input.namespace}/${sha256}`;
+        // A new key for every write, like the real service.
+        const objectKey = `${input.companyId}/${input.namespace}/${randomUUID()}`;
         objects.set(objectKey, input.body);
         return { provider: "local_disk", objectKey, contentType: input.contentType, byteSize: input.body.length, sha256, originalFilename: input.originalFilename };
+      },
+      async deleteObject(_companyId: string, objectKey: string) {
+        objects.delete(objectKey);
       },
     } as unknown as StorageService;
     return { objects, state, service };
@@ -494,6 +498,63 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1, F-CAP-2)", () 
     expect(result.kind).toBe("filed");
     expect(await links(cabinet.id)).toHaveLength(1);
     expect((await outcomes(who.companyId))[0]!.details).toMatchObject({ caption: "Tủ điện tầng 3 đã đấu xong, chờ nghiệm thu", gloss: "Electrical cabinet after rewiring." });
+  });
+
+  it("still files the photo on an Issue whose dossier is locked", async () => {
+    const who = await world();
+    const cabinet = await who.openCard("Thay tủ điện tầng 3");
+    const [row] = await db.select({ documentId: issueDocuments.documentId }).from(issueDocuments).where(and(eq(issueDocuments.issueId, cabinet.id), eq(issueDocuments.key, "dossier")));
+    await db.update(documents).set({ lockedAt: new Date() }).where(eq(documents.id, row!.documentId));
+    const message = await claimed(who);
+
+    const result = await discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(answer(cabinet.identifier)), fetchMedia: mediaServer({ [`${CDN}/IMG_2041.jpg`]: JPEG("locked-dossier") }) }).capture(photo(who, message));
+
+    expect(result.kind).toBe("filed");
+    expect(await links(cabinet.id)).toHaveLength(1);
+    expect(await ledgerStatus(message.discordMessageId)).toBe("succeeded");
+    expect((await outcomes(who.companyId))[0]!.details).toMatchObject({ caption: "Tủ điện tầng 3 đã đấu xong, chờ nghiệm thu" });
+  });
+
+  it("files text that Postgres would refuse: a NUL and half an emoji", async () => {
+    const who = await world();
+    const cabinet = await who.openCard("Thay tủ điện tầng 3");
+    const reply = { ok: true as const, text: JSON.stringify({ card: cabinet.identifier, evidence_type: "photo", gloss: `Cabinet\u0000 \ud83d ${"x".repeat(145)}${"😀".repeat(20)}` }) };
+
+    const result = await discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(reply as StructuringCallResult), fetchMedia: mediaServer({ [`${CDN}/IMG_2041.jpg`]: JPEG("odd-text") }) })
+      .capture(photo(who, { caption: "tủ\u0000 điện \ud83d" }));
+
+    expect(result.kind).toBe("filed");
+    expect((await outcomes(who.companyId))[0]!.details).toMatchObject({ caption: "tủ điện \uFFFD" });
+  });
+
+  it("files both of two captures that share their photos in opposite order", async () => {
+    const who = await world();
+    const first = await who.openCard("Thay tủ điện tầng 3");
+    const second = await who.openCard("Kéo cáp camera kho B");
+    const shared = ["s1", "s2", "s3", "s4"];
+    const fetchMedia = mediaServer(Object.fromEntries(shared.map((name) => [`${CDN}/${name}.jpg`, JPEG(name)])));
+    const capture = (card: { identifier: string }, names: string[]) =>
+      discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(answer(card.identifier)), fetchMedia }).capture(photo(who, { attachments: names.map(jpeg) }));
+
+    const results = await Promise.all([capture(first, shared), capture(second, [...shared].reverse())]);
+
+    expect(results.map((result) => result.kind)).toEqual(["filed", "filed"]);
+    expect(await links(first.id)).toHaveLength(4);
+    expect(await links(second.id)).toHaveLength(4);
+  });
+
+  it("does not repeat the engineer's words in an error that leaves the service", async () => {
+    const who = await world();
+    const cabinet = await who.openCard("Thay tủ điện tầng 3");
+    await db.execute(sql`alter table activity_log rename to activity_log_gone`);
+    try {
+      const failure = await discordCaptureService(db, { storage: who.storage.service, structuring: scriptedModel(answer(cabinet.identifier)), fetchMedia: mediaServer({ [`${CDN}/IMG_2041.jpg`]: JPEG("quiet") }) })
+        .capture(photo(who)).catch((error: unknown) => error as Error & { status?: number });
+      expect(failure).toMatchObject({ status: 500, message: "capture_not_filed" });
+      expect((failure as Error).cause).toBeUndefined();
+    } finally {
+      await db.execute(sql`alter table activity_log_gone rename to activity_log`);
+    }
   });
 
   it.each([

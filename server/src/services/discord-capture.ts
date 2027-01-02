@@ -1,6 +1,6 @@
-import { and, desc, eq, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { issues, projects } from "@paperclipai/db";
+import { externalObjects, issues, projects } from "@paperclipai/db";
 import { isAllowedContentType, normalizeUploadAttachmentContentType } from "../attachment-types.js";
 import { HttpError } from "../errors.js";
 import { logger } from "../middleware/logger.js";
@@ -18,6 +18,7 @@ import {
   type StructuringCard,
   type StructuringClient,
   type StructuringUnavailableReason,
+  storableText,
 } from "./wp0-structuring.js";
 
 // F-CAP-1 capture pipeline and F-CAP-2 fallback (WP-0 verb 1).
@@ -191,6 +192,15 @@ export function captureSummary(filenames: string[], caption: string | null): str
   return caption ? `${files}: "${clip(oneLine(caption), SUMMARY_CAPTION_MAX_CHARS)}"` : files;
 }
 
+/**
+ * What failed, without what was being written: a database error repeats the
+ * query's values, and here those are the engineer's words.
+ */
+function failureReason(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  return cause instanceof Error ? cause.message : "unknown error";
+}
+
 function triageOriginId(userId: string): string {
   return `discord-capture-triage:${userId}`;
 }
@@ -317,7 +327,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       } catch (error) {
         // The bytes were validated before this point, so a failure here is the
         // store itself. A 503 leaves the message unsettled and the bridge replays it.
-        logger.error({ err: error, companyId: input.companyId }, "discord capture: evidence store write failed");
+        logger.error({ reason: failureReason(error), companyId: input.companyId }, "discord capture: evidence store write failed");
         throw new HttpError(503, "evidence_storage_unavailable", { code: "evidence_storage_unavailable" });
       }
     }
@@ -347,6 +357,13 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
           .for("update");
         if (!own) throw new CardChangedError();
       }
+
+      // All at once and in one order: two captures that share photos would otherwise
+      // lock the same objects crosswise and one of them would be aborted.
+      await tx.select({ id: externalObjects.id }).from(externalObjects)
+        .where(inArray(externalObjects.id, stored.map((item) => item.externalObjectId)))
+        .orderBy(externalObjects.id)
+        .for("update");
 
       for (const item of stored) {
         const { link, created } = await issueEvidenceLinkService(tx).link(card.id, { externalObjectId: item.externalObjectId }, CAPTURE_EVIDENCE_SOURCE, async (linkTx, result) => {
@@ -381,11 +398,12 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         try {
           await issueDossierService(tx).appendEvidenceLine(card.id, link, line, { userId: input.userId });
         } catch (error) {
-          // 422: someone edited the dossier into a shape that cannot be parsed.
-          // Retrying cannot fix that and must not cost the photo; the caption is
-          // in the activity entry below. Anything else undoes the whole filing.
-          if (!(error instanceof HttpError) || error.status !== 422) throw error;
-          logger.warn({ err: error, issueId: card.id }, "discord capture: the dossier cannot be parsed, no evidence-log line written");
+          // 4xx: the dossier itself refuses the line. Someone locked it, or edited
+          // it into a shape that cannot be parsed. Retrying cannot fix that and
+          // must not cost the photo; the caption is in the activity entry below.
+          // Anything else undoes the whole filing.
+          if (!(error instanceof HttpError) || error.status >= 500) throw error;
+          logger.warn({ reason: error.message, issueId: card.id }, "discord capture: the dossier refused the evidence-log line");
         }
       }
 
@@ -470,15 +488,18 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         input.claim.renew().catch((err) => logger.warn({ err, companyId: input.companyId }, "discord capture: claim renewal failed"));
       }, CAPTURE_CLAIM_RENEW_MS);
       try {
-        return await run(input);
+        return await run({
+          ...input,
+          caption: storableText(input.caption ?? "") || null,
+          attachments: input.attachments.map((attachment) => ({ ...attachment, filename: storableText(attachment.filename) })),
+        });
       } catch (error) {
         if (error instanceof CaptureSupersededError) return { kind: "superseded" };
+        if (error instanceof HttpError && error.status >= 500) throw error;
         // The bridge replays a 5xx and takes a 4xx as final, and nothing was filed.
-        if (error instanceof HttpError && error.status < 500) {
-          logger.error({ err: error, companyId: input.companyId }, "discord capture: filing failed");
-          throw new HttpError(500, "capture_not_filed", { code: "capture_not_filed" });
-        }
-        throw error;
+        // A raw database error must not get out: the request log would print it.
+        logger.error({ reason: failureReason(error), companyId: input.companyId, discordMessageId: input.discordMessageId }, "discord capture: filing failed");
+        throw new HttpError(500, "capture_not_filed", { code: "capture_not_filed" });
       } finally {
         clearInterval(renewal);
       }
