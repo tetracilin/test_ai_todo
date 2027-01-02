@@ -7,10 +7,10 @@ import { isAllowedContentType, normalizeUploadAttachmentContentType } from "../a
 import { HttpError } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import type { StorageService } from "../storage/types.js";
-import { logActivity, publishActivity, type ActivityPublication } from "./activity-log.js";
+import { logActivity, publishActivity, redactActivityDetails, type ActivityPublication } from "./activity-log.js";
 import { ensureTriageLabelId } from "./discord-intake.js";
 import { sniffAndValidateContentType, uploadMinioEvidenceFile } from "./evidence-provider-minio.js";
-import { issueDossierService, toDossierTimestamp } from "./issue-dossier.js";
+import { issueDossierService, parseEvidenceLog, toDossierTimestamp } from "./issue-dossier.js";
 import { issueEvidenceLinkService, type EvidenceSource } from "./issue-evidence-links.js";
 import { issueService } from "./issues.js";
 
@@ -123,8 +123,6 @@ export type PickResult =
   | { kind: "not_movable"; card: CaptureCard }
   | { kind: "superseded" };
 
-/** One filed artifact, as the activity entries carry it. */
-const filedFileSchema = z.object({ evidenceLinkId: z.string().uuid(), filename: z.string() });
 /** The part of a `discord.capture_filed` entry that a number reply reads back. */
 const captureFiledSchema = z.object({
   discordMessageId: z.string(),
@@ -132,13 +130,14 @@ const captureFiledSchema = z.object({
   /** When the filing was done and the bot could answer. The entry's own time is when the transaction began, before any wait for a lock. */
   answeredAt: z.string().datetime(),
   caption: z.string().nullable(),
+  /** `false` when the activity log masked part of the caption, which it does to text that looks like a credential ("192.168.1.10"). */
+  captionExact: z.boolean(),
   /** Exactly the list the engineer saw, so a position always means what was on the screen. */
   offered: z.array(z.object({ id: z.string().uuid(), identifier: z.string() })),
-  files: z.array(filedFileSchema),
+  evidenceLinkIds: z.array(z.string().uuid()),
 });
 /** `discord.capture_picked`: an accepted number, where it left the capture, and the how manieth pick it was. */
-const capturePickedSchema = z.object({ captureMessageId: z.string(), sentAt: z.string().datetime(), pick: z.number().int(), files: z.array(filedFileSchema) });
-type FiledFile = z.infer<typeof filedFileSchema>;
+const capturePickedSchema = z.object({ captureMessageId: z.string(), sentAt: z.string().datetime(), pick: z.number().int(), evidenceLinkIds: z.array(z.string().uuid()) });
 type FiledCapture = z.infer<typeof captureFiledSchema> & { issueId: string; filedAt: Date };
 
 class MediaFetchError extends Error {}
@@ -459,15 +458,16 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       const { card, offered, triage } = await destination(tx, input, publications);
       await lockObjects(tx, stored.map((item) => item.externalObjectId));
 
-      const files: FiledFile[] = [];
+      const evidenceLinkIds = new Set<string>();
       for (const item of stored) {
         const { link, created } = await linkFile(tx, input, card.id, item.externalObjectId, publications);
-        if (!files.some((known) => known.evidenceLinkId === link.id)) files.push({ evidenceLinkId: link.id, filename: item.filename });
+        evidenceLinkIds.add(link.id);
         // A re-sent photo that is already on this Issue is the same filing act: no second line.
         if (!created) continue;
         await writeDossier(card.id, () => issueDossierService(tx).appendEvidenceLine(card.id, link, captureDossierCaption(item.filename, input.caption), { userId: input.userId }));
       }
 
+      const logged = await redactActivityDetails(tx, { caption: input.caption });
       await logActivity(tx, {
         companyId: input.companyId,
         actorType: "user",
@@ -482,9 +482,10 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
           attachments: input.attachments.length,
           hasCaption: Boolean(input.caption),
           caption: input.caption,
+          captionExact: logged?.caption === input.caption,
           outcome: triage ? "triage" : "filed",
           offered: offered.map(({ id, identifier }) => ({ id, identifier: identifier ?? id })),
-          files,
+          evidenceLinkIds: [...evidenceLinkIds],
         },
       }, publications);
       return { card, offered, triage };
@@ -534,11 +535,11 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         eq(activityLog.actorId, input.userId),
         gte(activityLog.createdAt, capture.filedAt),
       ));
-    let place = { issueId: capture.issueId, files: capture.files, pick: 0, sentAt: null as Date | null };
+    let place = { issueId: capture.issueId, evidenceLinkIds: capture.evidenceLinkIds, pick: 0, sentAt: null as Date | null };
     for (const { issueId, details } of rows) {
       const parsed = capturePickedSchema.safeParse(details);
       if (!parsed.success || parsed.data.captureMessageId !== capture.discordMessageId || parsed.data.pick <= place.pick) continue;
-      place = { issueId, files: parsed.data.files, pick: parsed.data.pick, sentAt: new Date(parsed.data.sentAt) };
+      place = { issueId, evidenceLinkIds: parsed.data.evidenceLinkIds, pick: parsed.data.pick, sentAt: new Date(parsed.data.sentAt) };
     }
     return place;
   }
@@ -573,7 +574,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       if (place.sentAt && input.sentAt < place.sentAt) {
         // This number failed at first, and the engineer has sent another one since. The later choice stands.
         const [current] = await tx.select(cardColumns).from(issues).where(and(eq(issues.companyId, input.companyId), eq(issues.id, place.issueId)));
-        return current ? alreadyThere(current, place.files, capture) : noMatch;
+        return current ? answerFor("already_there", tx, current, place.evidenceLinkIds, capture) : noMatch;
       }
       const [candidate] = await tx.select({ id: issues.id }).from(issues).where(and(named.where, ownOpenCard(input.companyId, input.userId)));
       if (!candidate) return noMatch;
@@ -590,8 +591,8 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       // Evidence does not leave a done Issue: the gate that let it close counted it (PC-001).
       if (!source || (source.status === "done" && !stays)) return { kind: "not_movable", card: source ?? { id: place.issueId, identifier: null, title: "" } };
 
-      const files = stays ? place.files : await moveFiles(tx, input, { capture, files: place.files, source, target }, publications);
-      if (files.length === 0) return { kind: "not_movable", card: source };
+      const evidenceLinkIds = stays ? place.evidenceLinkIds : await moveFiles(tx, input, { capture, evidenceLinkIds: place.evidenceLinkIds, source, target }, publications);
+      if (evidenceLinkIds.length === 0) return { kind: "not_movable", card: source };
       // Also when nothing moved: it is the engineer's latest word, and an older number must not undo it.
       await logActivity(tx, {
         companyId: input.companyId,
@@ -608,29 +609,49 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
           pick: place.pick + 1,
           fromIssueId: source.id,
           fromIssueIdentifier: source.identifier,
-          files,
+          evidenceLinkIds,
         },
       }, publications);
-      if (stays) return alreadyThere(target, files, capture);
-      return { kind: "moved", card: target, summary: captureSummary(files.map((item) => item.filename), capture.caption) };
+      return answerFor(stays ? "already_there" : "moved", tx, target, evidenceLinkIds, capture);
     });
   }
 
-  function alreadyThere(card: CaptureCard, files: FiledFile[], capture: FiledCapture): PickResult {
-    return { kind: "already_there", card, summary: captureSummary(files.map((item) => item.filename), capture.caption) };
+  /** Names the files that are on `card` now, and the caption only when it is the engineer's own words. */
+  async function answerFor(kind: "moved" | "already_there", tx: Db, card: CaptureCard, evidenceLinkIds: string[], capture: FiledCapture): Promise<PickResult> {
+    const files = await tx.select({ name: externalObjects.displayTitle, ref: externalObjects.externalId })
+      .from(issueEvidenceLinks)
+      .innerJoin(externalObjects, eq(issueEvidenceLinks.externalObjectId, externalObjects.id))
+      .where(and(eq(issueEvidenceLinks.issueId, card.id), inArray(issueEvidenceLinks.id, evidenceLinkIds)));
+    if (files.length === 0) return { kind: "not_movable", card };
+    return { kind, card, summary: captureSummary(files.map((item) => item.name ?? item.ref), capture.captionExact ? capture.caption : null) };
   }
 
-  /** Moves what is still on `source` to `target` and returns it with the link ids it has there. */
+  /** The caption of a file's last evidence line on an Issue, which is where the words are kept as typed. */
+  async function filedCaption(tx: Db, issueId: string, file: { providerKey: string; ref: string }): Promise<string | null> {
+    try {
+      const dossier = await issueDossierService(tx).get(issueId);
+      const lines = dossier ? parseEvidenceLog(dossier.document) : [];
+      return lines.filter((line) => line.providerKey === file.providerKey && line.ref === file.ref).at(-1)?.caption ?? null;
+    } catch (error) {
+      // Someone edited the dossier into a shape that cannot be parsed.
+      if (!(error instanceof HttpError) || error.status >= 500) throw error;
+      return null;
+    }
+  }
+
+  /** Moves what is still on `source` to `target` and returns the link ids it has there. */
   async function moveFiles(
     tx: Db,
     input: PickInput,
-    { capture, files, source, target }: { capture: FiledCapture; files: FiledFile[]; source: CaptureCard; target: CaptureCard },
+    { capture, evidenceLinkIds, source, target }: { capture: FiledCapture; evidenceLinkIds: string[]; source: CaptureCard; target: CaptureCard },
     publications: ActivityPublication[],
-  ): Promise<FiledFile[]> {
+  ): Promise<string[]> {
     const links = await tx.select({
       id: issueEvidenceLinks.id,
       externalObjectId: issueEvidenceLinks.externalObjectId,
+      providerKey: externalObjects.providerKey,
       ref: externalObjects.externalId,
+      name: externalObjects.displayTitle,
       // The entry that `linkFile` wrote in the transaction that created the link, so the times are equal.
       own: exists(tx.select({ one: sql`1` }).from(activityLog).where(and(
         eq(activityLog.companyId, issueEvidenceLinks.companyId),
@@ -646,13 +667,13 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       .where(and(
         eq(issueEvidenceLinks.companyId, input.companyId),
         eq(issueEvidenceLinks.issueId, source.id),
-        inArray(issueEvidenceLinks.id, files.map((item) => item.evidenceLinkId)),
+        inArray(issueEvidenceLinks.id, evidenceLinkIds),
       ));
     await lockObjects(tx, links.map((link) => link.externalObjectId));
 
     const actor = { companyId: input.companyId, actorType: "user", actorId: input.userId } as const;
-    const moved: FiledFile[] = [];
-    for (const { evidenceLinkId, filename } of files) {
+    const moved: string[] = [];
+    for (const evidenceLinkId of evidenceLinkIds) {
       const current = links.find((link) => link.id === evidenceLinkId);
       // Someone moved or removed it on Paperclip; that decision stands.
       if (!current) continue;
@@ -695,9 +716,11 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         const result = await linkFile(tx, input, target.id, current.externalObjectId, publications);
         arrived = { link: result.link, added: result.created };
       }
-      moved.push({ evidenceLinkId: arrived.link.id, filename });
+      moved.push(arrived.link.id);
       if (!arrived.added) continue;
-      await writeDossier(target.id, () => issueDossierService(tx).appendEvidenceLine(target.id, arrived.link, captureDossierCaption(filename, capture.caption), { userId: input.userId }));
+      const line = (capture.captionExact ? null : await filedCaption(tx, source.id, current))
+        ?? captureDossierCaption(current.name ?? current.ref, capture.caption);
+      await writeDossier(target.id, () => issueDossierService(tx).appendEvidenceLine(target.id, arrived.link, line, { userId: input.userId }));
     }
     return moved;
   }

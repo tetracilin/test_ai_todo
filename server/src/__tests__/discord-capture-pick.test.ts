@@ -135,6 +135,23 @@ describeEmbeddedPostgres("a number reply picks the Issue of a capture (F-CAP-5)"
     expect(await evidenceLines(triage.id)).toHaveLength(2);
   });
 
+  it("keeps a caption and a file name that the activity log masks word for word through two moves", async () => {
+    const { who, cabinet, camera, triage } = await withPhoto(["a"]);
+    const caption = "192.168.1.10";
+    await who.photo(["tu.dien.tang3"], { caption: { messageId: `dm-${randomUUID()}`, content: caption } });
+    const line = `tu.dien.tang3.jpg — ${JSON.stringify(caption)}`;
+    expect(await evidenceLines(triage.id)).toContain(line);
+    // The reason for this test: the entry that remembers the capture does not have the words.
+    expect((await activity(triage.id, "discord.capture_filed")).at(-1)!.details).toMatchObject({ caption: "***REDACTED***", captionExact: false });
+
+    const answer = await who.send("2");
+    await who.send("1");
+
+    expect(await evidenceLines(cabinet.id)).toEqual([line]);
+    expect(await evidenceLines(camera.id)).toEqual([line]);
+    expect(answer.reply).toContain("tệp tu.dien.tang3.jpg sang thẻ");
+  });
+
   it("moves it again on a second number, and a place still means the list that was offered", async () => {
     const { who, cabinet, camera, triage } = await withPhoto();
     await who.send("2");
@@ -427,7 +444,9 @@ describeEmbeddedPostgres("a number reply picks the Issue of a capture (F-CAP-5)"
     expect(await who.filesOn(cabinet.id)).toEqual([second!.displayTitle!.replace(".jpg", "")]);
 
     await issueEvidenceLinkService(db).unlink(cabinet.id, second!.id, async () => undefined);
-    expect((await who.send("1")).reply).toBe(renderWp0Message("capture_not_movable", { card: cabinet.identifier }));
+    for (const number of ["1", "2"]) {
+      expect((await who.send(number)).reply, number).toBe(renderWp0Message("capture_not_movable", { card: cabinet.identifier }));
+    }
   });
 
   it("does not take evidence from a done Issue", async () => {

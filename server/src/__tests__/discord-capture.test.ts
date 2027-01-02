@@ -196,7 +196,7 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1)", () => {
     // PC-011: this is the producer the wedge metric was waiting for.
     const [metric] = await evidenceProvenanceService(db).getWedgeMetric({ companyId: who.companyId });
     expect(metric).toMatchObject({ botCount: 1, manualCount: 0, ratio: 1 });
-    expect((await outcomes(who.companyId))[0]!.details).toMatchObject({ outcome: "filed", offered: [], files: [{ evidenceLinkId: filed[0]!.id, filename: "IMG_2041.jpg" }] });
+    expect((await outcomes(who.companyId))[0]!.details).toMatchObject({ outcome: "filed", offered: [], captionExact: true, evidenceLinkIds: [filed[0]!.id] });
   });
 
   it("files on the triage Issue and offers only the engineer's own open Issues, newest first", async () => {
@@ -220,7 +220,7 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1)", () => {
     expect((await outcomes(who.companyId))[0]!.details).toMatchObject({
       outcome: "triage",
       offered: [created, mine].map(({ id, identifier }) => ({ id, identifier })),
-      files: [{ evidenceLinkId: filed!.id, filename: "IMG_2041.jpg" }],
+      evidenceLinkIds: [filed!.id],
     });
   });
 
