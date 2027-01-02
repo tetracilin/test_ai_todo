@@ -201,9 +201,8 @@ engineer, `CC:` Claude Code with review.
 > **Owner decisions 2027-01-02 (supersede the plan below where they differ).**
 > - **The pilot is field engineers taking photos, on Discord, for one week.** `PC-402` is
 >   Slice 2, not the pilot. The go/stop bands are unchanged.
-> - **Capture uses no outside model.** The model client that shipped with F-CAP-1 is to be
->   removed; until then it stays unset on every server. The
->   engineer picks the Issue by number: one open Issue → file there; several → the bot files on
+> - **Capture uses no outside model.** The model client that shipped with F-CAP-1 is
+>   removed. The engineer picks the Issue by number: one open Issue → file there; several → the bot files on
 >   the engineer's catch-all Issue at once and replies with a numbered list of at most 9 open
 >   Issues (newest first), and the number moves the evidence; none → catch-all Issue. The list
 >   that was offered is recorded with the capture.
@@ -639,11 +638,11 @@ work package binds a second transport to the same pipeline (TODOS.md).
 | **F-004-3** | **Confidential-content refusal (NAS instructions)** | F-004-1 | human: 1d / CC: 45m |
 | F-DM-2 | Discord DM surface (intent, handler, auth gate, media) | G-2, F-VERB-0 | human: 1w / CC: 4h — ✅ shipped; media is metadata-gated only, byte fetch moved to F-CAP-1 |
 | F-DM-3 | Inbound persistence + replay across agent downtime | F-DM-2 | human: 2d / CC: 2h — ✅ shipped; Discord DM history is the durable store, content fingerprint for resent photos left to F-CAP-1 |
-| F-CAP-1 | Capture pipeline — deterministic, no outside model *(owner decision 2027-01-02)* | F-DM-2, F-007-1, F-002-1 | human: 1w / CC: 4h — ✅ shipped (model-call build); re-scoped 2027-01-02: no model call, the engineer picks the Issue by number; this is the first `source=bot` producer |
-| F-CAP-2 | Capture fallback → unstructured triage capture | F-CAP-1 | human: 1d / CC: 1h — ✅ shipped; one re-prompt, then the engineer's triage Issue |
+| F-CAP-1 | Capture pipeline — deterministic, no outside model *(owner decision 2027-01-02)* | F-DM-2, F-007-1, F-002-1 | human: 1w / CC: 4h — ✅ shipped; no model call, the engineer picks the Issue by number (F-CAP-5); this is the first `source=bot` producer |
+| F-CAP-2 | Capture fallback → unstructured triage capture | F-CAP-1 | human: 1d / CC: 1h — ✅ shipped; now only the engineer's triage Issue, there is no model answer to re-prompt |
 | F-CAP-3 | Server-side write-target validation | F-CAP-1, F-003-1 | human: 1d / CC: 1h |
 | F-CAP-4 | Vietnamese eval suite (≥90% card matching) — **not needed for the pilot** *(owner decision 2027-01-02: no outside model)* | F-CAP-1 | human: 3d / CC: 2h |
-| F-CAP-5 | Wrong-card correction reply | F-CAP-1 | human: 1d / CC: 45m |
+| F-CAP-5 | Wrong-card correction reply, and the first choice of the Issue | F-CAP-1 | human: 1d / CC: 45m — ✅ shipped |
 | F-BRIEF-1 | Re-brief verb (on-demand + proactive) | F-CAP-1, F-002-1 | human: 3d / CC: 2h |
 | F-DIGEST-1 | PM digest (daily, PM + CTO) | F-011-3, G-1, G-3 | human: 3d / CC: 2h |
 | F-DIGEST-2 | Digest reliability (empty day, failure alert) | F-DIGEST-1, F-OPS-2 | human: 1d / CC: 1h |
