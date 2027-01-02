@@ -124,6 +124,7 @@ import { AgentIcon } from "../components/AgentIconPicker";
 import { IssueReferenceActivitySummary } from "../components/IssueReferenceActivitySummary";
 import { IssueFieldChangeReceipt } from "../components/IssueFieldChangeReceipt";
 import { IssueWriteDenialNotice } from "../components/IssueWriteDenialNotice";
+import { IssueEvidenceRefusalDialog } from "../components/IssueEvidenceRefusalDialog";
 import { issueWriteDenialForActivity } from "../lib/issue-write-denial-activity";
 import { IssueRelatedWorkPanel } from "../components/IssueRelatedWorkPanel";
 import {
@@ -212,6 +213,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import {
   deriveOriginatingActor,
+  EVIDENCE_REQUIREMENTS_MISSING_CODE,
   isClosedIsolatedExecutionWorkspace,
   ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
   ISSUE_DOSSIER_DOCUMENT_KEY,
@@ -234,6 +236,7 @@ import {
   type RequestItemVerdictValue,
   type SuggestTasksInteraction,
   type IssueTreeControlMode,
+  type MissingEvidenceRequirement,
   type WorkspaceFileRef,
   workspaceFileRefSchema,
 } from "@paperclipai/shared";
@@ -347,6 +350,18 @@ export function canBoardWriteIssue(
   boardAccess: CurrentBoardAccess | undefined,
 ) {
   return canBoardResolveRecoveryAction(companyId, boardAccess);
+}
+
+// Only an active owner or admin of the company may close an Issue while
+// required evidence is missing. Local implicit access counts as owner.
+export function canOverrideMissingEvidence(
+  companyId: string | null | undefined,
+  boardAccess: CurrentBoardAccess | undefined,
+) {
+  if (!companyId || !boardAccess) return false;
+  if (boardAccess.source === "local_implicit") return true;
+  const membership = boardAccess.memberships?.find((item) => item.companyId === companyId && item.status === "active");
+  return membership?.membershipRole === "owner" || membership?.membershipRole === "admin";
 }
 
 // `canBoardManageRuntime` and `readRecoveryReconcileWorkspaceId` moved to `@/lib/recovery-reconcile`
@@ -1789,6 +1804,10 @@ export function IssueDetail() {
     setAttachmentToOpen(null);
   }, [issueId]);
   const [treeControlOpen, setTreeControlOpen] = useState(false);
+  const [evidenceRefusal, setEvidenceRefusal] = useState<{ issueId: string; status: "done" | "in_progress"; missing: MissingEvidenceRequirement[]; variables: Record<string, unknown> } | null>(null);
+  const [evidenceOverrideError, setEvidenceOverrideError] = useState<string | null>(null);
+  const currentIssueIdRef = useRef(issueId);
+  currentIssueIdRef.current = issueId;
   const [treeControlMode, setTreeControlMode] = useState<IssueTreeControlMode>("pause");
   const [treeControlReason, setTreeControlReason] = useState("");
   const [treeControlWakeAgentsOnResume, setTreeControlWakeAgentsOnResume] = useState(false);
@@ -2446,7 +2465,7 @@ export function IssueDetail() {
 
       applyOptimisticIssueCacheUpdate(issueRefs, data);
 
-      return { previousDetailQueries, previousList, selectedCompanyId };
+      return { previousDetailQueries, previousList, selectedCompanyId, issueId: issueId! };
     },
     onSuccess: ({ comment: _comment, changes: _changes, blockedByIssueIds: _blockedByIssueIds, ...nextIssue }) => {
       const issueRefs = new Set<string>([issueId!, nextIssue.id]);
@@ -2455,12 +2474,37 @@ export function IssueDetail() {
       queryClient.invalidateQueries({ queryKey: queryKeys.issues.activity(issueId!) });
       invalidateIssueCollections();
     },
-    onError: (err, _variables, context) => {
+    onError: (err, variables, context) => {
       for (const [queryKey, previousIssue] of context?.previousDetailQueries ?? []) {
         queryClient.setQueryData(queryKey, previousIssue);
       }
       if (context?.selectedCompanyId) {
         queryClient.setQueryData(queryKeys.issues.list(context.selectedCompanyId), context.previousList);
+      }
+      // The override dialog shows the failure of its own retry itself.
+      if (typeof variables.evidenceOverrideReason === "string") return;
+      // A refusal belongs to the Issue that was requested; never open it on another Issue.
+      const requestedIssueId = context?.issueId ?? issueId!;
+      if (requestedIssueId !== currentIssueIdRef.current) return;
+      const details = err instanceof ApiError
+        ? (err.body as { details?: { code?: unknown; missing?: unknown } } | null)?.details
+        : undefined;
+      const requestedStatus = variables.status;
+      if (
+        err instanceof ApiError
+        && err.status === 422
+        && details?.code === EVIDENCE_REQUIREMENTS_MISSING_CODE
+        && (requestedStatus === "done" || requestedStatus === "in_progress")
+        && Array.isArray(details?.missing)
+      ) {
+        setEvidenceRefusal({
+          issueId: requestedIssueId,
+          status: requestedStatus,
+          missing: details.missing as MissingEvidenceRequirement[],
+          variables,
+        });
+        setEvidenceOverrideError(null);
+        return;
       }
       pushToast({
         title: "Task update failed",
@@ -2475,6 +2519,19 @@ export function IssueDetail() {
       }
     },
   });
+  const evidenceOverridePending = updateIssue.isPending && evidenceRefusal !== null;
+  const submitEvidenceOverride = useCallback(async (reason: string) => {
+    if (!evidenceRefusal) return;
+    if (evidenceRefusal.issueId !== issueId) { setEvidenceRefusal(null); setEvidenceOverrideError(null); return; }
+    setEvidenceOverrideError(null);
+    try {
+      await updateIssue.mutateAsync({ ...evidenceRefusal.variables, evidenceOverrideReason: reason });
+      setEvidenceRefusal(null);
+    } catch (err) {
+      setEvidenceOverrideError(err instanceof Error ? err.message : "Unable to save task changes");
+    }
+  }, [evidenceRefusal, issueId, updateIssue.mutateAsync]);
+  useEffect(() => { setEvidenceRefusal(null); setEvidenceOverrideError(null); }, [issueId]);
   const resolveRecoveryAction = useMutation({
     mutationFn: (data: {
       actionId?: string;
@@ -5755,6 +5812,16 @@ export function IssueDetail() {
           onPromptOpenChange={setFileViewerPromptOpen}
         />
       ) : null}
+      <IssueEvidenceRefusalDialog
+        open={evidenceRefusal !== null}
+        status={evidenceRefusal?.status ?? "done"}
+        missing={evidenceRefusal?.missing ?? []}
+        canOverride={canOverrideMissingEvidence(issue.companyId, boardAccess)}
+        pending={evidenceOverridePending}
+        error={evidenceOverrideError}
+        onClose={() => { setEvidenceRefusal(null); setEvidenceOverrideError(null); }}
+        onOverride={(reason) => void submitEvidenceOverride(reason)}
+      />
       <ScrollToBottom />
     </div>
     </FileViewerProvider>
