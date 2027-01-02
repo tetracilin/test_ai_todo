@@ -16,11 +16,7 @@ const req = (o: Record<string, unknown> = {}) => ({ id: "req-photo", key: "photo
 const link = (o: Record<string, unknown> = {}) => ({ id: "link-1", issueId: "issue-1", requirementId: null, providerKey: "web", objectType: "link", externalId: "https://example.com/design", displayTitle: "Bản vẽ thiết kế", sanitizedCanonicalUrl: null, contentPath: null, contentType: null, source: "manual", createdAt: "2026-09-01T00:00:00.000Z", ...o });
 const attachment = (o: Record<string, unknown> = {}) => ({ id: "attachment-1", requirementId: null, originalFilename: "photo.jpg", ...o });
 
-async function flush() {
-  await Promise.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
+async function flush() { await Promise.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)); }
 async function waitForAssertion(assertion: () => void, attempts = 40) {
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -28,13 +24,11 @@ async function waitForAssertion(assertion: () => void, attempts = 40) {
   }
   throw lastError;
 }
-
 function selectFor(container: HTMLElement, label: string) {
   const select = container.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement | null;
   expect(select, `select ${label}`).not.toBeNull();
   return select!;
 }
-
 function choose(container: HTMLElement, label: string, value: string) {
   const select = selectFor(container, label);
   flushSync(() => {
@@ -42,14 +36,16 @@ function choose(container: HTMLElement, label: string, value: string) {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
-
 function renderChecklist(container: HTMLDivElement) {
   const root = createRoot(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   flushSync(() => root.render(<QueryClientProvider client={queryClient}><IssueEvidenceChecklist issueId="issue-1" /></QueryClientProvider>));
   return root;
 }
-
+function clickRetry(container: HTMLElement) {
+  const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Thử lại");
+  flushSync(() => retry!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+}
 describe("IssueEvidenceChecklist", () => {
   let container: HTMLDivElement;
   beforeEach(() => {
@@ -60,7 +56,6 @@ describe("IssueEvidenceChecklist", () => {
     requirementsApi.assignAttachment.mockResolvedValue({ id: "attachment-1", issueId: "issue-1", requirementId: null });
   });
   afterEach(() => { vi.clearAllMocks(); container.remove(); });
-
   it("shows a full item with count, status and its assigned link", async () => {
     requirementsApi.list.mockResolvedValue({ items: [req({ minCount: 2, filledCount: 2, missing: false })], complete: true });
     issuesApi.listEvidenceLinks.mockResolvedValue([link({ requirementId: "req-photo" })]);
@@ -122,9 +117,19 @@ describe("IssueEvidenceChecklist", () => {
     requirementsApi.list.mockRejectedValueOnce(new ApiError("Issue not found", 404, null));
     requirementsApi.list.mockResolvedValue({ items: [req()], complete: false });
     const root = renderChecklist(container); await waitForAssertion(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Issue not found"));
-    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Thử lại");
-    flushSync(() => retry!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    clickRetry(container);
     await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thi công"));
     expect(requirementsApi.list).toHaveBeenCalledTimes(2); flushSync(() => root.unmount());
+  });
+  it("shows a load error with a retry action instead of hiding the filed links and attachments", async () => {
+    requirementsApi.list.mockResolvedValue({ items: [req()], complete: false });
+    issuesApi.listEvidenceLinks.mockRejectedValueOnce(new ApiError("Links unavailable", 500, null));
+    issuesApi.listEvidenceLinks.mockResolvedValue([link()]);
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Links unavailable"));
+    expect(container.querySelector("select")).toBeNull();
+    clickRetry(container);
+    await waitForAssertion(() => expect(selectFor(container, "Bản vẽ thiết kế").value).toBe(""));
+    expect(issuesApi.listEvidenceLinks).toHaveBeenCalledTimes(2); flushSync(() => root.unmount());
   });
 });

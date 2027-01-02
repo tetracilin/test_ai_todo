@@ -13,6 +13,19 @@ function statusText(item: IssueEvidenceRequirement): string {
   return item.filledCount >= item.minCount ? "Đủ" : `Còn thiếu ${item.minCount - item.filledCount}`;
 }
 
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
+}
+
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-card/50 p-2.5" role="alert">
+      <p className="text-sm text-destructive">{message}</p>
+      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent/50" onClick={onRetry}>Thử lại</button>
+    </div>
+  );
+}
+
 /** One select on a filed link or attachment: says which item it fills, or clears it. */
 function AssignSelect({ issueId, kind, evidenceId, label, value, items }: {
   issueId: string; kind: "link" | "attachment"; evidenceId: string; label: string; value: string | null; items: IssueEvidenceRequirement[];
@@ -44,7 +57,7 @@ function AssignSelect({ issueId, kind, evidenceId, label, value, items }: {
       </select>
       {mutation.error ? (
         <p className={`${SMALL} text-destructive`} role="alert">
-          {mutation.error instanceof Error && mutation.error.message.trim() ? mutation.error.message : "Không gắn được hồ sơ này."}
+          {errorMessage(mutation.error, "Không gắn được hồ sơ này.")}
         </p>
       ) : null}
     </div>
@@ -53,37 +66,33 @@ function AssignSelect({ issueId, kind, evidenceId, label, value, items }: {
 
 /** The evidence list of an Issue (PC-007): which items are filed and which are missing, and which link or attachment fills each item. */
 export function IssueEvidenceChecklist({ issueId }: { issueId: string }) {
-  const { data: requirementList, isError, error, refetch } = useQuery({
-    queryKey: queryKeys.issues.evidenceRequirements(issueId),
-    queryFn: () => issueEvidenceRequirementsApi.list(issueId),
-  });
-  const { data: linkData } = useQuery({
-    queryKey: queryKeys.issues.evidenceLinks(issueId),
-    queryFn: () => issuesApi.listEvidenceLinks(issueId),
-  });
-  const { data: attachmentData } = useQuery({
-    queryKey: queryKeys.issues.attachments(issueId),
-    queryFn: () => issuesApi.listAttachments(issueId),
-  });
+  const requirements = useQuery({ queryKey: queryKeys.issues.evidenceRequirements(issueId), queryFn: () => issueEvidenceRequirementsApi.list(issueId) });
+  const linksQuery = useQuery({ queryKey: queryKeys.issues.evidenceLinks(issueId), queryFn: () => issuesApi.listEvidenceLinks(issueId) });
+  const attachmentsQuery = useQuery({ queryKey: queryKeys.issues.attachments(issueId), queryFn: () => issuesApi.listAttachments(issueId) });
 
-  // A failed load must not look like an Issue without requirements.
-  if (isError) {
-    const message = error instanceof Error && error.message.trim() ? error.message : "Không tải được danh sách hồ sơ bắt buộc.";
-    return (
-      <section className="space-y-2">
-        <h3 className="px-1 text-sm font-semibold">Hồ sơ bắt buộc</h3>
-        <div className="space-y-2 rounded-md border border-border bg-card/50 p-2.5" role="alert">
-          <p className="text-sm text-destructive">{message}</p>
-          <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent/50" onClick={() => void refetch()}>Thử lại</button>
-        </div>
-      </section>
-    );
-  }
-  const items = requirementList?.items ?? [];
+  const retry = () => {
+    if (requirements.isError) void requirements.refetch();
+    if (linksQuery.isError) void linksQuery.refetch();
+    if (attachmentsQuery.isError) void attachmentsQuery.refetch();
+  };
+  const errorSection = (message: string) => (
+    <section className="space-y-2">
+      <h3 className="px-1 text-sm font-semibold">Hồ sơ bắt buộc</h3>
+      <LoadError message={message} onRetry={retry} />
+    </section>
+  );
+
+  // A failed load must not look like an Issue without requirements or without files.
+  if (requirements.isError) return errorSection(errorMessage(requirements.error, "Không tải được danh sách hồ sơ bắt buộc."));
+  const items = requirements.data?.items ?? [];
   if (items.length === 0) return null;
+  if (linksQuery.isError || attachmentsQuery.isError) {
+    const error = linksQuery.isError ? linksQuery.error : attachmentsQuery.error;
+    return errorSection(errorMessage(error, "Không tải được danh sách tệp hồ sơ."));
+  }
+  const links = linksQuery.data ?? [];
+  const attachments = attachmentsQuery.data ?? [];
   const itemIds = new Set(items.map((item) => item.id));
-  const links = linkData ?? [];
-  const attachments = attachmentData ?? [];
   const orphan = (requirementId?: string | null) => !(requirementId && itemIds.has(requirementId));
   const orphanLinks = links.filter((link) => orphan(link.requirementId));
   const orphanAttachments = attachments.filter((attachment) => orphan(attachment.requirementId));

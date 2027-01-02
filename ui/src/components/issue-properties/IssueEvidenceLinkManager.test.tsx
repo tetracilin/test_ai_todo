@@ -263,29 +263,21 @@ describe("IssueEvidenceLinkManager", () => {
     expect(container.querySelector('a[aria-label="Download photo.jpg"]')).not.toBeNull();
     flushSync(() => root.unmount());
   });
-
   it("refuses a link address that is not http or https", async () => {
     const root = renderManager(container);
     await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
     api.linkEvidence.mockClear();
-    clickByText(container, "Link evidence");
-    clickByText(container, "Liên kết");
+    clickByText(container, "Link evidence"); clickByText(container, "Liên kết");
     const urlInput = container.querySelector("#evidence-link-url") as HTMLInputElement;
     expect(urlInput).not.toBeNull();
     typeInto(urlInput, "ftp://example.com/file");
     clickByText(container, "Link evidence");
-    await waitForAssertion(() =>
-      expect(container.textContent).toContain("Địa chỉ phải bắt đầu bằng http:// hoặc https://"),
-    );
+    await waitForAssertion(() => expect(container.textContent).toContain("Địa chỉ phải bắt đầu bằng http:// hoặc https://"));
     expect(api.linkEvidence).not.toHaveBeenCalled();
     flushSync(() => root.unmount());
   });
-
   it("refetches the evidence checklist counts after an assigned link is removed", async () => {
-    requirementApi.list.mockResolvedValue({
-      items: [{ id: "req-photo", key: "photo", label: "Ảnh thi công", minCount: 1, required: true, phase: "before_done", filledCount: 1, missing: false }],
-      complete: true,
-    });
+    requirementApi.list.mockResolvedValue({ items: [{ id: "req-photo", key: "photo", label: "Ảnh thi công", minCount: 1, required: true, phase: "before_done", filledCount: 1, missing: false }], complete: true });
     const root = renderManager(container, <IssueEvidenceChecklist issueId="issue-1" />);
     await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thi công"));
     requirementApi.list.mockClear();
@@ -294,7 +286,6 @@ describe("IssueEvidenceLinkManager", () => {
     await waitForAssertion(() => expect(requirementApi.list).toHaveBeenCalled());
     flushSync(() => root.unmount());
   });
-
   it("refuses a web address longer than 1024 characters instead of truncating the link identity", async () => {
     const root = renderManager(container);
     await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
@@ -306,23 +297,13 @@ describe("IssueEvidenceLinkManager", () => {
     expect(api.linkEvidence).not.toHaveBeenCalled();
     flushSync(() => root.unmount());
   });
-
   it("files an http address through the fourth choice as a web link", async () => {
     const root = renderManager(container);
     await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    clickByText(container, "Link evidence"); clickByText(container, "Liên kết");
+    typeInto(container.querySelector("#evidence-link-url") as HTMLInputElement, "https://example.com/design/123");
     clickByText(container, "Link evidence");
-    clickByText(container, "Liên kết");
-    const urlInput = container.querySelector("#evidence-link-url") as HTMLInputElement;
-    typeInto(urlInput, "https://example.com/design/123");
-    clickByText(container, "Link evidence");
-    await waitForAssertion(() =>
-      expect(api.linkEvidence).toHaveBeenCalledWith("issue-1", {
-        providerKey: "web",
-        objectType: "link",
-        externalId: "https://example.com/design/123",
-        url: "https://example.com/design/123",
-      }),
-    );
+    await waitForAssertion(() => expect(api.linkEvidence).toHaveBeenCalledWith("issue-1", { providerKey: "web", objectType: "link", externalId: "https://example.com/design/123", url: "https://example.com/design/123" }));
     flushSync(() => root.unmount());
   });
 });
