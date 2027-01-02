@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DocumentPanelEditor } from "./DocumentPanelEditor";
+import { DocumentPanelEditor, DocumentPanelNewDocument } from "./DocumentPanelEditor";
 
 const api = vi.hoisted(() => ({
   listDocuments: vi.fn(),
@@ -13,8 +13,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../api/issues", () => ({ issuesApi: api }));
 vi.mock("./MarkdownEditor", () => ({
-  MarkdownEditor: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
-    <textarea data-testid="md" value={value} onChange={(e) => onChange(e.target.value)} />
+  MarkdownEditor: ({ value, onChange, readOnly }: { value: string; onChange: (v: string) => void; readOnly?: boolean }) => (
+    <textarea data-testid="md" value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
   ),
 }));
 
@@ -25,16 +25,23 @@ const artifact = { id: "document:d1", title: "plan", issue: { id: "i1", identifi
 const doc = { id: "d1", key: "plan", title: null, format: "markdown", body: "old", latestRevisionId: "r1" };
 
 let client: QueryClient;
+const roots: Array<{ unmount: () => void }> = [];
+
+function render(element: ReactNode) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  root.render(element);
+  roots.push(root);
+}
 
 async function setup(onDirtyChange = vi.fn()) {
   api.listDocuments.mockResolvedValue([doc]);
   api.getDocument.mockResolvedValue(doc);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client = queryClient;
-  const container = document.createElement("div");
-  document.body.appendChild(container);
   await act(async () => {
-    createRoot(container).render(
+    render(
       <QueryClientProvider client={queryClient}>
         <DocumentPanelEditor artifact={artifact} onDirtyChange={onDirtyChange} />
       </QueryClientProvider>,
@@ -61,6 +68,7 @@ async function type(value: string) {
 const saveButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Save") as HTMLButtonElement;
 
 afterEach(() => {
+  act(() => roots.splice(0).forEach((root) => root.unmount()));
   document.body.innerHTML = "";
   Object.values(api).forEach((fn) => fn.mockReset());
 });
@@ -109,5 +117,104 @@ describe("DocumentPanelEditor", () => {
     await act(async () => finish({ ...doc, body: "new", latestRevisionId: "r2" }));
     expect((document.querySelector('[data-testid="md"]') as HTMLTextAreaElement).value).toBe("newer");
     expect(onDirty).toHaveBeenLastCalledWith("document:d1", true);
+  });
+});
+
+describe("DocumentPanelNewDocument", () => {
+  const createButton = (label = "Create document") =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement;
+  const keyInput = () => document.querySelector('input[placeholder="Document key"]') as HTMLInputElement;
+  const titleInput = () => document.querySelector('input[placeholder="Optional title"]') as HTMLInputElement;
+  const md = () => document.querySelector('[data-testid="md"]') as HTMLTextAreaElement;
+  const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+
+  async function setInput(el: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  async function setupNew() {
+    const onDirtyChange = vi.fn();
+    const onCancel = vi.fn();
+    const onCreated = vi.fn();
+    await act(async () => {
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <DocumentPanelNewDocument tabId="new-document:1" issueId="i1" onDirtyChange={onDirtyChange} onCancel={onCancel} onCreated={onCreated} />
+        </QueryClientProvider>,
+      );
+    });
+    return { onCancel, onCreated };
+  }
+
+  async function fillDraft() {
+    await setInput(keyInput(), "notes");
+    await setInput(titleInput(), "Notes");
+    await type("first line");
+  }
+
+  it("locks the key, title and body while create runs, and Cancel cannot drop the draft", async () => {
+    const { onCancel } = await setupNew();
+    await fillDraft();
+    let finish: (value: unknown) => void = () => {};
+    api.upsertDocument.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await act(async () => createButton().click());
+    await wait();
+
+    expect(keyInput().disabled).toBe(true);
+    expect(titleInput().disabled).toBe(true);
+    expect(md().readOnly).toBe(true);
+    expect(createButton("Saving...").disabled).toBe(true);
+    expect(createButton("Cancel").disabled).toBe(true);
+    await act(async () => createButton("Cancel").click());
+    expect(onCancel).not.toHaveBeenCalled();
+
+    await setInput(keyInput(), "changed");
+    await setInput(titleInput(), "changed");
+    await type("changed");
+    expect(keyInput().value).toBe("notes");
+    expect(titleInput().value).toBe("Notes");
+    expect(md().value).toBe("first line");
+
+    await act(async () => finish({ id: "d9", key: "notes", title: "Notes" }));
+  });
+  it("shows the error and makes the fields editable again with the same text when create fails", async () => {
+    await setupNew();
+    await fillDraft();
+    let fail: (reason: unknown) => void = () => {};
+    api.upsertDocument.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await act(async () => createButton().click());
+    await wait();
+    await act(async () => fail(new Error("Document already exists")));
+    await wait();
+
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Document already exists");
+    expect(keyInput().disabled).toBe(false);
+    expect(titleInput().disabled).toBe(false);
+    expect(md().readOnly).toBe(false);
+    expect(createButton("Cancel").disabled).toBe(false);
+    expect(keyInput().value).toBe("notes");
+    expect(titleInput().value).toBe("Notes");
+    expect(md().value).toBe("first line");
+  });
+
+  it("sends exactly the typed text and reports the saved document on success", async () => {
+    const { onCreated } = await setupNew();
+    await fillDraft();
+    const saved = { id: "d9", key: "notes", title: "Notes", format: "markdown", body: "first line", latestRevisionId: "r1" };
+    api.upsertDocument.mockResolvedValue(saved);
+    await act(async () => createButton().click());
+    await wait();
+
+    expect(api.upsertDocument).toHaveBeenCalledWith("i1", "notes", {
+      title: "Notes",
+      format: "markdown",
+      body: "first line",
+      baseRevisionId: null,
+    });
+    expect(onCreated).toHaveBeenCalledWith(saved);
   });
 });

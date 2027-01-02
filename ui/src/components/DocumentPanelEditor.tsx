@@ -147,12 +147,13 @@ export function DocumentPanelNewDocument({ tabId, issueId, subject, mentions, im
   useEffect(() => { onDirtyChange(tabId, dirty); }, [tabId, dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(tabId, false), [tabId, onDirtyChange]);
 
+  // The typed text is snapshotted when create starts, so what is sent is exactly what was on screen.
   const save = useMutation({
-    mutationFn: async () => {
-      const normalizedKey = key.trim().toLowerCase();
-      if (!normalizedKey || !body.trim()) throw new Error("Document key and body are required");
+    mutationFn: async (input: { key: string; title: string; body: string }) => {
+      const normalizedKey = input.key.trim().toLowerCase();
+      if (!normalizedKey || !input.body.trim()) throw new Error("Document key and body are required");
       if (!NEW_DOCUMENT_KEY_PATTERN.test(normalizedKey)) throw new Error("Document key must start with a letter or number and use only lowercase letters, numbers, -, or _.");
-      const data = { title: isPlan ? null : title.trim() || null, format: "markdown" as const, body, baseRevisionId: null };
+      const data = { title: normalizedKey === "plan" ? null : input.title.trim() || null, format: "markdown" as const, body: input.body, baseRevisionId: null };
       return api.upsertDocument(normalizedKey, data);
     },
     onSuccess: (saved) => {
@@ -162,17 +163,22 @@ export function DocumentPanelNewDocument({ tabId, issueId, subject, mentions, im
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Could not save the document."),
   });
+  const saving = save.isPending;
+  function startCreate() {
+    if (saving) return;
+    save.mutate({ key, title, body });
+  }
 
   return (
     <div className="flex flex-col gap-2">
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
-      <Input autoFocus value={key} onChange={(event) => setKey(event.target.value.toLowerCase())} placeholder="Document key" />
+      <Input autoFocus disabled={saving} value={key} onChange={(event) => { if (!saving) setKey(event.target.value.toLowerCase()); }} placeholder="Document key" />
       {keyError ? <p className="text-xs text-destructive">{keyError}</p> : null}
-      {!isPlan ? <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional title" /> : null}
-      <MarkdownEditor value={body} onChange={setBody} placeholder="Markdown body" bordered={false} className="bg-transparent" contentClassName="min-h-(--sz-220px) text-sm leading-7" mentions={mentions} imageUploadHandler={imageUploadHandler} onSubmit={() => { if (!save.isPending) save.mutate(); }} />
+      {!isPlan ? <Input disabled={saving} value={title} onChange={(event) => { if (!saving) setTitle(event.target.value); }} placeholder="Optional title" /> : null}
+      <MarkdownEditor value={body} readOnly={saving} onChange={(value) => { if (!saving) setBody(value); }} placeholder="Markdown body" bordered={false} className="bg-transparent" contentClassName="min-h-(--sz-220px) text-sm leading-7" mentions={mentions} imageUploadHandler={imageUploadHandler} onSubmit={startCreate} />
       <div className="flex items-center justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving..." : "Create document"}</Button>
+        <Button variant="outline" size="sm" disabled={saving} onClick={() => { if (!saving) onCancel(); }}>Cancel</Button>
+        <Button size="sm" disabled={saving} onClick={startCreate}>{saving ? "Saving..." : "Create document"}</Button>
       </div>
     </div>
   );
