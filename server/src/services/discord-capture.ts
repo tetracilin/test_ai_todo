@@ -246,7 +246,7 @@ function failureReason(error: unknown): string {
   return cause instanceof Error ? cause.message : "unknown error";
 }
 
-function triageOriginId(userId: string): string {
+export function triageOriginId(userId: string): string {
   return `discord-capture-triage:${userId}`;
 }
 

@@ -25,6 +25,7 @@ import {
 } from "../attachment-types.js";
 import { badRequest, forbidden, HttpError } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
+import { discordBriefService, issueUrl } from "../services/discord-brief.js";
 import { captureIssueList, captureIssueTitle, discordCaptureService, type MediaFetch, type PickResult } from "../services/discord-capture.js";
 import { discordDmInbox } from "../services/discord-dm-inbox.js";
 import { confidentialTermsFilter } from "../services/confidential-terms.js";
@@ -199,10 +200,6 @@ function asHttp(code: string, status: number) {
   if (status === 403) return forbidden(code, { code });
   return new HttpError(status, code, { code });
 }
-function issueUrl(issue: { id: string; identifier: string | null }) {
-  const base = process.env.PAPERCLIP_DASHBOARD_URL?.replace(/\/$/, "") ?? "";
-  return `${base}/issues/${encodeURIComponent(issue.identifier ?? issue.id)}`;
-}
 
 export interface DiscordIntegrationRouteOptions {
   externalStorage?: StorageProvider | null;
@@ -215,6 +212,7 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
   const issueSvc = issueService(db);
   const dmInbox = discordDmInbox(db);
   const intakeSvc = discordIntakeService(db);
+  const briefSvc = discordBriefService(db);
   // F-CAP-1: captured bytes go to the evidence bucket (PC-007 AC1), the same
   // store the evidence upload route uses. Without one there is nowhere to keep
   // a capture, and the engineer is told so.
@@ -661,11 +659,14 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
           settled = true; // in the transaction that moved the evidence, so a replay cannot move it twice
           reply = numberReply;
         } else {
-          // Until brief (F-BRIEF-1) ships, every recognized verb answers with the help table.
+          // WP-0 verb 2 (F-BRIEF-1): "tóm tắt" answers from the database, no model.
+          // Every other verb still answers with the help table.
           const classification = classifyWp0Inbound(text, { pendingCaptureCardId: null });
           const filingVerb = captionRole(text) === "filing_verb";
           if (classification.kind === "unknown") {
             reply = renderWp0Message("unknown_phrase", { input: text.slice(0, DM_ECHO_MAX_CHARS) });
+          } else if (classification.kind === "verb" && classification.verb === "brief") {
+            reply = await briefSvc.brief(link.companyId, link.userId);
           } else {
             reply = helpMessage;
           }
