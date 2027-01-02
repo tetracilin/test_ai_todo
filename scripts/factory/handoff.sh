@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Last check of a factory worker, before it parks its card for the GitHub factory.
 #   handoff.sh      run it in the card's worktree
-# Refuses unless the work is committed, pushed, free of conflicts with the base branch and in an open
-# pull request. Each error names a step for the worker to do before it runs this again. It does not change the board: Hermes blocks board changes from a worker's shell on
+# Refuses unless the work is committed, pushed, free of conflicts with the base branch, proven by tests
+# that really ran on this commit, and in an open pull request. Each error names a step for the worker to do before it runs this again. It does not change the board: Hermes blocks board changes from a worker's shell on
 # purpose. The worker parks the card with its kanban_schedule tool, and `factoryctl.sh sync`,
 # which runs outside the worker, takes it from there.
 set -euo pipefail
@@ -34,6 +34,11 @@ if grep -qx "$head" "$FACTORY_HOME/bounced/$card" 2>/dev/null; then
   verdict="$(gh api "repos/$GH_REPO/commits/$head/statuses?per_page=100" --jq '[.[] | select(.context == "agent-review")][0].state // "none"')"
   [ "$verdict" != "failure" ] || die "the reviewer already rejected $head; push a fix first"
 fi
+
+# The files that really changed decide, not what the card declared.
+reservations handoff "$card" || die "the shared resources of this branch are not free or not current (see the line above)"
+FACTORY_HOME="$FACTORY_HOME" FACTORY_BASE_BRANCH="$BASE_BRANCH" python3 "$(dirname "$(readlink -f "$0")")/prove_tests.py" check \
+  || die "run the tests of this change on this commit: /root/factory/kit/scripts/factory/prove_tests.py run <test files>"
 
 # With this label a FAIL returns to the worker (three rounds) instead of going to the owner.
 # Not `gh pr edit`: older gh versions fail there since GitHub removed classic projects.

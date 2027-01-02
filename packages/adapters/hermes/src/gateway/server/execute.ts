@@ -272,6 +272,17 @@ function buildHeaders(input: {
   };
 }
 
+// True when the agent was named with @ on a task that is not assigned to it. An assignee can get the
+// same wake reason, so the assignee decides; when it is unknown, the usual contract stays. A retry has
+// its own wake reason, but the server copies `source` from the first run.
+function isMentionOnlyWake(ctx: AdapterExecutionContext): boolean {
+  const issue = parseObject(ctx.context.paperclipIssue);
+  const mentioned = ctx.context.source === "comment.mention" || ctx.context.wakeReason === "issue_comment_mentioned";
+  return mentioned
+    && "assigneeAgentId" in issue
+    && issue.assigneeAgentId !== ctx.agent.id;
+}
+
 function buildInput(ctx: AdapterExecutionContext, paperclipApiUrl: string | null): string {
   // Stable session keys (issue/agent strategy) resume the same remote Hermes
   // conversation across runs; a stored session id from a prior run means that
@@ -308,7 +319,9 @@ function buildInput(ctx: AdapterExecutionContext, paperclipApiUrl: string | null
           "Execution contract:",
           "- Take concrete action in this run when the task is actionable.",
           "- Do not stop at a plan unless the issue asks for planning only.",
-          "- Leave durable progress and update the issue to a clear final disposition.",
+          isMentionOnlyWake(ctx)
+            ? "- Leave durable progress. Leave the status and the assignee of the issue as they are, unless the comment asks for a change."
+            : "- Leave durable progress and update the issue to a clear final disposition.",
           "- Use X-Paperclip-Run-Id on mutating Paperclip API requests when a Paperclip API key is available.",
           "",
         ]),
@@ -351,6 +364,7 @@ function buildRunBody(ctx: AdapterExecutionContext, sessionKey: string | null): 
         runId: ctx.runId,
         agentId: ctx.agent.id,
         issueId: issueIdFromContext(ctx),
+        mentionOnly: isMentionOnlyWake(ctx),
       })
     : null;
   return {

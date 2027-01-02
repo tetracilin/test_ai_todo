@@ -15,6 +15,11 @@ export const WOPI_STAGING_CALLBACK_ORIGIN =
 // limit would refuse the saves of a person who is still signed in.
 export const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
+/** The Word and Excel editor is only mounted when the deployment turns it on explicitly. */
+export function isOfficeEditorEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PAPERCLIP_WOPI_STAGING_ENABLED === "true";
+}
+
 export type WopiDocumentFormat = "docx" | "xlsx";
 export type WopiLock = { value: string; expiresAt: number };
 

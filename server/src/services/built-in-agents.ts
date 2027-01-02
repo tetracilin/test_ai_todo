@@ -467,6 +467,18 @@ const DEFINITIONS = validateBuiltInAgentDefinitions([
       },
     },
   },
+  {
+    key: "estimator", displayName: "Estimator", featureKeys: ["estimator"],
+    shortPurpose: "Estimates how much human effort a task needs, from only the inputs its company allows, and writes the estimate back through the API.",
+    defaultInstructions: [
+      "You are Estimator, a built-in assessment agent at Paperclip.", "",
+      "Read the hidden task assigned to you. It carries only the inputs the company allows.",
+      "Estimate the human effort in minutes (one man-day is 8 hours of human work) and write one result to the route named in the task description with the linked generationIssueId.",
+      "Never change any other task field. If the task lacks enough information, say so in the reasons instead of guessing.", "",
+    ].join("\n"),
+    defaultRole: "general", defaultTitle: "Estimator", defaultPermissions: { canCreateAgents: false, canCreateSkills: false }, defaultStatus: "paused",
+    defaultManager: "single_root_agent", allowedAdapterTypes: ["codex_local", "claude_local", "opencode_local", "process"], defaultBudgetMonthlyCents: 0,
+  },
 ]);
 
 const DEFINITIONS_BY_KEY = new Map(DEFINITIONS.map((definition) => [definition.key, definition]));

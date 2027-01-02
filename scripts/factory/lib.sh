@@ -43,6 +43,12 @@ dispatcher_running() {
   ! flock -n "$DISPATCHER_LOCK" true
 }
 
+# Shared resources (next migration number, lockfile, workflow files). See reservations.py.
+reservations() {
+  FACTORY_HOME="$FACTORY_HOME" FACTORY_HERMES_ROOT="$HERMES_ROOT" FACTORY_BOARD="$BOARD" FACTORY_GH_REPO="$GH_REPO" \
+    FACTORY_BASE_BRANCH="$BASE_BRANCH" python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/reservations.py" "$@"
+}
+
 count_status() {
   kanban stats --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["by_status"].get(sys.argv[1], 0))' "$1"
 }
@@ -81,6 +87,7 @@ refresh_base() {
   [ -d "$BASE_DIR" ] || die "base folder $BASE_DIR is missing"
   [ -z "$(git -C "$BASE_DIR" branch --show-current)" ] || die "$BASE_DIR is on a branch; it must be detached"
   [ -z "$(git -C "$BASE_DIR" status --porcelain --untracked-files=no)" ] || die "$BASE_DIR has local changes"
-  git -C "$BASE_DIR" fetch --quiet origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
+  # Said out loud: inside `refresh_base || ...` bash ignores `set -e`, and the checkout of an old copy succeeds.
+  git -C "$BASE_DIR" fetch --quiet origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" || return 1
   git -C "$BASE_DIR" checkout --quiet --detach "origin/$BASE_BRANCH"
 }

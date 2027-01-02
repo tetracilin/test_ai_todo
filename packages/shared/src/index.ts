@@ -2500,6 +2500,13 @@ export {
 export {
   manualEstimateRangeSchema,
   upsertEffortActualSchema,
+  ESTIMATOR_INPUT_KEYS,
+  DEFAULT_ESTIMATOR_MINUTES_PER_MAN_DAY,
+  DEFAULT_ESTIMATOR_ALLOWED_INPUTS,
+  estimatorSettingsSchema,
+  estimatorExperienceSchema,
+  modelEstimateResultSchema,
+  type EstimatorInputKey,
   type ManualEstimateRange,
   type UpsertEffortActual,
 } from "./validators/task-estimates.js";

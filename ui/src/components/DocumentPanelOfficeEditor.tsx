@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { CompanyArtifact } from "../api/artifacts";
+import { healthApi } from "../api/health";
 import { issuesApi } from "../api/issues";
+import { queryKeys } from "../lib/queryKeys";
 import { OfficeEditorEmbed, type OfficeEditorSession } from "./OfficeEditorEmbed";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +40,20 @@ export function UnsupportedFile({ artifact }: { artifact: CompanyArtifact }) {
   );
 }
 
+/** Note shown in place of the Word and Excel editor controls when the server has it turned off. */
+export const OFFICE_EDITOR_DISABLED_NOTE =
+  "Editing Word and Excel files in the browser is not turned on on this server.";
+
+/** Whether this server has the Word and Excel editor turned on. Undefined until health loads, so the button shows as today. */
+export function useOfficeEditorEnabled(): boolean | undefined {
+  const { data } = useQuery({
+    queryKey: queryKeys.health,
+    queryFn: () => healthApi.get(),
+    retry: false,
+  });
+  return data ? data.features?.officeEditorEnabled === true : undefined;
+}
+
 /** Versioned artifact id made from each pane file the first time it is opened, so reopening does not import it again. */
 const importedVersionedIds = new Map<string, string>();
 
@@ -53,6 +69,7 @@ export function DocumentPanelOfficeEditor({ artifact, companyId, onDirtyChange }
   const [versionName, setVersionName] = useState("");
   const [session, setSession] = useState<OfficeEditorSession | null>(null);
   const [dirty, setDirty] = useState(false);
+  const officeEditorEnabled = useOfficeEditorEnabled();
 
   const open = useMutation({
     mutationFn: async () => {
@@ -105,32 +122,38 @@ export function DocumentPanelOfficeEditor({ artifact, companyId, onDirtyChange }
   return (
     <div className="flex min-h-(--sz-560px) flex-col gap-2">
       <p className="font-medium">{artifact.title}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="Version name for OpenOffice save"
-          className="min-w-(--sz-220px) flex-1"
-          value={versionName}
-          onChange={(event) => setVersionName(event.target.value)}
-          placeholder="Required version name"
-        />
-        <Button size="sm" disabled={!versionName.trim() || open.isPending} onClick={() => open.mutate()}>
-          {open.isPending ? "Opening editor…" : session ? "Reopen editor" : "Edit with OpenOffice"}
-        </Button>
-      </div>
-      {open.error ? (
-        <p role="alert" className="text-destructive">
-          {open.error instanceof Error ? open.error.message : "Could not open the editor."}
-        </p>
-      ) : null}
-      {session ? (
-        <OfficeEditorEmbed
-          session={session}
-          artifactName={artifact.title}
-          onModifiedChange={onModifiedChange}
-          frameTestId="document-panel-office-frame"
-        />
+      {officeEditorEnabled === false ? (
+        <p className="text-sm text-muted-foreground">{OFFICE_EDITOR_DISABLED_NOTE}</p>
       ) : (
-        <p>Enter a version name and select Edit with OpenOffice to start a secure browser editor session.</p>
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              aria-label="Version name for OpenOffice save"
+              className="min-w-(--sz-220px) flex-1"
+              value={versionName}
+              onChange={(event) => setVersionName(event.target.value)}
+              placeholder="Required version name"
+            />
+            <Button size="sm" disabled={!versionName.trim() || open.isPending} onClick={() => open.mutate()}>
+              {open.isPending ? "Opening editor…" : session ? "Reopen editor" : "Edit with OpenOffice"}
+            </Button>
+          </div>
+          {open.error ? (
+            <p role="alert" className="text-destructive">
+              {open.error instanceof Error ? open.error.message : "Could not open the editor."}
+            </p>
+          ) : null}
+          {session ? (
+            <OfficeEditorEmbed
+              session={session}
+              artifactName={artifact.title}
+              onModifiedChange={onModifiedChange}
+              frameTestId="document-panel-office-frame"
+            />
+          ) : (
+            <p>Enter a version name and select Edit with OpenOffice to start a secure browser editor session.</p>
+          )}
+        </>
       )}
     </div>
   );
