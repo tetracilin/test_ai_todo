@@ -53,21 +53,21 @@ export function createSignUpCodeCheck(code: string) {
 }
 
 /**
- * All rules for a new account. The code is checked twice on purpose: before the sign-up
- * route runs, so a person without the code cannot find out which addresses have an account,
- * and when the account row is made, so no other Better Auth route can go around it. A row
+ * All rules for a new account. They are checked twice on purpose: before the sign-up route
+ * runs, so a refused person cannot find out which addresses have an account, and when the
+ * account row is made, so no other Better Auth route can go around them. With a code, a row
  * made without a request body is refused. Direct inserts by the server do not pass here.
  */
 export function buildSignUpProtection(input: { domains: readonly string[]; code: string | undefined }) {
-  const databaseHooks = buildSignUpEmailDomainHooks(input.domains);
-  if (!input.code) return { databaseHooks };
-
-  const checkCode = createSignUpCodeCheck(input.code);
-  const checkDomain = databaseHooks.user.create.before;
+  const checkDomain = buildSignUpEmailDomainHooks(input.domains).user.create.before;
+  const checkCode = input.code ? createSignUpCodeCheck(input.code) : () => undefined;
   return {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path?.startsWith("/sign-up")) checkCode(ctx.body);
+        if (!ctx.path?.startsWith("/sign-up")) return;
+        checkCode(ctx.body);
+        // Before the route too: a known address outside the domains must not get another answer.
+        if (typeof ctx.body?.email === "string") await checkDomain(ctx.body);
       }),
     },
     databaseHooks: {
