@@ -696,12 +696,12 @@ describe("POST /integrations/discord/dm/inbound capture (F-CAP-1, F-CAP-2)", () 
     expect(capture).not.toHaveBeenCalled();
   });
 
-  it("does not hold a recognized verb, or anything on a replay", async () => {
+  it("does not hold a recognized verb, and treats a replayed text like a live one", async () => {
     const verb = await dmPost(await buildApp(linkedRows())).send({ ...dm, attachments: [], content: "trợ giúp" }).expect(200);
     const replayed = await dmPost(await buildApp(linkedRows())).send({ ...dm, attachments: [], content: "tủ điện tầng 3", replay: true }).expect(200);
 
     expect(verb.body.holdReplyForCaption).toBeUndefined();
-    expect(replayed.body.holdReplyForCaption).toBeUndefined();
+    expect(replayed.body.holdReplyForCaption).toBe(true);
   });
 });
 

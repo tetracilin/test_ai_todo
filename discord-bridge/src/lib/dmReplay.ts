@@ -1,6 +1,6 @@
 import type { Message } from "discord.js";
 import type { DiscordDmDowntime, DiscordDmReplayPlan, DiscordIntegrationClient } from "./discordIntegrationClient.js";
-import { DmPairing, handleDirectMessage, pairReplayedCaptions, type DirectMessageOutcome } from "./dmHandler.js";
+import { DmPairing, pairReplayedCaptions, postReply, submitDirectMessage, type DirectMessageOutcome } from "./dmHandler.js";
 
 /** Matches the WP-0 retry promise "mình sẽ thử lại trong 5 phút" in the downtime notice. */
 export const DM_RETRY_INTERVAL_MS = 5 * 60 * 1000;
@@ -32,20 +32,6 @@ interface Outage {
   /** Engineers whose live DM could not be handed to Paperclip. */
   affected: Set<string>;
   notified: Set<string>;
-}
-
-/**
- * The order to replay in: as sent, except that a text used as the caption of a
- * photo after it comes right behind that photo. Sent first, it would get an
- * answer of its own ("not understood") before the photo could use it up.
- */
-function photosBeforeTheirCaptions(sent: readonly Message[], captions: ReadonlyMap<string, Message>): Message[] {
-  const captionIds = new Set([...captions.values()].map((caption) => caption.id));
-  return sent.flatMap((message) => {
-    const caption = captions.get(message.id);
-    if (caption) return [message, caption];
-    return captionIds.has(message.id) ? [] : [message];
-  });
 }
 
 /**
@@ -178,6 +164,7 @@ export class DmRecovery {
     let replayed = 0;
     let oldestReplayedAt: number | null = null;
     let unavailable = false;
+    let deferred = false;
     const affected = new Set(this.outage?.affected ?? []);
     for (const cursor of plan.cursors) {
       const result = await this.replayUser(cursor.discordUserId, cursor.afterMessageId);
@@ -190,6 +177,7 @@ export class DmRecovery {
       // Keep going: other engineers' replays may still succeed, and this one
       // resumes from the server's cursor on the next sweep.
       if (result.unavailable) unavailable = true;
+      if (result.deferred) deferred = true;
     }
     if (unavailable) {
       this.markOutage("paperclip_unreachable");
@@ -213,10 +201,11 @@ export class DmRecovery {
     this.outage = null;
     this.clearRetry();
     for (const discordUserId of this.failedDuringSweep) this.markOutage("paperclip_unreachable", discordUserId);
+    if (deferred) this.scheduleRetry();
   }
 
   private async replayUser(discordUserId: string, afterMessageId: string) {
-    const result = { answered: 0, oldestAt: null as number | null, unavailable: false };
+    const result = { answered: 0, oldestAt: null as number | null, unavailable: false, deferred: false };
     let channel: DmChannelLike;
     try {
       channel = await this.ctx.client.users.createDM(discordUserId);
@@ -243,23 +232,37 @@ export class DmRecovery {
       if (!complete) after = batch[batch.length - 1]!.id;
     }
     // What follows the last message is unknown, and it may be its caption: leave it to the next sweep.
-    if (!complete) sent.pop();
+    if (!complete && sent.pop()) result.deferred = true;
 
+    // The same order and the same rules as the live flow. A text before a photo
+    // goes first, because it may be a job order that creates the photo's Issue;
+    // its reply waits when the server says that it may be the caption instead.
     const isLive = (messageId: string) => this.pairing.isLive(messageId);
     const captions = pairReplayedCaptions(sent, this.ctx.pairingWindowMs, isLive);
-    for (const message of photosBeforeTheirCaptions(sent, captions)) {
+    let heldReply: { message: Message; reply: string } | null = null;
+    for (const [index, message] of sent.entries()) {
       // The live flow has this one in hand, perhaps waiting for its caption.
-      if (isLive(message.id)) continue;
       const caption = captions.get(message.id);
-      const outcome = await handleDirectMessage(this.ctx, message, { replay: true, ...(caption && !isLive(caption.id) ? { caption } : {}) });
-      if (outcome === "unavailable") {
+      const submission = isLive(message.id)
+        ? null
+        : await submitDirectMessage(this.ctx, message, { replay: true, ...(caption && !isLive(caption.id) ? { caption } : {}) });
+      if (submission?.outcome === "unavailable") {
         result.unavailable = true;
         return result;
       }
-      if (outcome === "answered") {
-        result.answered += 1;
-        result.oldestAt = Math.min(result.oldestAt ?? message.createdTimestamp, message.createdTimestamp);
+      // The photo did not take the text before it along after all.
+      if (heldReply && submission?.outcome !== "answered") await postReply(heldReply.message, heldReply.reply);
+      heldReply = null;
+      if (submission?.outcome !== "answered") continue;
+
+      const next = sent[index + 1];
+      if (submission.holdReplyForCaption && next && captions.get(next.id) === message) {
+        heldReply = { message, reply: submission.reply };
+      } else if (await postReply(message, submission.reply) !== "answered") {
+        continue;
       }
+      result.answered += 1;
+      result.oldestAt = Math.min(result.oldestAt ?? message.createdTimestamp, message.createdTimestamp);
     }
     return result;
   }

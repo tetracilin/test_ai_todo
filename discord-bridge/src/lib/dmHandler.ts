@@ -39,7 +39,7 @@ function isTextOnly(message: Message): boolean {
  * linked, which attachments pass, what to say, whether this message id was
  * already answered); the bridge forwards metadata and posts the reply.
  */
-async function submitDirectMessage(
+export async function submitDirectMessage(
   ctx: DirectMessageContext,
   message: Message,
   opts: { replay?: boolean; caption?: Message },
@@ -86,7 +86,7 @@ async function submitDirectMessage(
   return { outcome: "answered", reply: result.reply, holdReplyForCaption: result.holdReplyForCaption === true, captionUsed: result.captionUsed !== false };
 }
 
-async function postReply(message: Message, reply: string): Promise<DirectMessageOutcome> {
+export async function postReply(message: Message, reply: string): Promise<DirectMessageOutcome> {
   try {
     // The reply echoes engineer text (filenames, unknown phrases); never let it ping anyone.
     await message.reply({ content: reply, allowedMentions: { parse: [], repliedUser: false } });

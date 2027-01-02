@@ -228,18 +228,49 @@ describe("DmRecovery (F-DM-3)", () => {
     expect(paperclip.sendDirectMessage.mock.calls[0]![0]).toMatchObject({ messageId: "101", replay: true, caption: { messageId: "102" } });
   });
 
-  it("gives a replayed photo the caption sent before it, without answering that text first", async () => {
+  const mayBeCaption = { linked: true as const, companyId: "c1", duplicate: false as const, reply: "not understood", attachments: [], holdReplyForCaption: true };
+
+  it("gives a replayed photo the caption sent before it, and never answers that text", async () => {
     const { world, recovery, dm, paperclip } = fakeWorld();
-    dm("101", "u1", T0);
-    asPhoto(dm("102", "u1", T0 + 5_000));
-    dm("103", "u1", T0 + 60_000);
+    const text = dm("101", "u1", T0);
+    const image = asPhoto(dm("102", "u1", T0 + 5_000));
+    world.advance(10 * 60_000);
+    paperclip.sendDirectMessage.mockResolvedValueOnce(mayBeCaption);
+
+    await recovery.sweep("bridge_restarted");
+
+    expect((paperclip.sendDirectMessage.mock.calls as any[])[1]![0]).toMatchObject({ messageId: "102", caption: { messageId: "101" } });
+    expect(text.reply).not.toHaveBeenCalled();
+    expect(image.reply).toHaveBeenCalledTimes(1);
+    expect(world.sent).toEqual([{ to: "u1", content: "BACK 2" }]);
+  });
+
+  it("replays a job order before the photo that follows it, and answers both", async () => {
+    const { world, recovery, dm, paperclip } = fakeWorld();
+    const order = dm("101", "u1", T0);
+    const image = asPhoto(dm("102", "u1", T0 + 5_000));
     world.advance(10 * 60_000);
 
     await recovery.sweep("bridge_restarted");
 
-    const requests = paperclip.sendDirectMessage.mock.calls as any[];
-    expect(requests.map(([request]) => request.messageId)).toEqual(["102", "101", "103"]);
-    expect(requests[0]![0]).toMatchObject({ caption: { messageId: "101" } });
+    expect((paperclip.sendDirectMessage.mock.calls as any[]).map(([request]) => request.messageId)).toEqual(["101", "102"]);
+    expect(order.reply).toHaveBeenCalledWith(expect.objectContaining({ content: "answer 101" }));
+    expect(image.reply).toHaveBeenCalledWith(expect.objectContaining({ content: "answer 102" }));
+  });
+
+  it("answers a text whose photo was already handled, and one with no photo after it", async () => {
+    const { world, recovery, dm, paperclip } = fakeWorld();
+    const before = dm("101", "u1", T0);
+    world.answered.add(asPhoto(dm("102", "u1", T0 + 5_000)).id);
+    const alone = dm("103", "u1", T0 + 60_000);
+    world.advance(10 * 60_000);
+    paperclip.sendDirectMessage.mockImplementation(async (request: { messageId: string }) =>
+      (world.answered.has(request.messageId) ? { linked: true, companyId: "c1", duplicate: true } : mayBeCaption) as never);
+
+    await recovery.sweep("bridge_restarted");
+
+    expect(before.reply).toHaveBeenCalledTimes(1);
+    expect(alone.reply).toHaveBeenCalledTimes(1);
   });
 
   it("pairs a photo and a caption that sit on two history pages", async () => {
@@ -255,7 +286,7 @@ describe("DmRecovery (F-DM-3)", () => {
     expect(request).toMatchObject({ caption: { messageId: "201" } });
   });
 
-  it("leaves a photo for the next sweep when the page after it could not be read", async () => {
+  it("leaves a photo for a retry when the page after it could not be read", async () => {
     const { recovery, dm, paperclip, client } = fakeWorld();
     const history = Array.from({ length: 100 }, (_, index) => dm(String(101 + index)));
     asPhoto(history[99]);
@@ -269,6 +300,12 @@ describe("DmRecovery (F-DM-3)", () => {
     const ids = (paperclip.sendDirectMessage.mock.calls as any[]).map(([request]) => request.messageId);
     expect(ids).toHaveLength(99);
     expect(ids).not.toContain("200");
+
+    await vi.advanceTimersByTimeAsync(DM_RETRY_INTERVAL_MS);
+    expect(history[99].reply).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(DM_RETRY_INTERVAL_MS * 3);
+    expect(paperclip.getDmReplayPlan).toHaveBeenCalledTimes(2);
+    recovery.stop();
   });
 
   it("does not take a text the live flow is holding as the caption of an older photo", async () => {

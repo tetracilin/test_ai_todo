@@ -615,7 +615,7 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
         // Text first, photo second: unrecognized text may be the caption of a
         // photo that is seconds away, and a filing verb announces one. The bridge
         // holds this reply for its pairing window and drops it if the photo arrives.
-        holdReplyForCaption = Boolean(captureSvc) && input.attachments.length === 0 && !input.replay
+        holdReplyForCaption = Boolean(captureSvc) && input.attachments.length === 0
           && (filingVerb || classification.kind === "unknown");
       }
       if (!settled && !await settle()) return res.json({ linked: true, companyId: link.companyId, duplicate: true });
