@@ -208,6 +208,7 @@ export const queryKeys = {
     attachments: (issueId: string) => ["issues", "attachments", issueId] as const,
     attachmentPreview: (attachmentId: string) => ["issues", "attachment-preview", attachmentId] as const,
     evidenceLinks: (issueId: string) => ["issues", "evidence-links", issueId] as const,
+    evidenceRequirements: (issueId: string) => ["issues", "evidence-requirements", issueId] as const,
     taskEstimates: (issueId: string) => ["issues", "task-estimates", issueId] as const,
     artifacts: (companyId: string, issueId: string) => ["issues", "artifacts", companyId, issueId] as const,
     artifactStorageSources: (companyId: string) => ["issues", "artifact-storage-sources", companyId] as const,
@@ -312,6 +313,9 @@ export const queryKeys = {
       ["environments", environmentId, "custom-image-template"] as const,
     customImageSetupSession: (sessionId: string) =>
       ["environment-custom-image-setup-sessions", sessionId] as const,
+  },
+  issueTemplates: {
+    list: (companyId: string) => ["issue-templates", companyId] as const,
   },
   projects: {
     all: (companyId: string) => ["projects", companyId] as const,

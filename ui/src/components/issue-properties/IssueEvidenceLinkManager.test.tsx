@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
+import { IssueEvidenceChecklist } from "./IssueEvidenceChecklist";
 import { IssueEvidenceLinkManager } from "./IssueEvidenceLinkManager";
 
 const api = vi.hoisted(() => ({
@@ -14,6 +15,7 @@ const api = vi.hoisted(() => ({
   unlinkEvidence: vi.fn(),
   uploadEvidenceFile: vi.fn(),
 }));
+const requirementApi = vi.hoisted(() => ({ list: vi.fn(), assignLink: vi.fn(), assignAttachment: vi.fn() }));
 
 // evidence_gate_enabled defaults to FALSE on a real company, so the gate wording is
 // conditional. Both states are covered below.
@@ -21,6 +23,7 @@ const companies = vi.hoisted(() => ({ get: vi.fn() }));
 
 vi.mock("@/api/issues", () => ({ issuesApi: api }));
 vi.mock("@/api/companies", () => ({ companiesApi: companies }));
+vi.mock("@/api/issueEvidenceRequirements", () => ({ issueEvidenceRequirementsApi: requirementApi }));
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div data-slot="dialog">{children}</div> : null,
   DialogContent: ({ children, className }: { children: React.ReactNode; className?: string }) => <div data-slot="dialog-content" className={className}>{children}</div>,
@@ -80,11 +83,16 @@ function typeInto(input: HTMLInputElement, value: string) {
   });
 }
 
-function renderManager(container: HTMLDivElement) {
+function renderManager(container: HTMLDivElement, extra?: React.ReactNode) {
   const root = createRoot(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   flushSync(() => {
-    root.render(<QueryClientProvider client={queryClient}><IssueEvidenceLinkManager companyId="company-1" issueId="issue-1" /></QueryClientProvider>);
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        {extra}
+        <IssueEvidenceLinkManager companyId="company-1" issueId="issue-1" />
+      </QueryClientProvider>,
+    );
   });
   return root;
 }
@@ -99,6 +107,7 @@ describe("IssueEvidenceLinkManager", () => {
     api.listAttachments.mockResolvedValue([{ id: "attachment-1" }]);
     api.linkEvidence.mockResolvedValue(links[0]);
     api.unlinkEvidence.mockResolvedValue({ ok: true });
+    requirementApi.list.mockResolvedValue({ items: [], complete: true });
     // gate ON for the two tests that assert done-gate wording; the gate-off case overrides.
     companies.get.mockResolvedValue({ id: "company-1", evidenceGateEnabled: true });
   });
@@ -252,6 +261,49 @@ describe("IssueEvidenceLinkManager", () => {
     flushSync(() => img!.dispatchEvent(new Event("error")));
     await waitForAssertion(() => expect(container.querySelector("img")).toBeNull());
     expect(container.querySelector('a[aria-label="Download photo.jpg"]')).not.toBeNull();
+    flushSync(() => root.unmount());
+  });
+  it("refuses a link address that is not http or https", async () => {
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    api.linkEvidence.mockClear();
+    clickByText(container, "Link evidence"); clickByText(container, "Liên kết");
+    const urlInput = container.querySelector("#evidence-link-url") as HTMLInputElement;
+    expect(urlInput).not.toBeNull();
+    typeInto(urlInput, "ftp://example.com/file");
+    clickByText(container, "Link evidence");
+    await waitForAssertion(() => expect(container.textContent).toContain("Địa chỉ phải bắt đầu bằng http:// hoặc https://"));
+    expect(api.linkEvidence).not.toHaveBeenCalled();
+    flushSync(() => root.unmount());
+  });
+  it("refetches the evidence checklist counts after an assigned link is removed", async () => {
+    requirementApi.list.mockResolvedValue({ items: [{ id: "req-photo", key: "photo", label: "Ảnh thi công", minCount: 1, required: true, phase: "before_done", filledCount: 1, missing: false }], complete: true });
+    const root = renderManager(container, <IssueEvidenceChecklist companyId="company-1" issueId="issue-1" />);
+    await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thi công"));
+    requirementApi.list.mockClear();
+    const remove = [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Remove evidence commit a1b2c3d4e5f6");
+    flushSync(() => remove!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await waitForAssertion(() => expect(requirementApi.list).toHaveBeenCalled());
+    flushSync(() => root.unmount());
+  });
+  it("refuses a web address longer than 1024 characters instead of truncating the link identity", async () => {
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    api.linkEvidence.mockClear();
+    clickByText(container, "Link evidence"); clickByText(container, "Liên kết");
+    typeInto(container.querySelector("#evidence-link-url") as HTMLInputElement, `https://example.com/${"a".repeat(1005)}`);
+    clickByText(container, "Link evidence");
+    await waitForAssertion(() => expect(container.textContent).toContain("Địa chỉ dài hơn 1024 ký tự."));
+    expect(api.linkEvidence).not.toHaveBeenCalled();
+    flushSync(() => root.unmount());
+  });
+  it("files an http address through the fourth choice as a web link", async () => {
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    clickByText(container, "Link evidence"); clickByText(container, "Liên kết");
+    typeInto(container.querySelector("#evidence-link-url") as HTMLInputElement, "https://example.com/design/123");
+    clickByText(container, "Link evidence");
+    await waitForAssertion(() => expect(api.linkEvidence).toHaveBeenCalledWith("issue-1", { providerKey: "web", objectType: "link", externalId: "https://example.com/design/123", url: "https://example.com/design/123" }));
     flushSync(() => root.unmount());
   });
 });
