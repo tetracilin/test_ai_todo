@@ -180,6 +180,9 @@ export interface IssueEvidenceLinkRow {
   statusCategory: string;
   statusTone: string;
   isTerminal: boolean;
+  /** Set on list rows for a stored (minio) file; the route that streams its bytes. */
+  contentPath?: string | null;
+  contentType?: string | null;
 }
 
 /** The two filing tables the PC-001 gate sums, reported separately and together. */
@@ -353,12 +356,42 @@ export function issueEvidenceLinkService(db: Db) {
     listForIssue: async (issueId: string) => {
       const issue = await getIssue(issueId);
       if (!issue) throw notFound("Issue not found");
-      return db
-        .select(evidenceLinkColumns)
+      const hasStoredFile = sql<boolean>`${externalObjects.providerKey} = 'minio' and (${externalObjects.data} ->> 'objectKey') is not null`;
+      const rows = await db
+        .select({
+          ...evidenceLinkColumns,
+          hasStoredFile,
+          storedContentType: sql<string | null>`${externalObjects.data} ->> 'contentType'`,
+        })
         .from(issueEvidenceLinks)
         .innerJoin(externalObjects, eq(issueEvidenceLinks.externalObjectId, externalObjects.id))
         .where(eq(issueEvidenceLinks.issueId, issueId))
         .orderBy(desc(issueEvidenceLinks.createdAt));
+      return rows.map(({ hasStoredFile: stored, storedContentType, ...link }) => ({
+        ...link,
+        contentPath: stored ? `/api/issues/${link.issueId}/evidence-links/${link.id}/content` : null,
+        contentType: stored ? storedContentType : null,
+      }));
+    },
+
+    /**
+     * The stored bytes behind one link of an issue, for the content route only.
+     * `objectKey` is internal and is never serialized into any API response.
+     */
+    getStoredFile: async (issueId: string, linkId: string) => {
+      const [row] = await db
+        .select({
+          companyId: issueEvidenceLinks.companyId,
+          providerKey: externalObjects.providerKey,
+          objectKey: sql<string | null>`${externalObjects.data} ->> 'objectKey'`,
+          contentType: sql<string | null>`${externalObjects.data} ->> 'contentType'`,
+          displayTitle: externalObjects.displayTitle,
+          externalId: externalObjects.externalId,
+        })
+        .from(issueEvidenceLinks)
+        .innerJoin(externalObjects, eq(issueEvidenceLinks.externalObjectId, externalObjects.id))
+        .where(and(eq(issueEvidenceLinks.id, linkId), eq(issueEvidenceLinks.issueId, issueId)));
+      return row ?? null;
     },
 
     /**
