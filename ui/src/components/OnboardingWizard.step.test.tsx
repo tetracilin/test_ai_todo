@@ -1192,5 +1192,51 @@ describe("OnboardingWizard — which step it lands on", () => {
       expect(document.body.textContent).not.toContain("Model connected");
       expect(document.body.textContent).not.toContain("online and ready to work");
     });
+
+    it("does not show Model connected when a retest after a pass fails", async () => {
+      await openModelStep();
+      await click(buttonByText("Test now")!);
+      await settle();
+      expect(document.body.textContent).toContain("Passed");
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model connected");
+
+      await click(buttonByText("Back")!);
+      await settle();
+      mockAgentsApi.testEnvironment.mockRejectedValueOnce(new Error("Claude CLI did not answer"));
+      await click(buttonByText("Test now")!);
+      await settle();
+
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model not connected");
+      expect(document.body.textContent).toContain("Claude CLI did not answer");
+      expect(document.body.textContent).not.toContain("Model connected");
+      expect(document.body.textContent).not.toContain("online and ready to work");
+    });
+
+    it("does not mark an already hired agent as connected after a pass for changed settings", async () => {
+      await openModelStep();
+      await click(buttonByText("Test now")!);
+      await settle();
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model connected");
+
+      await click(buttonByText("Back")!);
+      await settle();
+      await click(buttonByText("Codex")!);
+      await settle();
+      await click(buttonByText("Test now")!);
+      await settle();
+      expect(document.body.textContent).toContain("Passed");
+
+      await click(buttonByText("Connect")!);
+      await settle();
+      expect(document.body.textContent).toContain("Model not checked yet");
+      expect(document.body.textContent).not.toContain("Model connected");
+      expect(document.body.textContent).not.toContain("online and ready to work");
+    });
   });
 });

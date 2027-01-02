@@ -426,6 +426,11 @@ function OnboardingWizardInner({
     string | null
   >((saved?.createdCompanyPrefix as string) ?? null);
   const [createdAgentId, setCreatedAgentId] = useState<string | null>((saved?.createdAgentId as string) ?? null);
+  // The adapter settings the existing agent was hired with. A passed test for
+  // other settings says nothing about the agent that was actually saved.
+  const [agentHiredSettingsKey, setAgentHiredSettingsKey] = useState<string | null>(
+    (saved?.agentHiredSettingsKey as string) ?? null
+  );
   const [createdCompanyGoalId, setCreatedCompanyGoalId] = useState<string | null>(
     (saved?.createdCompanyGoalId as string) ?? null
   );
@@ -563,6 +568,7 @@ function OnboardingWizardInner({
     setCreatedProjectId(null);
     setCreatedIssueRef(null);
     setCreatedAgentId(null);
+    setAgentHiredSettingsKey(null);
     setAdapterEnvResult(null);
     setAdapterEnvError(null);
     setAdapterEnvTestedKey(null);
@@ -675,7 +681,7 @@ function OnboardingWizardInner({
     const state = {
       step, companyName, companyGoal, missionPath, missionConfirmed,
       q1, q2, q3, q4, agentName, adapterType, cwd, model, command, args, url,
-      createdCompanyId, createdCompanyPrefix, createdAgentId,
+      createdCompanyId, createdCompanyPrefix, createdAgentId, agentHiredSettingsKey,
       createdCompanyGoalId, createdProjectId, createdIssueRef,
       onboardingPath, growWorkflows, growPainPoints, growAutomate,
     };
@@ -683,7 +689,7 @@ function OnboardingWizardInner({
   }, [
     effectiveOnboardingOpen, step, companyName, companyGoal, missionPath, missionConfirmed,
     q1, q2, q3, q4, agentName, adapterType, cwd, model, command, args, url,
-    createdCompanyId, createdCompanyPrefix, createdAgentId,
+    createdCompanyId, createdCompanyPrefix, createdAgentId, agentHiredSettingsKey,
     createdCompanyGoalId, createdProjectId, createdIssueRef,
     onboardingPath, growWorkflows, growPainPoints, growAutomate,
   ]);
@@ -795,8 +801,15 @@ function OnboardingWizardInner({
   }, [adapterSettingsKey]);
 
   const adapterTestMatchesSettings = adapterEnvTestedKey === adapterSettingsKey;
+  // An agent that already exists only runs the settings it was hired with; a
+  // pass recorded for other settings does not describe it.
+  const agentUsesTestedSettings =
+    createdAgentId === null || agentHiredSettingsKey === adapterSettingsKey;
   const modelTestPassed =
-    adapterTestMatchesSettings && adapterEnvResult?.status === "pass";
+    adapterTestMatchesSettings &&
+    adapterEnvError === null &&
+    agentUsesTestedSettings &&
+    adapterEnvResult?.status === "pass";
   const modelTestFailure = !adapterTestMatchesSettings
     ? null
     : adapterEnvError ??
@@ -885,6 +898,7 @@ function OnboardingWizardInner({
     setCreatedCompanyId(null);
     setCreatedCompanyPrefix(null);
     setCreatedAgentId(null);
+    setAgentHiredSettingsKey(null);
     setCreatedCompanyGoalId(null);
     setCreatedProjectId(null);
     setCreatedIssueRef(null);
@@ -1048,23 +1062,31 @@ function OnboardingWizardInner({
     }
     setAdapterEnvLoading(true);
     setAdapterEnvError(null);
+    // A new run replaces the previous outcome: a failed retest must not leave
+    // the old pass behind.
+    setAdapterEnvResult(null);
+    setAdapterEnvTestedKey(null);
     const testedKey = adapterSettingsKey;
+    const companyIdAtStart = createdCompanyId;
     try {
       const result = await agentsApi.testEnvironment(
-        createdCompanyId,
+        companyIdAtStart,
         adapterType,
         {
           adapterConfig: adapterConfigOverride ?? buildAdapterConfig()
         }
       );
+      if (!stillTheSameCompany(companyIdAtStart)) return null;
       setAdapterEnvResult(result);
       setAdapterEnvTestedKey(testedKey);
       return result;
     } catch (err) {
-      setAdapterEnvError(
-        err instanceof Error ? err.message : "Adapter environment test failed"
-      );
-      setAdapterEnvTestedKey(testedKey);
+      if (stillTheSameCompany(companyIdAtStart)) {
+        setAdapterEnvError(
+          err instanceof Error ? err.message : "Adapter environment test failed"
+        );
+        setAdapterEnvTestedKey(testedKey);
+      }
       return null;
     } finally {
       setAdapterEnvLoading(false);
@@ -1236,7 +1258,9 @@ function OnboardingWizardInner({
       }
 
       if (isLocalAdapter) {
-        const result = adapterEnvResult ?? (await runAdapterEnvironmentTest());
+        const result =
+          (adapterTestMatchesSettings ? adapterEnvResult : null) ??
+          (await runAdapterEnvironmentTest());
         if (!result) return;
       }
 
@@ -1292,6 +1316,7 @@ function OnboardingWizardInner({
 
       if (!stillTheSameCompany(createdCompanyId)) return;
       setCreatedAgentId(agent.id);
+      setAgentHiredSettingsKey(adapterSettingsKey);
       // Advance to the Review step — the lead is now online. The user drives
       // strategy + hiring from the planning chat after "Get started".
       setStep(5);
