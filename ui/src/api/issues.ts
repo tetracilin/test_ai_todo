@@ -75,6 +75,8 @@ export type IssueEvidenceLink = {
   issueId: string;
   externalObjectId: string;
   source: IssueEvidenceSource;
+  /** The evidence item this link fills, if any. */
+  requirementId?: string | null;
   createdAt: string;
   providerKey: string;
   objectType: string;
