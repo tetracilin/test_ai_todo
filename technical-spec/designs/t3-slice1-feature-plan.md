@@ -201,7 +201,8 @@ engineer, `CC:` Claude Code with review.
 > **Owner decisions 2027-01-02 (supersede the plan below where they differ).**
 > - **The pilot is field engineers taking photos, on Discord, for one week.** `PC-402` is
 >   Slice 2, not the pilot. The go/stop bands are unchanged.
-> - **Capture uses no outside model.** The model client and its settings are removed. The
+> - **Capture uses no outside model.** The model client that shipped with F-CAP-1 is to be
+>   removed; until then it stays unset on every server. The
 >   engineer picks the Issue by number: one open Issue → file there; several → the bot files on
 >   the engineer's catch-all Issue at once and replies with a numbered list of at most 9 open
 >   Issues (newest first), and the number moves the evidence; none → catch-all Issue. The list

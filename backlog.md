@@ -751,8 +751,8 @@ authority, recorded by Sale; Nhóm hỗ trợ owns Mua hàng in part 2.
 | Slice | Stories | Gate to advance |
 |---|---|---|
 | Slice 0 (infra) | kvm8 stabilise — 2 stacks, 1 Caddy, UFW, NAS backups | AUDIT-KVM8-001 D-items closed |
-| Slice 1 — pilot (field engineers, photos, Discord, 1 week) | Substrate first: PC-001, 002, 004, 007, 011 → then WP-0 (four verbs, incl. PC-010) on top → supporting PC-003, 005, 006. **PC-017 run observability runs in parallel, priority raised 2026-12-28** | `wp0_evidence_via_bot` band met in one week (≥80% pass / 50–79% iterate / <50% abort, min 15 items — measured via PC-011); usable WP-close export |
-| Slice 2 — engineering phases | Process templates with required evidence, then approvals — in the order goods receipt, fabrication and assembly, approvals, design, project template | One delivery, one assembly job and one design handover approved in the app; overrides on at most 1 in 5 Issues |
+| Slice 1 — pilot (field engineers, photos, Discord, 1 week) | Substrate first: PC-001, 002, 004, 007, 011 → then WP-0 (four verbs, incl. PC-010) on top → supporting PC-003, 005, 006. **PC-017 run observability runs in parallel, priority raised 2026-12-28** | One real job order end-to-end through the gate; `wp0_evidence_via_bot` band met in one week (≥80% pass / 50–79% iterate / <50% abort, min 15 items — measured via PC-011); usable WP-close export (made by hand for the pilot; the push to T3-wiki, F-006-2, waits) |
+| Slice 2 — engineering phases | PC-008, 009, 201..205, 301, 302, 401..406, 501, built as process templates with required evidence plus approvals, not as separate features — in the order goods receipt, fabrication and assembly, approvals, design, project template | One delivery, one assembly job and one design handover approved in the app; overrides on at most 1 in 5 Issues |
 | Slice 3 — whole org | PC-101..107, 303..305, 502 | Sale/Sourcing/Kế toán onboarded; C16 resolved before defense work enters |
 
 > **Owner decision 2027-01-02:** Slice 2 is being built on beta before the pilot result is
