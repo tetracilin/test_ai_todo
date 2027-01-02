@@ -190,6 +190,7 @@ export const WP0_MESSAGE_IDS = [
   "capture_stored",
   "capture_stored_triage",
   "confidential_refused",
+  "confidential_refused_no_path",
   "agent_downtime",
   "agent_recovered",
   "digest_empty",
@@ -352,10 +353,17 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
   // PC-004 AC3 / C16: confidential content is refused and nothing is stored.
   confidential_refused: {
     template:
-      "Nội dung này thuộc dự án bảo mật nên mình không nhận qua chat và không lưu lại gì cả. Bạn bỏ tệp vào thư mục NAS {{path}} rồi nhắn mình đường dẫn, mình chỉ ghi đường dẫn lên thẻ.",
+      "Nội dung này thuộc dự án bảo mật nên mình không nhận qua chat và không lưu lại gì cả. Bạn bỏ tệp vào thư mục NAS {{path}} rồi báo PM giúp mình nhé.",
     vars: ["path"],
     retryOwner: null,
     usage: "Confidential-content refusal. Defense in depth only; confidential projects are never onboarded.",
+  },
+  confidential_refused_no_path: {
+    template:
+      "Nội dung này thuộc dự án bảo mật nên mình không nhận qua chat và không lưu lại gì cả. Bạn hỏi PM chỗ lưu đúng rồi để ở đó nhé.",
+    vars: [],
+    retryOwner: null,
+    usage: "The same refusal on a server where PAPERCLIP_WP0_CONFIDENTIAL_NAS_PATH is not set.",
   },
   // Op AC9: downtime longer than 15 minutes sends one status message per affected engineer.
   agent_downtime: {

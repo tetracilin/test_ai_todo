@@ -36,13 +36,13 @@ export interface DiscordDirectMessageRequest {
   channelId: string;
   content: string;
   /** Metadata plus the CDN URL; the server gates type and size before it fetches any byte (F-CAP-1). */
-  attachments: Array<{ id: string; filename: string; contentType: string | null; size: number; url?: string }>;
+  attachments: Array<{ id: string; filename: string; contentType: string | null; size: number; url?: string; title?: string }>;
   /** A Discord forward's snapshot (F-004-1 job-order intake); ids are null when Discord omits the reference. */
   forwarded?: {
     messageId: string | null;
     channelId: string | null;
     content: string;
-    attachments: Array<{ id: string; filename: string; contentType: string | null; size: number }>;
+    attachments: Array<{ id: string; filename: string; contentType: string | null; size: number; title?: string }>;
   };
   /** Discord's creation time (ISO 8601); orders the replay ledger. */
   messageCreatedAt: string;

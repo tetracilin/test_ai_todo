@@ -139,6 +139,7 @@ component that is not there yet.
 | Capture pipeline (verb 1: F-CAP-1, F-CAP-2) | **Yes — needs the two settings below before it files anything** | `server/src/services/discord-capture.ts`, `server/src/services/wp0-structuring.ts`, `discord-bridge/src/lib/dmHandler.ts` (`DmPairing`) |
 | …capture needs the evidence bucket | **Operator setting** | Capture stores bytes through the external evidence store (`PAPERCLIP_STORAGE_EXTERNAL_*`, the same store `POST /companies/:companyId/issues/:issueId/evidence-links/upload` uses; it needs at least `PAPERCLIP_STORAGE_EXTERNAL_ENDPOINT` and `PAPERCLIP_STORAGE_EXTERNAL_BUCKET`). Without it the bot answers that photos are not stored on this server and keeps nothing. When you switch it on, update the photo paragraph and the appendix of [`WP0-QUICKSTART-VI.md`](WP0-QUICKSTART-VI.md): the help text changes with it. A configured store that is down answers `503`, and the bridge retries the message for 24 hours |
 | …capture needs a model provider | **Operator setting** | Server env `PAPERCLIP_WP0_LLM_BASE_URL` (an OpenAI-compatible `/v1` root) and `PAPERCLIP_WP0_LLM_MODEL`; company secret `WP0_LLM_API_KEY`. `PAPERCLIP_WP0_LLM_ALLOW_PRIVATE_NETWORK=1` only for a self-hosted model. Without them every capture is filed raw on the engineer's `Unsorted chat captures` Issue (label `triage`) and nothing is lost |
+| Confidential refusal (F-004-3) | **Yes — needs `PAPERCLIP_WP0_CONFIDENTIAL_TERMS_FILE`** | `server/src/services/confidential-terms.ts`; see §2.1 |
 | Re-brief, PM digest | **No — WP-0 verbs 2–3** | |
 | Pending-write queue + 5-minute replay for a rejected evidence write (op AC9) | **No — WP-0 pilot build** | no retry path in `server/src/services/assets.ts`; §8 depends on this |
 | Evidence provenance `source` column | **Landing — PC-011** | `issue_evidence_links.source` / `issue_attachments.source`; needed before the band can be queried at all |
@@ -147,6 +148,36 @@ component that is not there yet.
 A row whose surface is not built yet still tells you the intended response; treat its
 commands as the shape to implement against, and say so in the incident note rather than
 inventing a workaround.
+
+### 2.1 Refusing confidential content
+
+This is the second line of defence. The first is that confidential projects never use the bot.
+Set both values before the pilot, in the environment of the server, not of the bridge.
+
+| Setting | Meaning |
+| --- | --- |
+| `PAPERCLIP_WP0_CONFIDENTIAL_TERMS_FILE` | Path of a UTF-8 text file on the server. One word or phrase on each line. A line that starts with `#` is a comment |
+| `PAPERCLIP_WP0_CONFIDENTIAL_NAS_PATH` | The NAS folder that the refusal tells the engineer to use. Without it, the reply tells the engineer to ask the PM |
+
+- **Keep the list out of the repository, tickets and chat.** It names what is confidential. Mount
+  it read-only, and let only the server read it.
+- **What is compared.** The text of the message, its caption, a forwarded text, and the file names.
+  Case, Vietnamese accents and punctuation do not count, so `du an mat` also finds
+  `Dự_Án-Mật.pdf`. Only whole words count: `mat` does not find `material`. Write each spelling
+  that people use on its own line, such as `X 12` and `X12`.
+- **What is not compared.** What a photo shows, what is inside a file, and the slash command
+  `/paperclip task create`.
+- **When it matches.** Nothing is fetched or stored, and no Issue or activity entry is made. Only
+  the message id is kept, so a replay does not read it again. The log does not say what matched.
+  The message itself stays in Discord: ask the engineer to delete it there.
+- **A photo and the text next to it** are refused together when they are sent within 20 seconds of
+  each other. Of several photos sent one by one, only the one next to the text is refused. A photo
+  that was filed before the text came is not taken back: remove it by hand.
+- **The file cannot be read, is not UTF-8, or has no terms.** The bot accepts nothing. The server
+  answers `503`, logs `the chat bot accepts nothing`, and the bridge retries each message for 24
+  hours. Repair the file; no restart is needed.
+- **The first setting is missing.** The bot refuses nothing, and the server logs one warning when
+  it starts. A change of either setting needs a restart.
 
 ---
 
