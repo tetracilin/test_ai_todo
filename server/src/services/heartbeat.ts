@@ -14273,6 +14273,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           status: issueContext.status,
           priority: issueContext.priority,
           workMode: issueContext.workMode,
+          assigneeAgentId: issueContext.assigneeAgentId,
           description: issueContext.description,
           projectId: issueContext.projectId,
           projectWorkspaceId: issueContext.projectWorkspaceId,
@@ -14373,6 +14374,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         title: issueRef.title,
         description: issueRef.description,
         workMode: issueRef.workMode,
+        assigneeAgentId: issueRef.assigneeAgentId,
       };
     } else {
       delete context.paperclipIssue;

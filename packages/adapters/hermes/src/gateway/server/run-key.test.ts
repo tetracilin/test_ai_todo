@@ -16,6 +16,7 @@ const safeConfig = {
 
 async function run(input: {
   config?: Record<string, unknown>; events?: object[]; createStatus?: number; polledStatus?: string;
+  context?: Record<string, unknown>;
 } = {}) {
   const logs: string[] = [];
   const metas: unknown[] = [];
@@ -38,7 +39,7 @@ async function run(input: {
     agent: { id: "agent-1", companyId: "company-1", name: "Hermes", adapterType: "hermes_gateway", adapterConfig: {} },
     runtime: { sessionId: "old-session", sessionParams: null, sessionDisplayId: null, taskKey: null },
     config: input.config ?? safeConfig,
-    context: { issueId: "issue-1" },
+    context: { issueId: "issue-1", ...input.context },
     authToken: RUN_KEY,
     onLog: async (_stream: string, chunk: string) => void logs.push(chunk),
     onMeta: async (meta: unknown) => void metas.push(meta),
@@ -90,6 +91,46 @@ describe("run key: how it is sent", () => {
     const { body } = await run({ config: { ...safeConfig, paperclipApiUrl: "" } });
     expect(JSON.stringify(body)).not.toContain(RUN_KEY);
     expect(body.instructions).not.toContain("Paperclip API access");
+  });
+});
+
+describe("run key: who may close the task", () => {
+  const mention = (issue?: object) => ({ wakeReason: "issue_comment_mentioned", ...(issue ? { paperclipIssue: issue } : {}) });
+
+  it.each([
+    ["another agent", "agent-2"],
+    ["a person or nobody", null],
+  ])("does not tell a mentioned agent to close a task of %s", async (_name, assigneeAgentId) => {
+    const { body } = await run({ context: mention({ id: "issue-1", assigneeAgentId }) });
+    expect(body.instructions).not.toContain('"status":"done"');
+    expect(body.instructions).not.toContain('"status":"blocked"');
+    expect(body.instructions).toContain("Do not change the status or the assignee of the task unless the comment asks for it");
+    expect(body.instructions).toContain("$T/documents/result");
+    expect(body.input).not.toContain("clear final disposition");
+  });
+
+  it.each(["workspace_busy_retry", "process_lost_retry", "missing_issue_comment"])(
+    "still does not tell a mentioned agent to close the task in a retry (%s)",
+    async (wakeReason) => {
+      const context = { wakeReason, source: "comment.mention", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-2" } };
+      const { body } = await run({ context });
+      expect(body.instructions).not.toContain('"status":"done"');
+      expect(body.instructions).not.toContain('"status":"blocked"');
+      expect(body.input).not.toContain("clear final disposition");
+    },
+  );
+
+  it.each([
+    ["reviews a task of another agent", { wakeReason: "execution_review_requested", source: "issue.execution_stage", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-2" } }],
+    ["was mentioned first and is the assignee at the retry", { wakeReason: "workspace_busy_retry", source: "comment.mention", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-1" } }],
+    ["is the assignee and is mentioned", mention({ id: "issue-1", assigneeAgentId: "agent-1" })],
+    ["is mentioned and the assignee is unknown", mention()],
+    ["was given the task", { wakeReason: "issue_assigned", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-1" } }],
+  ])("tells the agent to close the task when it %s", async (_name, context) => {
+    const { body } = await run({ context });
+    expect(body.instructions).toContain('"status":"done"');
+    expect(body.instructions).not.toContain("You were mentioned in a comment");
+    expect(body.input).toContain("clear final disposition");
   });
 });
 
