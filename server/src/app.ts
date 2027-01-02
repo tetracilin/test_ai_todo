@@ -64,6 +64,7 @@ import { toolAccessRoutes } from "./routes/tool-access.js";
 import { smokeLabRoutes } from "./routes/smoke-lab.js";
 import { costRoutes } from "./routes/costs.js";
 import { evidenceRoutes } from "./routes/evidence.js";
+import { evidenceDigestRoutes } from "./routes/evidence-digest.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -553,6 +554,7 @@ export async function createApp(
     ?? null;
   api.use(costRoutes(db, { pluginWorkerManager: workerManager }));
   api.use(evidenceRoutes(db));
+  api.use(evidenceDigestRoutes(db));
   api.use(activityRoutes(db));
   api.use(dashboardRoutes(db));
   api.use(attentionRoutes(db));
