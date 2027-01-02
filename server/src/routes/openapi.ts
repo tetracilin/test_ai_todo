@@ -26,7 +26,9 @@ import {
   // Issue
   createIssueSchema,
   EVIDENCE_REQUIREMENT_PHASES,
+  applyIssueTemplateSchema,
   assignEvidenceRequirementSchema,
+  issueTemplateSchema,
   updateIssueSchema,
   stalledReviewDecisionSchema,
   createIssueLabelSchema,
@@ -6312,6 +6314,20 @@ registry.registerPath({
   },
 });
 
+const evidenceRequirementListSchema = z.object({
+  items: z.array(z.object({
+    id: z.string(),
+    key: z.string(),
+    label: z.string(),
+    minCount: z.number(),
+    required: z.boolean(),
+    phase: z.enum(EVIDENCE_REQUIREMENT_PHASES),
+    filledCount: z.number(),
+    missing: z.boolean(),
+  })),
+  complete: z.boolean(),
+});
+
 registry.registerPath({
   method: "get",
   path: "/api/issues/{id}/evidence-requirements",
@@ -6319,19 +6335,7 @@ registry.registerPath({
   summary: "List the evidence items of an issue and how far each one is filled",
   request: { params: z.object({ id: z.string() }) },
   responses: {
-    200: r.ok(z.object({
-      items: z.array(z.object({
-        id: z.string(),
-        key: z.string(),
-        label: z.string(),
-        minCount: z.number(),
-        required: z.boolean(),
-        phase: z.enum(EVIDENCE_REQUIREMENT_PHASES),
-        filledCount: z.number(),
-        missing: z.boolean(),
-      })),
-      complete: z.boolean(),
-    })),
+    200: r.ok(evidenceRequirementListSchema),
     401: r.unauthorized,
     403: r.forbidden,
     404: r.notFound,
@@ -6369,6 +6373,35 @@ registry.registerPath({
     body: jsonBody(assignEvidenceRequirementSchema),
   },
   responses: assignEvidenceRequirementResponses,
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/issue-templates",
+  tags: ["issues"],
+  summary: "List the issue templates and the evidence each one needs",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.array(issueTemplateSchema)), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/issues/{id}/apply-template",
+  tags: ["issues"],
+  summary: "Add the evidence items of a template that the issue does not have yet",
+  request: { params: z.object({ id: z.string() }), body: jsonBody(applyIssueTemplateSchema) },
+  responses: {
+    200: r.ok(evidenceRequirementListSchema.extend({
+      templateKey: z.string(),
+      templateVersion: z.number(),
+      addedKeys: z.array(z.string()),
+    })),
+    400: r.badRequest,
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+    409: r.conflict,
+  },
 });
 
 // PC-011 AC3 / WP-0 op AC9: the evidence-via-chat pilot band for a time range,

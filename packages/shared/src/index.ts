@@ -2723,3 +2723,13 @@ export {
   type IssueEvidenceRequirementList,
   type MissingEvidenceRequirement,
 } from "./evidence-requirements.js";
+
+export {
+  ISSUE_TEMPLATE_APPROVERS,
+  applyIssueTemplateSchema,
+  issueTemplateSchema,
+  type ApplyIssueTemplate,
+  type ApplyIssueTemplateResult,
+  type IssueTemplate,
+  type IssueTemplateApprover,
+} from "./issue-templates.js";
