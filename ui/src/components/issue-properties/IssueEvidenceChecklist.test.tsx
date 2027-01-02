@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/api/client";
+import { IssueEvidenceChecklist } from "./IssueEvidenceChecklist";
+
+const requirementsApi = vi.hoisted(() => ({ list: vi.fn(), assignLink: vi.fn(), assignAttachment: vi.fn() }));
+const issuesApi = vi.hoisted(() => ({ listEvidenceLinks: vi.fn(), listAttachments: vi.fn() }));
+vi.mock("@/api/issueEvidenceRequirements", () => ({ issueEvidenceRequirementsApi: requirementsApi }));
+vi.mock("@/api/issues", () => ({ issuesApi }));
+
+const req = (o: Record<string, unknown> = {}) => ({
+  id: "req-photo", key: "photo", label: "Ảnh thi công", minCount: 1, required: true,
+  phase: "before_done", filledCount: 0, missing: true, ...o,
+});
+const link = (o: Record<string, unknown> = {}) => ({
+  id: "link-1", issueId: "issue-1", requirementId: null, providerKey: "web", objectType: "link",
+  externalId: "https://example.com/design", displayTitle: "Bản vẽ thiết kế", sanitizedCanonicalUrl: null,
+  contentPath: null, contentType: null, source: "manual", createdAt: "2026-09-01T00:00:00.000Z", ...o,
+});
+const attachment = (o: Record<string, unknown> = {}) => ({
+  id: "attachment-1", requirementId: null, originalFilename: "photo.jpg", ...o,
+});
+
+async function flush() {
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function waitForAssertion(assertion: () => void, attempts = 40) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try { assertion(); return; } catch (error) { lastError = error; await flush(); }
+  }
+  throw lastError;
+}
+
+function selectFor(container: HTMLElement, label: string) {
+  const select = container.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement | null;
+  expect(select, `select ${label}`).not.toBeNull();
+  return select!;
+}
+
+function choose(container: HTMLElement, label: string, value: string) {
+  const select = selectFor(container, label);
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(select, value);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+function renderChecklist(container: HTMLDivElement) {
+  const root = createRoot(container);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  flushSync(() => root.render(
+    <QueryClientProvider client={queryClient}><IssueEvidenceChecklist issueId="issue-1" /></QueryClientProvider>,
+  ));
+  return root;
+}
+
+describe("IssueEvidenceChecklist", () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    requirementsApi.list.mockResolvedValue({ items: [], complete: true });
+    issuesApi.listEvidenceLinks.mockResolvedValue([]);
+    issuesApi.listAttachments.mockResolvedValue([]);
+    requirementsApi.assignLink.mockResolvedValue({ id: "link-1", issueId: "issue-1", requirementId: "req-photo" });
+    requirementsApi.assignAttachment.mockResolvedValue({ id: "attachment-1", issueId: "issue-1", requirementId: null });
+  });
+
+  afterEach(() => { vi.clearAllMocks(); container.remove(); });
+
+  it("shows a full item with count, status and its assigned link", async () => {
+    requirementsApi.list.mockResolvedValue({ items: [req({ minCount: 2, filledCount: 2, missing: false })], complete: true });
+    issuesApi.listEvidenceLinks.mockResolvedValue([link({ requirementId: "req-photo" })]);
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thi công"));
+    expect(container.textContent).toContain("2/2");
+    expect(container.textContent).toContain("Đủ");
+    expect(container.textContent).not.toContain("Còn thiếu");
+    expect(container.textContent).toContain("Bản vẽ thiết kế");
+    expect([...container.querySelectorAll("p")].some((p) => p.textContent === "Chưa gắn vào mục nào")).toBe(false);
+    expect(selectFor(container, "Bản vẽ thiết kế").value).toBe("req-photo");
+    flushSync(() => root.unmount());
+  });
+
+  it("shows a missing item, the remaining count and the before-start marker", async () => {
+    requirementsApi.list.mockResolvedValue({
+      items: [req({ minCount: 3, filledCount: 1, phase: "before_start" }), req({ id: "req-report", label: "Biên bản nghiệm thu", minCount: 2 })],
+      complete: false,
+    });
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thi công"));
+    expect(container.textContent).toContain("1/3");
+    expect(container.textContent).toContain("Còn thiếu 2");
+    expect(container.textContent).toContain("Biên bản nghiệm thu");
+    expect(container.textContent?.split("Cần trước khi bắt đầu").length).toBe(2);
+    flushSync(() => root.unmount());
+  });
+
+  it("shows an optional item as not required", async () => {
+    requirementsApi.list.mockResolvedValue({ items: [req({ label: "Ảnh thêm", required: false, missing: false })], complete: true });
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("Ảnh thêm"));
+    expect(container.textContent).toContain("0/1");
+    expect(container.textContent).toContain("Không bắt buộc");
+    expect(container.textContent).not.toContain("Còn thiếu");
+    expect(container.textContent).not.toContain("Đủ");
+    flushSync(() => root.unmount());
+  });
+
+  it("assigns an unassigned link to an item and reloads all three lists", async () => {
+    requirementsApi.list.mockResolvedValue({ items: [req()], complete: false });
+    issuesApi.listEvidenceLinks.mockResolvedValue([link()]);
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("Chưa gắn vào mục nào"));
+    requirementsApi.list.mockClear();
+    issuesApi.listEvidenceLinks.mockClear();
+    issuesApi.listAttachments.mockClear();
+    choose(container, "Bản vẽ thiết kế", "req-photo");
+    await waitForAssertion(() => expect(requirementsApi.assignLink).toHaveBeenCalledWith("issue-1", "link-1", "req-photo"));
+    await waitForAssertion(() => {
+      expect(requirementsApi.list).toHaveBeenCalled();
+      expect(issuesApi.listEvidenceLinks).toHaveBeenCalled();
+      expect(issuesApi.listAttachments).toHaveBeenCalled();
+    });
+    flushSync(() => root.unmount());
+  });
+
+  it("clears an assigned attachment through the attachment route", async () => {
+    requirementsApi.list.mockResolvedValue({ items: [req({ filledCount: 1, missing: false })], complete: true });
+    issuesApi.listAttachments.mockResolvedValue([attachment({ requirementId: "req-photo" })]);
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(selectFor(container, "photo.jpg").value).toBe("req-photo"));
+    choose(container, "photo.jpg", "");
+    await waitForAssertion(() => expect(requirementsApi.assignAttachment).toHaveBeenCalledWith("issue-1", "attachment-1", null));
+    flushSync(() => root.unmount());
+  });
+
+  it("shows the server message in the row and keeps the old value on a 422 answer", async () => {
+    requirementsApi.list.mockResolvedValue({ items: [req()], complete: false });
+    issuesApi.listEvidenceLinks.mockResolvedValue([link()]);
+    requirementsApi.assignLink.mockRejectedValue(new ApiError("Evidence requirement does not belong to this issue", 422, {}));
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("Bản vẽ thiết kế"));
+    choose(container, "Bản vẽ thiết kế", "req-photo");
+    await waitForAssertion(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Evidence requirement does not belong to this issue"));
+    expect(selectFor(container, "Bản vẽ thiết kế").value).toBe("");
+    flushSync(() => root.unmount());
+  });
+
+  it("shows nothing when the Issue has no requirements", async () => {
+    const root = renderChecklist(container);
+    await waitForAssertion(() => expect(requirementsApi.list).toHaveBeenCalled());
+    await flush();
+    expect(container.textContent).toBe("");
+    expect(container.querySelector("select")).toBeNull();
+    flushSync(() => root.unmount());
+  });
+});

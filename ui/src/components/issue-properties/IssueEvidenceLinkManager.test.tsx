@@ -254,4 +254,40 @@ describe("IssueEvidenceLinkManager", () => {
     expect(container.querySelector('a[aria-label="Download photo.jpg"]')).not.toBeNull();
     flushSync(() => root.unmount());
   });
+
+  it("refuses a link address that is not http or https", async () => {
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    api.linkEvidence.mockClear();
+    clickByText(container, "Link evidence");
+    clickByText(container, "Liên kết");
+    const urlInput = container.querySelector("#evidence-link-url") as HTMLInputElement;
+    expect(urlInput).not.toBeNull();
+    typeInto(urlInput, "ftp://example.com/file");
+    clickByText(container, "Link evidence");
+    await waitForAssertion(() =>
+      expect(container.textContent).toContain("Địa chỉ phải bắt đầu bằng http:// hoặc https://"),
+    );
+    expect(api.linkEvidence).not.toHaveBeenCalled();
+    flushSync(() => root.unmount());
+  });
+
+  it("files an http address through the fourth choice as a web link", async () => {
+    const root = renderManager(container);
+    await waitForAssertion(() => expect(container.textContent).toContain("commit a1b2c3d4e5f6"));
+    clickByText(container, "Link evidence");
+    clickByText(container, "Liên kết");
+    const urlInput = container.querySelector("#evidence-link-url") as HTMLInputElement;
+    typeInto(urlInput, "https://example.com/design/123");
+    clickByText(container, "Link evidence");
+    await waitForAssertion(() =>
+      expect(api.linkEvidence).toHaveBeenCalledWith("issue-1", {
+        providerKey: "web",
+        objectType: "link",
+        externalId: "https://example.com/design/123",
+        url: "https://example.com/design/123",
+      }),
+    );
+    flushSync(() => root.unmount());
+  });
 });

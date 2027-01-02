@@ -21,13 +21,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { ImageGalleryModal, type GalleryMediaItem } from "@/components/ImageGalleryModal";
 
-/** The three providers the evidence routes verify (evidence-provider-*.ts). */
-type EvidenceProviderKey = "git" | "nas" | "minio";
+/** The three providers the evidence routes verify (evidence-provider-*.ts), plus a plain web link. */
+type EvidenceProviderKey = "git" | "nas" | "minio" | "web";
 
 const PROVIDERS: Record<EvidenceProviderKey, { label: string; objectType: string; icon: LucideIcon }> = {
   git: { label: "Git commit", objectType: "commit", icon: GitCommit },
   nas: { label: "NAS path", objectType: "path", icon: HardDrive },
   minio: { label: "Uploaded file", objectType: "file", icon: Upload },
+  web: { label: "Liên kết", objectType: "link", icon: Link2 },
 };
 
 const SOURCE_LABELS: Record<IssueEvidenceSource, string> = {
@@ -78,6 +79,15 @@ function looksLikeUrl(value: string) {
   return /^https?:\/\//i.test(value.trim());
 }
 
+/** Only http and https addresses may be filed as a web link. */
+function isHttpAddress(value: string) {
+  try {
+    return /^https?:\/\//i.test(value) && new URL(value).protocol.startsWith("http");
+  } catch {
+    return false;
+  }
+}
+
 type AddEvidenceDialogProps = {
   companyId: string;
   issueId: string;
@@ -89,12 +99,14 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
   const [provider, setProvider] = useState<EvidenceProviderKey>("git");
   const [commit, setCommit] = useState("");
   const [nasPath, setNasPath] = useState("");
+  const [linkUrl, setLinkUrl] = useState("");
   const [displayTitle, setDisplayTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const reset = () => {
     setCommit("");
     setNasPath("");
+    setLinkUrl("");
     setDisplayTitle("");
     setSelectedFile(null);
   };
@@ -114,6 +126,16 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
           objectType: PROVIDERS.git.objectType,
           externalId: looksLikeUrl(value) ? commitExternalIdFromUrl(value) : value,
           ...(looksLikeUrl(value) ? { url: value } : {}),
+          ...(title ? { displayTitle: title } : {}),
+        });
+      }
+      if (provider === "web") {
+        const address = linkUrl.trim();
+        if (!isHttpAddress(address)) throw new Error("Địa chỉ phải bắt đầu bằng http:// hoặc https://");
+        return issuesApi.linkEvidence(issueId, {
+          providerKey: "web", objectType: PROVIDERS.web.objectType,
+          // The route caps externalId at 1024 characters; the typed address is the url.
+          externalId: address.slice(0, 1024), url: address,
           ...(title ? { displayTitle: title } : {}),
         });
       }
@@ -146,7 +168,9 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
   const pending = linkDescriptor.isPending || uploadEvidence.isPending;
   const submitDisabled =
     pending ||
-    (provider === "git" ? !commit.trim() : provider === "nas" ? !nasPath.trim() : !selectedFile);
+    (provider === "git" ? !commit.trim()
+      : provider === "nas" ? !nasPath.trim()
+        : provider === "web" ? !linkUrl.trim() : !selectedFile);
 
   const submit = () => {
     if (provider === "minio") uploadEvidence.mutate();
@@ -173,7 +197,7 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {(Object.keys(PROVIDERS) as EvidenceProviderKey[]).map((key) => (
                 <Button
                   key={key}
@@ -210,6 +234,12 @@ function AddEvidenceDialog({ companyId, issueId, onDone }: AddEvidenceDialogProp
                 <p className="text-(length:--text-micro) text-muted-foreground">
                   Path reference only — no file content leaves the NAS.
                 </p>
+              </div>
+            ) : provider === "web" ? (
+              <div className="space-y-2">
+                <label className="text-sm font-medium" htmlFor="evidence-link-url">Địa chỉ liên kết</label>
+                <Input id="evidence-link-url" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" />
+                <p className="text-(length:--text-micro) text-muted-foreground">Only an http:// or https:// address can be filed as a link.</p>
               </div>
             ) : (
               <div className="space-y-2">
