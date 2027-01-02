@@ -4,7 +4,7 @@ role: backlog
 status: ACTIVE
 owner: tetracilin
 siblings: [roadmap.md, design.md]
-updated: 2027-01-01
+updated: 2027-01-02
 title: T3 Backlog — master business process as user-story specs
 project: Business Optimizer / T3 PM-IDE (WP-T3-PMIDE-MVP-001)
 repo: tetracilin/test_ai_todo (hard fork of paperclipai/paperclip; work lands on main)
@@ -17,7 +17,7 @@ sources:
 artifact: https://claude.ai/code/artifact/0283a384-e748-4885-8f1f-78c0b2735e46
 metrics:
   wp0_evidence_via_bot: ">=80%"        # pass band; 50-79% iterate one more week; <50% after 1 week = abort, revisit channel decision
-  wp0_pilot_scope: "1 engineer + 1 PM, 1 week"
+  wp0_pilot_scope: "field engineers (photos), Discord, 1 week"
   pc003_onboarding_minutes: "<=30"
   pc005_teable_mirror_latency_minutes: "<=5"
   selfdev_autopr_health_review_days: "60"
@@ -70,7 +70,8 @@ Slice 1 is staged in two layers (OV-2): **the recorder substrate first** — PC-
 (evidence gate), PC-002 (dossier), PC-004 (intake), PC-007 (evidence linking), PC-011
 (evidence provenance/wedge metric) — then
 **WP-0, the four-verb chat bot, on top of that substrate**, both inside Slice 1's
-one-engineer pilot. The bot is not staged ahead of the issues it files against.
+pilot — field engineers taking photos, on Discord, for one week. The bot is not staged
+ahead of the issues it files against.
 PC-008/009 bridge platform → process in Slice 2.
 
 ### Substrate — build first [Slice 1]
@@ -674,13 +675,13 @@ recorded evidence item.
 1. Figma URL linked as external object; handoff to SW/FW additionally requires flow spec per OQ-4.
 - Evidence: UI/UX on Figma
 
-### PC-402 Dev software / firmware — [Software/Firmware] [Slice 1 · PILOT]
+### PC-402 Dev software / firmware — [Software/Firmware] [Slice 2]
 As a software engineer, I want my dev issue to auto-collect commits and require a complete brief
 before I start, so that "no flowchart, only UI" never reaches a coder again (red note).
-1. Cannot enter `in_progress` without a linked brief (flowchart / REQ spec / PUC reference).
+1. Cannot enter `in_progress` without a linked brief — a flowchart, a requirements spec or a
+   product use case (OQ-4, decided 2027-01-02).
 2. Commits on branches `PC-xxx` auto-link as evidence (provider `git`).
 3. Close requires ≥1 commit + demo + test report linked.
-4. THIS IS THE SLICE 1 PILOT ISSUE TYPE — the first engineer's real job orders run through it end-to-end.
 - Evidence: git commits, demo, test report
 
 ### PC-403 Gửi bản vẽ đi gia công — [Kỹ sư cơ khí] [Slice 2]
@@ -732,11 +733,11 @@ export, so that the performance record builds itself (AD-032).
 
 | ID | Question | Blocks | Owner |
 |---|---|---|---|
-| OQ-1 | Contract points T3 must capture for legal backup; contract types; management rigor per work level | PC-107 final AC | Giám đốc + phòng hợp đồng |
-| OQ-2 | Design dossier structure, approval authority, handover format (red note 5) | PC-205 final AC | Viet |
-| OQ-3 | Procurement "quá sơ sài": trade terms, physical receipt, storage, payment | Epic 3 finalization | Sourcing + phòng hợp đồng |
-| OQ-4 | Is a flowchart mandatory for every SW issue; UI/UX vs nguyên lý split or merge | PC-401/402 | Viet + SW lead |
-| OQ-5 | Process after FAT (SAT, delivery, installation, warranty)? Needs Epic 6 if yes | scope boundary | Viet |
+| OQ-1 | Contract points T3 must capture for legal backup; contract types; management rigor per work level *(open)* | PC-107 final AC | Giám đốc + phòng hợp đồng |
+| OQ-2 | **Decided 2027-01-02:** the Team lead assembles the design handover; the Director approves it (design dossier structure, approval authority, handover format — red note 5) | PC-205 final AC | Viet |
+| OQ-3 | **Decided 2027-01-02:** Slice 2 records only the order request and the goods receipt; trade terms, storage and payment stay out | Epic 3 finalization | Sourcing + phòng hợp đồng |
+| OQ-4 | **Decided 2027-01-02:** every software Issue needs a brief before work starts — a flowchart, a requirements spec or a product use case; screen design and logic are separate Issues | PC-401/402 | Viet + SW lead |
+| OQ-5 | Process after FAT (SAT, delivery, installation, warranty)? Needs Epic 6 if yes *(open)* | scope boundary | Viet |
 | C13 | **RE-DECIDED (owner, /autoplan gate 2026-09-02): the pilot runs Discord-only** — the Discord DM surface is the wedge delivery vehicle; WhatsApp re-scopes to a later work package taken up after the four verbs prove out. The second-channel decision (WhatsApp Business vs Zalo OA) is made post-pilot on recorded evidence: pilot-human channel usage, API capability/cost snapshots, and the 2026-10-01 Meta per-message AI-reply billing change. Prior basis (2026-09-01): Discord + WhatsApp for stability/integration support; Zalo excluded on those grounds — that exclusion is now re-examined in the post-pilot comparison rather than assumed | WP-0 channel choice | PM |
 | C14 | Evidence gate needs real transition hook; cron fallback MVP-only | PC-001 AC4 | t3-backend |
 | C16 | Confidential issues excluded from MVP; confidential projects never onboarded to chat bots (structural control, see WP-0) | defense work entering backlog | Viet |
@@ -750,9 +751,12 @@ authority, recorded by Sale; Nhóm hỗ trợ owns Mua hàng in part 2.
 | Slice | Stories | Gate to advance |
 |---|---|---|
 | Slice 0 (infra) | kvm8 stabilise — 2 stacks, 1 Caddy, UFW, NAS backups | AUDIT-KVM8-001 D-items closed |
-| Slice 1 — 1 engineer | Substrate first: PC-001, 002, 004, 007, 011 → then WP-0 (four verbs, incl. PC-010) on top → supporting PC-003, 005, 006 + PC-402 (pilot). **PC-017 run observability runs in parallel, priority raised 2026-12-28** | One real job order end-to-end through the gate; `wp0_evidence_via_bot` band met (≥80% pass, <50% after 1 week = abort/revisit channel — measured via PC-011); usable WP-close export |
-| Slice 2 — engineering phases | PC-008, 009, 201..205, 301, 302, 401, 403..406, 501 | OQ-2/3/4 decided; C14 hook landed |
+| Slice 1 — pilot (field engineers, photos, Discord, 1 week) | Substrate first: PC-001, 002, 004, 007, 011 → then WP-0 (four verbs, incl. PC-010) on top → supporting PC-003, 005, 006. **PC-017 run observability runs in parallel, priority raised 2026-12-28** | One real job order end-to-end through the gate; `wp0_evidence_via_bot` band met in one week (≥80% pass / 50–79% iterate / <50% abort, min 15 items — measured via PC-011); usable WP-close export (made by hand for the pilot; the push to T3-wiki, F-006-2, waits) |
+| Slice 2 — engineering phases | PC-008, 009, 201..205, 301, 302, 401..406, 501, built as process templates with required evidence plus approvals, not as separate features — in the order goods receipt, fabrication and assembly, approvals, design, project template | One delivery, one assembly job and one design handover approved in the app; overrides on at most 1 in 5 Issues |
 | Slice 3 — whole org | PC-101..107, 303..305, 502 | Sale/Sourcing/Kế toán onboarded; C16 resolved before defense work enters |
+
+> **Owner decision 2027-01-02:** Slice 2 is being built on beta before the pilot result is
+> known; it stays unused until then (the cost is possible rework).
 
 ## Filing status
 
