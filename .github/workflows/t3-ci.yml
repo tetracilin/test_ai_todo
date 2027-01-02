@@ -181,6 +181,8 @@ jobs:
         run: node --test ./scripts/__tests__/e2e-shard.test.mjs
       - name: Test which groups a beta push may skip
         run: node --test ./scripts/__tests__/already-tested.test.mjs
+      - name: Test the shadow test selection
+        run: node --test ./scripts/__tests__/test-impact.test.mjs
       - name: Test standalone package build concurrency
         run: node --test ./scripts/__tests__/build-standalone-concurrency.test.mjs
       - name: Test agent loop guard and state scripts
@@ -226,6 +228,26 @@ jobs:
       - name: Unit tests (discord-bridge)
         working-directory: discord-bridge
         run: npm ci && npm test
+
+  # SHADOW: prints which tests this change could affect, and decides nothing. No job needs it, a
+  # failure does not count, and it gets no extra permission. The predictions are compared with the
+  # real failures later (scripts/test-impact.mjs compare). Skipping tests is a separate decision.
+  test_impact:
+    name: test-impact
+    if: github.event_name == 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The PR merge commit and its first parent (the base branch tip).
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Predict the affected tests
+        run: node ./scripts/test-impact.mjs predict --base HEAD^1 --head HEAD
 
   unit_ui:
     name: unit-ui
