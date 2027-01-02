@@ -17,7 +17,7 @@ import {
   issues,
   projects,
 } from "@paperclipai/db";
-import { classifyWp0Inbound, renderWp0HelpMessage, renderWp0Message, resolveWp0Verb, splitWp0IntakeText } from "@paperclipai/shared";
+import { classifyWp0Inbound, renderWp0HelpMessage, renderWp0Message, resolveWp0CardReference, resolveWp0Verb, splitWp0IntakeText } from "@paperclipai/shared";
 import {
   isAllowedContentType,
   normalizeIssueAttachmentMaxBytes,
@@ -25,12 +25,11 @@ import {
 } from "../attachment-types.js";
 import { badRequest, forbidden, HttpError } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
-import { discordCaptureService, type MediaFetch } from "../services/discord-capture.js";
+import { captureIssueList, captureIssueTitle, discordCaptureService, type MediaFetch, type PickResult } from "../services/discord-capture.js";
 import { discordDmInbox } from "../services/discord-dm-inbox.js";
 import { confidentialTermsFilter } from "../services/confidential-terms.js";
 import { discordIntakeService } from "../services/discord-intake.js";
 import { issueService } from "../services/issues.js";
-import { createStructuringClient, type StructuringClientOptions } from "../services/wp0-structuring.js";
 import { createStorageService } from "../storage/service.js";
 import type { StorageProvider } from "../storage/types.js";
 import { assertCompanyAccess, assertInstanceAdmin } from "./authz.js";
@@ -150,6 +149,19 @@ function captionRole(text: string): "caption" | "filing_verb" | "own_message" {
   return FILING_VERBS.includes(verb) ? "filing_verb" : "own_message";
 }
 
+/** The answer to a number that was about a capture, or `null` when it was not about one. */
+function pickReply(result: Exclude<PickResult, { kind: "superseded" }>, text: string): string | null {
+  const name = (card: { id: string; identifier: string | null }) => card.identifier ?? card.id;
+  switch (result.kind) {
+    case "no_capture": return null;
+    case "moved": return renderWp0Message("capture_moved", { summary: result.summary, card: name(result.card), title: captureIssueTitle(result.card.title) });
+    case "already_there": return renderWp0Message("capture_already_there", { summary: result.summary, card: name(result.card) });
+    case "no_match": return renderWp0Message("capture_pick_no_match", { input: result.reference });
+    case "too_early": return renderWp0Message("capture_pick_too_early", { input: text });
+    case "not_movable": return renderWp0Message("capture_not_movable", { card: name(result.card) });
+  }
+}
+
 function createSlidingWindowRateLimiter() {
   const attempts = new Map<string, number[]>();
 
@@ -194,8 +206,8 @@ function issueUrl(issue: { id: string; identifier: string | null }) {
 
 export interface DiscordIntegrationRouteOptions {
   externalStorage?: StorageProvider | null;
-  /** Overrides for the capture pipeline's outbound calls (the model provider and the Discord CDN). */
-  capture?: { structuring?: StructuringClientOptions; fetchMedia?: MediaFetch };
+  /** Overrides for the capture pipeline's one outbound call, to the Discord CDN. */
+  capture?: { fetchMedia?: MediaFetch };
 }
 
 export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOptions = {}) {
@@ -209,7 +221,6 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
   const captureSvc = opts.externalStorage
     ? discordCaptureService(db, {
       storage: createStorageService(opts.externalStorage),
-      structuring: createStructuringClient(db, opts.capture?.structuring),
       fetchMedia: opts.capture?.fetchMedia,
     })
     : null;
@@ -504,20 +515,22 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
     if (!link) return res.json({ linked: false });
     if (!await activeContributorMembership(link.companyId, link.userId)) return res.json({ linked: false });
 
+    const sentAt = input.messageCreatedAt ? new Date(input.messageCreatedAt) : new Date();
     const claim = await dmInbox.claim({
       companyId: link.companyId,
       discordUserId: input.discordUserId,
       discordMessageId: input.messageId,
       channelId: input.channelId,
-      messageCreatedAt: input.messageCreatedAt ? new Date(input.messageCreatedAt) : new Date(),
+      messageCreatedAt: sentAt,
     });
     if (!claim.claimed) return res.json({ linked: true, companyId: link.companyId, duplicate: true });
     const { attempt } = claim;
 
     // F-CAP-1: a job order or another verb that merely follows a photo is not
-    // its caption. It is left unsettled and the bridge sends it on its own.
+    // its caption, and neither is a bare number, which picks an Issue (F-CAP-5).
+    // It is left unsettled and the bridge sends it on its own.
     const pairedText = input.caption?.content.trim() ?? "";
-    const captionUsed = input.caption ? captionRole(pairedText) !== "own_message" : undefined;
+    const captionUsed = input.caption ? captionRole(pairedText) !== "own_message" && !resolveWp0CardReference(pairedText) : undefined;
     /** Settles this message, and the caption it used up, in one step. `false`: another attempt took over. */
     const settle = async (tx?: Db, withCaption = captionUsed) => {
       if (!await dmInbox.succeed(input.messageId, { attempt, tx })) return false;
@@ -608,12 +621,13 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
         if (!captureSvc) {
           reply = renderWp0Message("media_not_stored", { item: capturable.length === 1 ? `tệp ${capturable[0]!.filename}` : `${capturable.length} tệp` });
         } else {
-          const captionText = [text, pairedText].filter((part) => part && captionRole(part) === "caption").join("\n");
+          const captionText = [text, captionUsed ? pairedText : ""].filter((part) => part && captionRole(part) === "caption").join("\n");
           const captured = await captureSvc.capture({
             companyId: link.companyId,
             userId: link.userId,
             discordUserId: input.discordUserId,
             discordMessageId: input.messageId,
+            sentAt,
             caption: captionText || null,
             attachments: capturable,
             maxBytes,
@@ -627,26 +641,41 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
           } else {
             settled = true; // together with the evidence, in the capture's own transaction
             const card = captured.card.identifier ?? captured.card.id;
-            reply = renderWp0Message(captured.kind === "filed" ? "capture_stored" : "capture_stored_triage", { card, summary: captured.summary });
+            if (captured.kind === "filed") reply = renderWp0Message("capture_confirmed", { card, summary: captured.summary });
+            else if (captured.offered.length === 0) reply = renderWp0Message("no_open_cards", { card });
+            else reply = renderWp0Message("capture_pick_issue", { card, summary: captured.summary, list: captureIssueList(captured.offered) });
           }
         }
       } else if (!text) {
         reply = helpMessage;
       } else {
-        const classification = classifyWp0Inbound(text, { pendingCaptureCardId: null });
-        // Until brief (F-BRIEF-1) and the correction turn (F-CAP-5) ship, every
-        // recognized verb answers with the help table.
-        const filingVerb = captionRole(text) === "filing_verb";
-        if (classification.kind === "unknown") {
-          reply = renderWp0Message("unknown_phrase", { input: text.slice(0, DM_ECHO_MAX_CHARS) });
+        // F-CAP-5: a bare number answers the engineer's latest capture. Without
+        // one it is a meter reading or a quantity, and is treated like any text.
+        const isNumber = resolveWp0CardReference(text) !== null;
+        const picked = captureSvc && isNumber && input.attachments.length === 0
+          ? await captureSvc.pickIssue({ companyId: link.companyId, userId: link.userId, discordMessageId: input.messageId, sentAt, text, settle })
+          : null;
+        if (picked?.kind === "superseded") return res.json({ linked: true, companyId: link.companyId, duplicate: true });
+        const numberReply = picked && pickReply(picked, text);
+        if (numberReply) {
+          settled = true; // in the transaction that moved the evidence, so a replay cannot move it twice
+          reply = numberReply;
         } else {
-          reply = helpMessage;
+          // Until brief (F-BRIEF-1) ships, every recognized verb answers with the help table.
+          const classification = classifyWp0Inbound(text, { pendingCaptureCardId: null });
+          const filingVerb = captionRole(text) === "filing_verb";
+          if (classification.kind === "unknown") {
+            reply = renderWp0Message("unknown_phrase", { input: text.slice(0, DM_ECHO_MAX_CHARS) });
+          } else {
+            reply = helpMessage;
+          }
+          // Text first, photo second: unrecognized text may be the caption of a
+          // photo that is seconds away, and a filing verb announces one. The bridge
+          // holds this reply for its pairing window and drops it if the photo arrives.
+          // A number never becomes a caption, so its reply is not held.
+          holdReplyForCaption = Boolean(captureSvc) && input.attachments.length === 0 && !isNumber
+            && (filingVerb || classification.kind === "unknown");
         }
-        // Text first, photo second: unrecognized text may be the caption of a
-        // photo that is seconds away, and a filing verb announces one. The bridge
-        // holds this reply for its pairing window and drops it if the photo arrives.
-        holdReplyForCaption = Boolean(captureSvc) && input.attachments.length === 0
-          && (filingVerb || classification.kind === "unknown");
       }
       if (!settled && !await settle()) return res.json({ linked: true, companyId: link.companyId, duplicate: true });
       res.json({
