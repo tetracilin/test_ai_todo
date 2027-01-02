@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
@@ -19,6 +19,8 @@ export type RunDatabaseBackupOptions = {
   retention: BackupRetentionPolicy;
   filenamePrefix?: string;
   connectTimeoutSeconds?: number;
+  /** Maximum time to wait for the next chunk from a table COPY stream before failing the backup. */
+  copyStallTimeoutMs?: number;
   /**
    * @deprecated Migration-journal schemas are included with the normal backup
    * scope. This option is kept for compatibility and no longer changes backup
@@ -70,6 +72,9 @@ const DEFAULT_BACKUP_WRITE_BUFFER_BYTES = 1024 * 1024;
 const BACKUP_DATA_CURSOR_ROWS = 100;
 const BACKUP_CLI_STDERR_BYTES = 64 * 1024;
 const BACKUP_BREAKPOINT_DETECT_BYTES = 64 * 1024;
+const DEFAULT_COPY_STALL_TIMEOUT_MS = 5 * 60 * 1000;
+const COPY_CONNECTION_CLOSE_TIMEOUT_SECONDS = 1;
+const COPY_CONNECTION_CLOSE_GRACE_MS = 2000;
 
 const STATEMENT_BREAKPOINT = "-- paperclip statement breakpoint 69f6f3f1-42fd-46a6-bf17-d1d85f8f3900";
 
@@ -317,12 +322,74 @@ async function waitForChildExit(child: ReturnType<typeof spawn>, label: string):
   }
 }
 
+async function waitForNextChunk(
+  iterator: AsyncIterator<unknown>,
+  stallTimeoutMs: number,
+  tableName: string,
+): Promise<IteratorResult<unknown>> {
+  const timeoutMs = Math.max(1, Math.trunc(stallTimeoutMs));
+  let timer: NodeJS.Timeout | undefined;
+  const next = iterator.next();
+  // If the timeout wins the race, a later rejection from the stalled stream must not go unhandled.
+  next.catch(() => {});
+  try {
+    return await Promise.race([
+      next,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Database backup stalled: no data from table ${tableName} for ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function copyTableDataWithStallTimeout(
+  copyStream: AsyncIterable<unknown>,
+  tableName: string,
+  stallTimeoutMs: number,
+  onChunk: (chunk: unknown) => Promise<void>,
+): Promise<void> {
+  const iterator = copyStream[Symbol.asyncIterator]();
+  while (true) {
+    const next = await waitForNextChunk(iterator, stallTimeoutMs, tableName);
+    if (next.done) return;
+    await onChunk(next.value);
+  }
+}
+
+async function closeCopyConnection(
+  sqlClient: ReturnType<typeof postgres>,
+  stallTimeoutMs: number,
+): Promise<void> {
+  const graceMs = Math.min(
+    COPY_CONNECTION_CLOSE_GRACE_MS,
+    Math.max(100, Math.trunc(stallTimeoutMs)),
+  );
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve()
+        .then(() => sqlClient.end({ timeout: COPY_CONNECTION_CLOSE_TIMEOUT_SECONDS }))
+        .catch(() => {}),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, graceMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function runPgDumpBackup(opts: {
   connectionString: string;
   backupFile: string;
   connectTimeout: number;
 }): Promise<void> {
   const pgDumpBin = process.env.PAPERCLIP_PG_DUMP_PATH || "pg_dump";
+  const partialFile = `${opts.backupFile}.pgdump-tmp`;
   const child = spawn(
     pgDumpBin,
     [
@@ -346,10 +413,23 @@ async function runPgDumpBackup(opts: {
     throw new Error("pg_dump did not expose stdout");
   }
 
-  await Promise.all([
-    pipeline(child.stdout, createGzip(), createWriteStream(opts.backupFile)),
-    waitForChildExit(child, pgDumpBin),
-  ]);
+  const output = createWriteStream(partialFile);
+  const pipePromise = pipeline(child.stdout, createGzip(), output);
+  try {
+    await Promise.all([
+      pipePromise,
+      waitForChildExit(child, pgDumpBin),
+    ]);
+  } catch (error) {
+    child.stdout.destroy();
+    output.destroy();
+    await pipePromise.catch(() => {});
+    if (existsSync(partialFile)) {
+      try { unlinkSync(partialFile); } catch { /* ignore */ }
+    }
+    throw error;
+  }
+  renameSync(partialFile, opts.backupFile);
 }
 
 async function restoreWithPsql(opts: RunDatabaseRestoreOptions, connectTimeout: number): Promise<void> {
@@ -528,6 +608,10 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
   const filenamePrefix = opts.filenamePrefix ?? "paperclip";
   const retention = opts.retention;
   const connectTimeout = Math.max(1, Math.trunc(opts.connectTimeoutSeconds ?? 5));
+  const copyStallTimeoutMs = Math.max(
+    1,
+    Math.trunc(opts.copyStallTimeoutMs ?? DEFAULT_COPY_STALL_TIMEOUT_MS),
+  );
   const backupEngine = opts.backupEngine ?? "auto";
   const canUsePgDump = !hasBackupTransforms(opts);
   const excludedTableNames = normalizeTableNameSet(opts.excludeTables);
@@ -950,11 +1034,16 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
           const copyStream = await copySql
             .unsafe(`COPY ${qualifiedTableName} (${colNames}) TO STDOUT`)
             .readable();
-          for await (const chunk of copyStream) {
-            await writer.writeRaw(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-          }
+          await copyTableDataWithStallTimeout(
+            copyStream,
+            currentTableKey,
+            copyStallTimeoutMs,
+            async (chunk) => {
+              await writer.writeRaw(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+            },
+          );
         } finally {
-          await copySql.end();
+          await closeCopyConnection(copySql, copyStallTimeoutMs);
         }
         await writer.writeRaw("\\.\n");
         emitStatementBoundary();
