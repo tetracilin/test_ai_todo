@@ -14,6 +14,7 @@ import {
   renderWp0HelpMessage,
   renderWp0Message,
   resolveWp0CardReference,
+  resolveWp0IssuePick,
   resolveWp0Verb,
   splitWp0IntakeText,
   wp0MessagePlaceholders,
@@ -172,6 +173,28 @@ describe("resolveWp0CardReference", () => {
   });
 });
 
+describe("resolveWp0IssuePick (F-CAP-5)", () => {
+  it.each([
+    ["1", 3, { kind: "position", position: 1 }],
+    [" 3. ", 3, { kind: "position", position: 3 }],
+    ["4", 3, { kind: "issue", prefix: null, number: 4 }],
+    ["0", 3, { kind: "issue", prefix: null, number: 0 }],
+    ["1", 0, { kind: "issue", prefix: null, number: 1 }],
+    ["142", 9, { kind: "issue", prefix: null, number: 142 }],
+    ["#142", 9, { kind: "issue", prefix: null, number: 142 }],
+    ["t3-142", 9, { kind: "issue", prefix: "T3", number: 142 }],
+    // `#` and a prefix always name an Issue, also when the number is short enough for the list.
+    ["#2", 3, { kind: "issue", prefix: null, number: 2 }],
+    ["T3-2", 3, { kind: "issue", prefix: "T3", number: 2 }],
+  ])("reads %j against a list of %i", (input, offered, expected) => {
+    expect(resolveWp0IssuePick(input, offered)).toEqual(expected);
+  });
+
+  it.each(["", "số 2", "2 cái", "2,5", "220V", "-3"])("does not read %j as a choice", (input) => {
+    expect(resolveWp0IssuePick(input, 9)).toBeNull();
+  });
+});
+
 const PENDING_CAPTURE = { pendingCaptureCardId: "11111111-2222-3333-4444-555555555555" } as const;
 const NOTHING_PENDING = { pendingCaptureCardId: null } as const;
 
@@ -235,7 +258,7 @@ describe("WP0_MESSAGE_TEMPLATES", () => {
   // "thẻ T3-142" and "T3-142 nhé" straight to `unknown_phrase`.
   it("asks for the card number in the one shape the resolver answers to", () => {
     const askers = WP0_MESSAGE_IDS.filter((id) => renderWp0Message(id, sampleVars(id)).includes("số thẻ"));
-    expect(askers).toEqual(["capture_unstructured_triage", "no_open_cards", "capture_confirmed"]);
+    expect(askers).toEqual(["no_open_cards", "capture_confirmed", "capture_pick_issue", "capture_moved", "capture_pick_no_match"]);
     for (const id of askers) {
       const rendered = renderWp0Message(id, sampleVars(id));
       expect(rendered, `${id} does not use the canonical correction instruction`).toContain(
@@ -410,8 +433,14 @@ describe("messages the DM route sends today", () => {
     "media_rejected",
     "media_fetch_failed",
     "media_not_stored",
-    "capture_stored",
-    "capture_stored_triage",
+    "no_open_cards",
+    "capture_confirmed",
+    "capture_pick_issue",
+    "capture_moved",
+    "capture_already_there",
+    "capture_pick_no_match",
+    "capture_pick_too_early",
+    "capture_not_movable",
     "intake_created",
     "intake_created_triage",
     "intake_duplicate",
@@ -427,12 +456,6 @@ describe("messages the DM route sends today", () => {
       for (const verb of wp0MessagePlaceholders(id).phrases) {
         expect(WP0_VERB_PHRASES[verb as Wp0VerbId].shipped, `${id} names "${verb}"`).toBe(true);
       }
-    }
-  });
-
-  it("never ask for the card-number reply that nothing acts on yet (F-CAP-5)", () => {
-    for (const id of SENT_TODAY) {
-      expect(renderWp0Message(id, sampleVars(id)), id).not.toContain(WP0_CARD_REPLY_INSTRUCTION);
     }
   });
 });

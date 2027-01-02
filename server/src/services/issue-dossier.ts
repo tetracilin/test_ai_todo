@@ -367,6 +367,17 @@ export function parseEvidenceLog(document: DossierDocument): DossierEvidenceLine
   return parseSectionEntries(document.sections["Evidence log"], parseEvidenceLine, null);
 }
 
+/**
+ * PC-007 AC6 correction line: evidence logged on this card was filed on another one. Deliberately
+ * not an `EVIDENCE_LINE_RE` match, so `parseEvidenceLog` never counts it as a filing act.
+ */
+export function formatEvidenceMovedLine(line: { at: string; ref: string; to: string }): string {
+  assertIsoUtc(line.at, "evidence correction");
+  assertNoBacktick(line.ref, "Evidence reference");
+  assertSingleLine(line.ref, "evidence reference");
+  return `- ${line.at} — Correction: \`${line.ref}\` moved to ${line.to}`;
+}
+
 export function formatScopeChangeLine(line: DossierScopeChangeLine): string {
   assertIsoUtc(line.at, "scope-change");
   const note = line.note.trim();
@@ -630,6 +641,10 @@ export function issueDossierService(db: Db) {
         actor,
         "Evidence linked",
       ),
+
+    /** PC-007 AC6: the first line stays, and this one says where the evidence went. */
+    appendEvidenceMoved: (issueId: string, line: { at: string; ref: string; to: string }, actor: DossierActor) =>
+      appendLines(issueId, "Evidence log", () => [formatEvidenceMovedLine(line)], actor, "Evidence moved"),
 
     /** PC-004 AC2: one Clarifications line per answered question, in one write. */
     appendClarificationAnswers: (issueId: string, entries: DossierClarificationLine[], actor: DossierActor) =>
