@@ -326,6 +326,14 @@ describeEmbeddedPostgres("discordCaptureService.capture (F-CAP-1)", () => {
     expect(again.kind).toBe("filed");
     expect(await links(cabinet.id)).toHaveLength(1);
     expect((await evidenceLog(cabinet.id)).split("\n").filter((line) => line.includes("IMG_2041.jpg"))).toHaveLength(1);
+
+    // New words about the same photo are kept, on a line of their own. Sending it without words adds nothing.
+    await capture.capture(photo(who, { caption: "Pha A lỏng" }));
+    await capture.capture(photo(who, { caption: null }));
+    expect(await links(cabinet.id)).toHaveLength(1);
+    const lines = (await evidenceLog(cabinet.id)).split("\n").filter((line) => line.includes("IMG_2041.jpg"));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain('"Pha A lỏng"');
   });
 
   /** A DM claimed in the real ledger, as the route does it. */

@@ -423,7 +423,8 @@ describeEmbeddedPostgres("a number reply picks the Issue of a capture (F-CAP-5)"
     const third = await who.openIssue("Khảo sát trạm bơm");
     await issueEvidenceLinkService(db).link(second.id, { externalObjectId: filed!.externalObjectId }, "manual", async () => undefined);
 
-    await who.send(second.identifier); // folds into the PM's link
+    await who.send(second.identifier); // folds into the PM's link, and brings the engineer's words
+    expect(await evidenceLines(second.id)).toEqual([`a.jpg — ${JSON.stringify(CAPTION)}`]);
     await who.send(third.identifier);
 
     expect(await who.filesOn(only.id)).toEqual([]);
@@ -462,7 +463,8 @@ describeEmbeddedPostgres("a number reply picks the Issue of a capture (F-CAP-5)"
   it("puts two numbers sent at the same moment one after the other", async () => {
     const { who, cabinet, camera, triage } = await withPhoto();
 
-    const answers = await Promise.all([who.send("1"), who.send("2")]);
+    const messageCreatedAt = new Date().toISOString();
+    const answers = await Promise.all([who.send("1", { messageCreatedAt }), who.send("2", { messageCreatedAt })]);
 
     // The second one waited, and found the files where the first one had put them.
     for (const answer of answers) expect(answer.reply).toContain("Đã chuyển 2 tệp");

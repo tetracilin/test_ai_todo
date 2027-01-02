@@ -416,6 +416,28 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     }
   }
 
+  /** The caption of a file's last evidence line on an Issue, which is where the words are kept as typed. */
+  async function filedCaption(tx: Db, issueId: string, file: { providerKey: string; externalId: string }): Promise<string | null> {
+    try {
+      const dossier = await issueDossierService(tx).get(issueId);
+      const lines = dossier ? parseEvidenceLog(dossier.document) : [];
+      return lines.filter((line) => line.providerKey === file.providerKey && line.ref === file.externalId).at(-1)?.caption ?? null;
+    } catch (error) {
+      // Someone edited the dossier into a shape that cannot be parsed.
+      if (!(error instanceof HttpError) || error.status >= 500) throw error;
+      return null;
+    }
+  }
+
+  /**
+   * One Evidence-log line for a file that is now on an Issue. A file that was
+   * already there gets one only when the engineer said something new about it.
+   */
+  async function logFile(tx: Db, userId: string, issueId: string, link: { providerKey: string; externalId: string; createdAt: Date }, added: boolean, caption: string, hasWords: boolean) {
+    if (!added && (!hasWords || await filedCaption(tx, issueId, link) === caption)) return;
+    await writeDossier(issueId, () => issueDossierService(tx).appendEvidenceLine(issueId, link, caption, { userId }));
+  }
+
   /** Links one object to an Issue as this engineer's filing act, with its activity entry. */
   async function linkFile(tx: Db, who: { companyId: string; userId: string; discordMessageId: string }, issueId: string, externalObjectId: string, publications: ActivityPublication[]) {
     return issueEvidenceLinkService(tx).link(issueId, { externalObjectId }, CAPTURE_EVIDENCE_SOURCE, async (linkTx, result) => {
@@ -462,9 +484,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       for (const item of stored) {
         const { link, created } = await linkFile(tx, input, card.id, item.externalObjectId, publications);
         evidenceLinkIds.add(link.id);
-        // A re-sent photo that is already on this Issue is the same filing act: no second line.
-        if (!created) continue;
-        await writeDossier(card.id, () => issueDossierService(tx).appendEvidenceLine(card.id, link, captureDossierCaption(item.filename, input.caption), { userId: input.userId }));
+        await logFile(tx, input.userId, card.id, link, created, captureDossierCaption(item.filename, input.caption), Boolean(input.caption));
       }
 
       const logged = await redactActivityDetails(tx, { caption: input.caption });
@@ -626,19 +646,6 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
     return { kind, card, summary: captureSummary(files.map((item) => item.name ?? item.ref), capture.captionExact ? capture.caption : null) };
   }
 
-  /** The caption of a file's last evidence line on an Issue, which is where the words are kept as typed. */
-  async function filedCaption(tx: Db, issueId: string, file: { providerKey: string; ref: string }): Promise<string | null> {
-    try {
-      const dossier = await issueDossierService(tx).get(issueId);
-      const lines = dossier ? parseEvidenceLog(dossier.document) : [];
-      return lines.filter((line) => line.providerKey === file.providerKey && line.ref === file.ref).at(-1)?.caption ?? null;
-    } catch (error) {
-      // Someone edited the dossier into a shape that cannot be parsed.
-      if (!(error instanceof HttpError) || error.status >= 500) throw error;
-      return null;
-    }
-  }
-
   /** Moves what is still on `source` to `target` and returns the link ids it has there. */
   async function moveFiles(
     tx: Db,
@@ -650,7 +657,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       id: issueEvidenceLinks.id,
       externalObjectId: issueEvidenceLinks.externalObjectId,
       providerKey: externalObjects.providerKey,
-      ref: externalObjects.externalId,
+      externalId: externalObjects.externalId,
       name: externalObjects.displayTitle,
       // The entry that `linkFile` wrote in the transaction that created the link, so the times are equal.
       own: exists(tx.select({ one: sql`1` }).from(activityLog).where(and(
@@ -677,6 +684,8 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
       const current = links.find((link) => link.id === evidenceLinkId);
       // Someone moved or removed it on Paperclip; that decision stands.
       if (!current) continue;
+      const line = (capture.captionExact ? null : await filedCaption(tx, source.id, current))
+        ?? captureDossierCaption(current.name ?? current.externalId, capture.caption);
       let arrived: { link: { id: string; providerKey: string; externalId: string; createdAt: Date }; added: boolean };
       if (current.own) {
         const result = await issueEvidenceLinkService(tx).move(source.id, evidenceLinkId, target.id, async (auditTx, move) => {
@@ -708,7 +717,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         arrived = { link: result.link, added: !result.merged };
         await writeDossier(source.id, () => issueDossierService(tx).appendEvidenceMoved(
           source.id,
-          { at: toDossierTimestamp(new Date()), ref: current.ref, to: target.identifier ?? target.id },
+          { at: toDossierTimestamp(new Date()), ref: current.externalId, to: target.identifier ?? target.id },
           { userId: input.userId },
         ));
       } else {
@@ -717,10 +726,7 @@ export function discordCaptureService(db: Db, deps: DiscordCaptureDeps) {
         arrived = { link: result.link, added: result.created };
       }
       moved.push(arrived.link.id);
-      if (!arrived.added) continue;
-      const line = (capture.captionExact ? null : await filedCaption(tx, source.id, current))
-        ?? captureDossierCaption(current.name ?? current.ref, capture.caption);
-      await writeDossier(target.id, () => issueDossierService(tx).appendEvidenceLine(target.id, arrived.link, line, { userId: input.userId }));
+      await logFile(tx, input.userId, target.id, arrived.link, arrived.added, line, Boolean(capture.caption));
     }
     return moved;
   }
