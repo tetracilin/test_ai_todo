@@ -1979,8 +1979,10 @@ registry.registerPath({
   path: "/api/agents/{id}",
   tags: ["agents"],
   summary: "Delete an agent",
+  description:
+    "Refuses with 409 and code `agent_has_history` when cost, finance or decision history references the agent; pause the agent instead of deleting it.",
   request: { params: z.object({ id: z.string() }) },
-  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
+  responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound, 409: r.conflict },
 });
 
 registry.registerPath({
