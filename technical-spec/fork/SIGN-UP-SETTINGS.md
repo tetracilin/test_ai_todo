@@ -58,6 +58,8 @@ to the moment when you switch the proof on, in UTC.
   false. No database change is necessary.
 - An account made **at or after** this time gets no session before the person enters the code from
   the email. The database keeps the time when the server made the account. No request can change it.
+- A sign-in from before the proof ends when the person proves the address. Only the browser that
+  entered the code stays signed in.
 - **Do not move the date forward later.** All accounts made before the new date would then work
   without proof. The server refuses a date in the future for the same reason.
 - The server does not start when the date is not valid, when a mail setting is missing, or when the

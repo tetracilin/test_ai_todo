@@ -9,7 +9,9 @@ export function parseEmailProofSince(raw: string | undefined, now = new Date()):
   const value = raw?.trim();
   if (!value) return undefined;
   const since = new Date(value);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(value) || Number.isNaN(since.getTime())) {
+  const isUtcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(value) && !Number.isNaN(since.getTime());
+  // JavaScript moves a day that does not exist, such as 30 February, into the next month.
+  if (!isUtcTime || !since.toISOString().startsWith(value.slice(0, -1))) {
     throw new Error("PAPERCLIP_AUTH_EMAIL_PROOF_SINCE must be a UTC time such as 2027-01-02T08:00:00Z");
   }
   if (since > now) throw new Error("PAPERCLIP_AUTH_EMAIL_PROOF_SINCE must not be in the future");

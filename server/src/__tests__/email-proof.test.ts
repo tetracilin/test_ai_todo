@@ -73,7 +73,7 @@ describe("email proof settings", () => {
     expect(parseEmailProofSince("2027-01-02T08:00:00Z", now)).toEqual(new Date("2027-01-02T08:00:00Z"));
   });
 
-  it.each(["true", "2027-01-02", "2027-13-02T08:00:00Z", "2027-01-02T08:00:00", "2027-01-02T12:00:01Z"])(
+  it.each(["true", "2027-01-02", "2027-13-02T08:00:00Z", "2026-02-30T08:00:00Z", "2026-02-29T08:00Z", "2027-01-02T08:00:00", "2027-01-02T12:00:01Z"])(
     "stops the server on %j",
     (raw) => {
       expect(() => parseEmailProofSince(raw, now)).toThrow("PAPERCLIP_AUTH_EMAIL_PROOF_SINCE");
@@ -226,8 +226,24 @@ describe("email proof", () => {
     const after = createAuth({ proof: true }, before.db);
     expect((await after.signIn()).status).toBe(403);
     expect(await session(after.auth)).toBeNull();
-    await after.verify(codeOf(await mailNumber(1)));
-    expect(await session(after.auth)).not.toBeNull();
+    expect((await after.verify(codeOf(await mailNumber(1)))).status).toBe(200);
+    // The session from before the proof stays closed; only the one of the proof is left.
+    expect(await session(after.auth)).toBeNull();
+    expect(after.db.session).toHaveLength(1);
+  });
+
+  it("ends the session of a stranger who took the address while the switch was off", async () => {
+    const before = createAuth({ proof: false });
+    const signedUp = await before.signUp("a@example.com", "password-of-stranger");
+    const cookie = signedUp.headers.getSetCookie().map((entry) => entry.split(";")[0]).join("; ");
+    expect(before.db.session).toHaveLength(1);
+
+    const { auth, db, signUp, verify } = createAuth({ proof: true }, before.db);
+    await signUp("a@example.com", "password-of-owner");
+    const code = codeOf(await mailNumber(1));
+    expect(db.session).toHaveLength(0);
+    expect((await verify(code, "a@example.com", "password-of-owner")).status).toBe(200);
+    expect(await resolveBetterAuthSessionFromHeaders(auth, new Headers({ cookie }))).toBeNull();
   });
 
   it("does not let a new account say that it is old or proved", async () => {

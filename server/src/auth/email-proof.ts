@@ -88,6 +88,7 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
       await withAddressLock(email, async () => {
         const user = (await internalAdapter.findUserByEmail(email))?.user;
         if (!user || user.id === madeNow || !needsProof(user)) return;
+        await internalAdapter.deleteUserSessions(user.id);
         await internalAdapter.updatePassword(user.id, hash);
         await internalAdapter.updateUser(user.id, { name: ctx.body.name });
       });
@@ -179,6 +180,9 @@ export function emailProofPlugin(options: { since: Date; sendMail: SendMail }) {
                 : void (await password.hash(ctx.body.password)); // Same work for an unknown address.
             if (!found || !mayProve) throw new APIError("BAD_REQUEST", { code: "INVALID_OTP", message: "Invalid OTP" });
 
+            // A session from before the proof can belong to somebody else. It would work again after the
+            // proof, so it must end first. Nobody can get a new one before the code is accepted.
+            await internalAdapter.deleteUserSessions(found.user.id);
             await otp.endpoints.verifyEmailOTP({
               context: ctx.context,
               headers: ctx.headers ?? new Headers(),
