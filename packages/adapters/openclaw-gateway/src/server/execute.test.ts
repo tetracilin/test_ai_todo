@@ -10,6 +10,8 @@ import {
 
 const wsMock = vi.hoisted(() => ({
   sentFrames: [] as Array<Record<string, unknown>>,
+  agentPayload: null as Record<string, unknown> | null,
+  agentEvent: null as Record<string, unknown> | null,
 }));
 
 vi.mock("ws", () => {
@@ -65,7 +67,13 @@ vi.mock("ws", () => {
       if (frame.method === "connect") {
         this.respond(frame, { protocol: 4 });
       } else if (frame.method === "agent") {
-        this.respond(frame, { status: "ok", runId: "run-123", result: { text: "done" } });
+        if (wsMock.agentEvent) {
+          this.emit(
+            "message",
+            Buffer.from(JSON.stringify({ type: "event", event: "agent", payload: { runId: "pc-run-1", stream: "assistant", data: wsMock.agentEvent } })),
+          );
+        }
+        this.respond(frame, wsMock.agentPayload ?? { status: "ok", runId: "run-123", result: { text: "done" } });
       }
     }
 
@@ -435,6 +443,89 @@ describe("execute", () => {
     expect(meta.prompt).not.toContain("quoted");
     expect(meta.prompt).not.toContain("secretvalue");
     expect(meta.prompt).not.toContain(escaped);
+  });
+});
+
+describe("configured secrets echoed back by the gateway", () => {
+  const password = "invented-echo-secret-value";
+  const config = { url: "ws://127.0.0.1:9999", timeoutSec: 5, disableDeviceAuth: true, password };
+  const everything = (ctx: AdapterExecutionContext, result: unknown) =>
+    JSON.stringify([
+      result,
+      (ctx.onLog as ReturnType<typeof vi.fn>).mock.calls,
+      (ctx.onMeta as ReturnType<typeof vi.fn>).mock.calls,
+    ]);
+
+  afterEach(() => {
+    wsMock.agentPayload = null;
+    wsMock.agentEvent = null;
+  });
+  const logged = (ctx: AdapterExecutionContext) =>
+    (ctx.onLog as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[1])).join("");
+
+  it("are masked in event logs and in the recorded context", async () => {
+    wsMock.agentEvent = { delta: `echo ${password}` };
+    const ctx = makeCtx(config);
+    ctx.context.note = `operator pasted ${password}`;
+    await execute(ctx);
+    expect(logged(ctx)).toContain("[openclaw-gateway:event]");
+    expect(logged(ctx)).not.toContain(password);
+    expect(JSON.stringify((ctx.onMeta as ReturnType<typeof vi.fn>).mock.calls)).not.toContain(password);
+  });
+
+  it("keeps event lines readable and leaves prose about bearer tokens alone", async () => {
+    wsMock.agentEvent = { delta: "Send Authorization: Bearer abc123" };
+    const ctx = makeCtx(config);
+    await execute(ctx);
+    const line = logged(ctx).split("\n").find((entry) => entry.includes("[openclaw-gateway:event]"))!;
+    expect(JSON.parse(line.slice(line.indexOf("data=") + 5))).toEqual({ delta: "Send Authorization: Bearer abc123" });
+  });
+
+  it("are masked before a long value is shortened for the log", async () => {
+    const long = "ZZTOPSECRET-abcdefghijklmnopqrstuvwxyz-0123456789";
+    const ctx = makeCtx({ ...config, password: long, payloadTemplate: { message: `${"x".repeat(300)} ${long}` } });
+    await execute(ctx);
+    expect(logged(ctx)).not.toContain("ZZTOPSECRET");
+  });
+
+  it("keep a fingerprint of the real token in the header log", async () => {
+    const fingerprint = async (token: string) => {
+      const ctx = makeCtx({ ...config, headers: { "x-openclaw-token": token } });
+      await execute(ctx);
+      expect(logged(ctx)).not.toContain(token);
+      return /outbound headers.*"x-openclaw-token":"[^"]*sha256=([0-9a-f]+)/.exec(logged(ctx))?.[1];
+    };
+    const first = await fingerprint("invented-token-aaaa");
+    expect(first).toBeDefined();
+    expect(await fingerprint("invented-token-bbbb")).not.toBe(first);
+  });
+
+  it("are masked when a padded header value comes back trimmed, or as an object key", async () => {
+    const value = "padded-header-secret-value";
+    wsMock.agentPayload = { status: "error", runId: "run-123", summary: `got ${value}`, [password]: 1 };
+    const ctx = makeCtx({ ...config, headers: { "x-gateway-pass": `  ${value}  ` } });
+    const result = await execute(ctx);
+    expect(everything(ctx, result)).not.toContain(value);
+    expect(everything(ctx, result)).not.toContain(password);
+  });
+
+  it("do not include the default session key or short ordinary header values", async () => {
+    wsMock.agentPayload = { status: "error", runId: "run-123", summary: "Fixed the paperclip API on openclaw" };
+    const ctx = makeCtx({ ...config, sessionKeyStrategy: "fixed", headers: { "x-route": "openclaw" } });
+    const result = await execute(ctx);
+    expect(result.errorMessage).toBe("Fixed the paperclip API on openclaw");
+    expect(result.errorCode).toBe("openclaw_gateway_agent_error");
+  });
+
+  it.each([
+    ["an error", { status: "error", runId: "run-123", summary: `bad password ${password}` }],
+    ["a result", { status: "ok", runId: "run-123", result: { text: `your password is ${password}` } }],
+  ])("are masked on every output path of %s", async (_name, payload) => {
+    wsMock.agentPayload = payload;
+    const ctx = makeCtx(config);
+    const result = await execute(ctx);
+    expect(everything(ctx, result)).toContain("[redacted len=");
+    expect(everything(ctx, result)).not.toContain(password);
   });
 });
 

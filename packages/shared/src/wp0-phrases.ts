@@ -74,6 +74,13 @@ export interface Wp0VerbPhrase {
   readonly help: string;
   /** Who normally uses this verb. */
   readonly audience: "engineer" | "pm";
+  /**
+   * Whether the DM route does the verb's work today. A verb that is not shipped
+   * is still recognized, but it only answers with the help message, so no
+   * message the bot sends may tell an engineer to use it. Set this to `true` in
+   * the change that ships the verb.
+   */
+  readonly shipped: boolean;
 }
 
 export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
@@ -81,8 +88,9 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
     canonical: "ghi nhận",
     aliases: ["ghi nhan", "ghi", "ghi lại", "ghi lai", "tạo thẻ", "tao the", "việc mới", "viec moi", "capture"],
     gloss: "turn a forwarded job order or a photo into a card",
-    help: "gửi ảnh hoặc chuyển tiếp tin nhắn việc mới, mình tạo thẻ và ghi lại giúp bạn.",
+    help: 'nhắn "ghi nhận:" rồi viết nội dung việc, mình tạo thẻ giúp bạn.',
     audience: "engineer",
+    shipped: true,
   },
   brief: {
     canonical: "tóm tắt",
@@ -90,6 +98,7 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
     gloss: "re-brief: current card, open evidence gaps, next task",
     help: "mình nhắc bạn đang ở thẻ nào, còn thiếu bằng chứng gì, việc tiếp theo là gì.",
     audience: "engineer",
+    shipped: false,
   },
   evidence: {
     canonical: "nộp bằng chứng",
@@ -108,6 +117,7 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
     gloss: "file a photo, file, or link as evidence on a card",
     help: "gắn ảnh, tệp hoặc link vào thẻ làm bằng chứng để đóng được thẻ.",
     audience: "engineer",
+    shipped: false,
   },
   digest: {
     canonical: "báo cáo ngày",
@@ -115,6 +125,7 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
     gloss: "daily PM/CTO summary: evidence filed, cards blocked on missing evidence",
     help: "bản tổng hợp trong ngày cho PM/CTO: ai nộp bằng chứng gì, thẻ nào đang kẹt.",
     audience: "pm",
+    shipped: false,
   },
   help: {
     canonical: "trợ giúp",
@@ -122,6 +133,7 @@ export const WP0_VERB_PHRASES: Record<Wp0VerbId, Wp0VerbPhrase> = {
     gloss: "return this phrase table",
     help: "gửi lại đúng danh sách từ khoá này.",
     audience: "engineer",
+    shipped: true,
   },
 };
 
@@ -217,7 +229,7 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
   },
   unknown_phrase: {
     template:
-      'Mình chưa hiểu "{{input}}". Mình nhận các từ khoá: "{{phrase.capture}}", "{{phrase.brief}}", "{{phrase.evidence}}", "{{phrase.digest}}". Nhắn "{{phrase.help}}" để xem đầy đủ, hoặc gửi lại giúp mình bằng một trong các từ trên.',
+      'Mình chưa hiểu "{{input}}". Có việc mới thì bạn gửi lại giúp mình theo mẫu "{{phrase.capture}}:" rồi viết nội dung việc. Nhắn "{{phrase.help}}" để xem các từ khoá mình nhận.',
     vars: ["input"],
     retryOwner: "engineer",
     usage: "Inbound message matched no verb. Must only name phrases this table answers to.",
@@ -330,7 +342,7 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
   },
   agent_recovered: {
     template:
-      'Mình chạy lại bình thường rồi, {{count}} tin nhắn bạn gửi lúc gián đoạn đã được xử lý. Nhắn "{{phrase.brief}}" để xem lại thẻ của bạn.',
+      'Mình chạy lại bình thường rồi, {{count}} tin nhắn bạn gửi lúc gián đoạn đã được xử lý. Bạn xem lại thẻ của mình trên Paperclip nhé.',
     vars: ["count"],
     retryOwner: null,
     usage: "Replay finished after a downtime window.",
@@ -533,15 +545,20 @@ export function wp0MessagePlaceholders(id: Wp0MessageId): { phrases: string[]; v
 /**
  * The reply to the help verb — and, verbatim, the PC-003 Vietnamese quickstart
  * appendix. Generated from the table so it can never drift from what the bot
- * actually accepts.
+ * actually accepts. Verbs that are not shipped are named as not usable yet,
+ * never described as if they worked.
  */
 export function renderWp0HelpMessage(): string {
+  const phrases = WP0_VERB_IDS.map((verbId) => WP0_VERB_PHRASES[verbId]);
   const lines = ["Mình nhận các từ khoá sau (viết có dấu hay không dấu đều được):"];
-  for (const verbId of WP0_VERB_IDS) {
-    const phrase = WP0_VERB_PHRASES[verbId];
+  for (const phrase of phrases.filter(({ shipped }) => shipped)) {
     lines.push(`- "${phrase.canonical}" — ${phrase.help}`);
   }
-  lines.push("Gửi ảnh hoặc chuyển tiếp tin nhắn thì mình tự hiểu, không cần gõ từ khoá.");
+  lines.push("Chuyển tiếp tin nhắn việc mới có chữ thì mình tự tạo thẻ, không cần gõ từ khoá.");
+  // True until F-CAP-1 stores the bytes; change this line together with it.
+  lines.push("Ảnh và tệp thì mình chưa lưu được, bạn tải lên thẻ trên Paperclip hoặc đưa cho PM nhé.");
+  const comingSoon = phrases.filter(({ shipped }) => !shipped).map(({ canonical }) => `"${canonical}"`);
+  if (comingSoon.length > 0) lines.push(`Sắp có, hiện chưa dùng được: ${comingSoon.join(", ")}.`);
   return lines.join("\n");
 }
 
