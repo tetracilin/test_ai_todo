@@ -75,8 +75,11 @@ export function expectedJobs(workflow) {
   const blocks = jobBlocks(workflow);
   const block = (id) => blocks.get(id) ?? (() => { throw new Error(`no job ${id}`); })();
   return Object.fromEntries(Object.entries(GROUPS).map(([group, { gate, work }]) => {
-    const needs = block(gate).map((line) => /^    needs: (.+?)\s*$/.exec(line)?.[1]).find(Boolean) ?? "";
-    const ids = needs.replace(/^\[|\]$/g, "").split(",").map((id) => id.trim()).filter(Boolean);
+    const lines = block(gate).filter((line) => /^    needs\b/.test(line));
+    const needs = /^    needs: (?:\[([\w, -]+)\]|([A-Za-z_][\w-]*))\s*$/.exec(lines[0] ?? "");
+    // A gate without separate test jobs may need nothing. Any other layout could hide a job.
+    if (lines.length > 1 || (!needs && (lines.length > 0 || work.length > 0))) throw new Error(`${gate}: its needs list is not one plain line`);
+    const ids = (needs?.[1] ?? needs?.[2] ?? "").split(",").map((id) => id.trim()).filter(Boolean);
     const unknown = ids.filter((id) => !work.includes(id) && !DECIDING_JOBS.has(id));
     if (unknown.length > 0) throw new Error(`${gate} needs unknown jobs: ${unknown.join(", ")}`);
     return [group, [...work, gate].flatMap((id) => jobNames(id, block(id)))];

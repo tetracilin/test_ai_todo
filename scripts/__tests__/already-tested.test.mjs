@@ -148,6 +148,16 @@ test("the expected jobs come from the workflow file, and an unclear workflow pro
   ]) assert.deepEqual(alreadyTested(evidence({ workflow: bad })), NOTHING);
 });
 
+test("a needs list in a layout this script cannot read proves nothing", () => {
+  const line = "    needs: [changes, server_changes, server_tests_general, server_tests_serialized]";
+  const block = ["    needs:", ...["changes", "server_tests_general", "server_tests_serialized", "server_tests_new"].map((id) => `      - ${id}`)].join("\n");
+  for (const other of [block, "    needs: # see below", "    needs: []", "    needs: &gate [changes]", "    # no needs at all"]) {
+    const changed = workflow().replace(line, other);
+    assert.notEqual(changed, workflow());
+    assert.deepEqual(alreadyTested(evidence({ workflow: changed })), NOTHING, other);
+  }
+});
+
 test("the real workflow gives a complete, usable job list", () => {
   const expected = expectedJobs(WORKFLOW);
   assert.ok(expected.unit.includes("unit") && expected.unit.length >= 3);
