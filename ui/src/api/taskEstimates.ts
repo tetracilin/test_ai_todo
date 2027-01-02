@@ -11,6 +11,8 @@ export interface TaskEstimate {
   agentLowMinutes: number | null;
   agentHighMinutes: number | null;
   confidence: string | null;
+  reasons: string[] | null;
+  inputsUsed: Record<string, unknown> | null;
 }
 
 export interface TaskEffortActual {
@@ -34,6 +36,11 @@ export const taskEstimatesApi = {
     api.post<{ estimate: TaskEstimate; effective: TaskEstimate }>(
       `/companies/${companyId}/issues/${issueId}/estimates`,
       data,
+    ),
+  generate: (companyId: string, issueId: string) =>
+    api.post<{ estimate: TaskEstimate; effective: TaskEstimate | null }>(
+      `/companies/${companyId}/issues/${issueId}/estimates/generate`,
+      {},
     ),
   saveActual: (companyId: string, issueId: string, data: UpsertEffortActual) =>
     api.put<{ actual: TaskEffortActual }>(`/companies/${companyId}/issues/${issueId}/effort-actual`, data),
