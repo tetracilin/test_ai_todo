@@ -228,6 +228,24 @@ describe("DmRecovery (F-DM-3)", () => {
     expect(paperclip.sendDirectMessage.mock.calls[0]![0]).toMatchObject({ messageId: "101", replay: true, caption: { messageId: "102" } });
   });
 
+  it("replays a number after the photo before it as a message of its own, and keeps the photo's real caption", async () => {
+    const { world, recovery, dm, paperclip } = fakeWorld();
+    dm("101", "u1", T0);
+    asPhoto(dm("102", "u1", T0 + 3_000));
+    const number = dm("103", "u1", T0 + 8_000);
+    number.content = "2";
+    world.advance(10 * 60_000);
+
+    await recovery.sweep("bridge_restarted");
+
+    const sent = (paperclip.sendDirectMessage.mock.calls as any[]).map(([request]) => request);
+    expect(sent.map((request) => request.messageId)).toEqual(["101", "102", "103"]);
+    expect(sent[1].caption).toMatchObject({ messageId: "101" });
+    // The time it was typed, so the server can tell which photo the engineer had an answer to.
+    expect(sent[2]).toMatchObject({ content: "2", replay: true, messageCreatedAt: new Date(T0 + 8_000).toISOString() });
+    expect(number.reply).toHaveBeenCalledTimes(1);
+  });
+
   const mayBeCaption = { linked: true as const, companyId: "c1", duplicate: false as const, reply: "not understood", attachments: [], holdReplyForCaption: true };
 
   it("gives a replayed photo the caption sent before it, and never answers that text", async () => {

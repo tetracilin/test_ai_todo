@@ -5,6 +5,10 @@
 - **Plan:** `technical-spec/designs/t3-slice1-feature-plan.md`, section B.3
 - **Date:** built 2026-11-19 (#224, into `develop`); moved to `beta` and reworked 2027-01-02
 
+> **Changed on 2027-01-02:** the owner decided that no caption or Issue title goes to an outside
+> model. The model call is removed. The engineer picks the Issue by number (F-CAP-5). The model
+> steps below are history; the operator settings and the validation steps are current.
+
 ## What the feature does
 
 An engineer sends a photo or a file to the bot in a Discord DM. The file becomes evidence on
@@ -62,22 +66,21 @@ Run against the code of #224, 10 of the bridge tests and 14 of the capture tests
 1. The evidence bucket: `PAPERCLIP_STORAGE_EXTERNAL_ENDPOINT` and
    `PAPERCLIP_STORAGE_EXTERNAL_BUCKET` (and its two secret files). Without it the bot says
    that photos are not stored on this server.
-2. The model: server env `PAPERCLIP_WP0_LLM_BASE_URL` and `PAPERCLIP_WP0_LLM_MODEL`, and the
-   company secret `WP0_LLM_API_KEY`. Without them every capture goes to the triage Issue.
 
 ## Human validation steps
 
-After the two settings above, with a linked Discord account that has two open Issues:
+After the setting above, with a linked Discord account that has two open Issues:
 
-1. DM the bot one photo, then within 20 seconds a caption that fits one Issue. Expect one
-   reply `Đã lưu vào thẻ <Issue> — ...`, the file under that Issue's evidence, and one new
-   line in the dossier Evidence log with the caption word for word.
-2. DM the caption first, then the photo. Expect the same single reply.
-3. Send five photos at once. Expect five replies.
-4. DM a photo, then `việc mới: ...`. Expect the photo filed and a new Issue.
-5. Remove the `WP0_LLM_API_KEY` secret and DM a photo. Expect a reply that names the triage
-   Issue, and the file on `Unsorted chat captures`.
-6. Close every open Issue and DM a photo. Expect the same kind of reply.
+1. DM the bot one photo, then within 20 seconds a caption. Expect one reply with a numbered list
+   of the two Issues, and the file on `Unsorted chat captures`.
+2. Send `1`. Expect `Đã chuyển ... sang thẻ <Issue>`, the file under that Issue's evidence, and a
+   dossier Evidence-log line with the caption word for word.
+3. Send the number of the other Issue. Expect the file there, and no longer on the first.
+4. Send `99999`. Expect a reply that no Issue matches, and nothing moved.
+5. DM the caption first, then the photo. Expect one reply.
+6. DM a photo, then `việc mới: ...`. Expect the photo filed and a new Issue.
+7. Close all Issues but one and DM a photo. Expect `Đã ghi vào thẻ <Issue> — ...`.
+8. Close that one and DM a photo. Expect a reply that names the triage Issue.
 
 ## Models used
 

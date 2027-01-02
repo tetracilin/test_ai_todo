@@ -18,7 +18,11 @@ vi.mock("../services/discord-dm-inbox.js", () => ({ discordDmInbox: () => dmInbo
 const createFromJobOrder = vi.hoisted(() => vi.fn());
 vi.mock("../services/discord-intake.js", () => ({ discordIntakeService: () => ({ createFromJobOrder }) }));
 const capture = vi.hoisted(() => vi.fn());
-vi.mock("../services/discord-capture.js", () => ({ discordCaptureService: () => ({ capture }) }));
+const pickIssue = vi.hoisted(() => vi.fn());
+vi.mock("../services/discord-capture.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../services/discord-capture.js")>(),
+  discordCaptureService: () => ({ capture, pickIssue }),
+}));
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 const PROJECT_ID = "22222222-2222-4222-8222-222222222222";
@@ -111,6 +115,7 @@ beforeEach(() => {
   dmInbox.claim.mockResolvedValue({ claimed: true, attempt: 1 });
   for (const write of [dmInbox.renew, dmInbox.succeed, dmInbox.fail, dmInbox.release]) write.mockResolvedValue(true);
   dmInbox.settleCaption.mockResolvedValue(undefined);
+  pickIssue.mockResolvedValue({ kind: "no_capture" });
   createFromJobOrder.mockResolvedValue({ issue: { id: ISSUE_ID, identifier: "PAP-7", title: "Thay tủ điện tầng 3" }, duplicate: false, triage: false });
 });
 
@@ -506,7 +511,7 @@ describe("POST /integrations/discord/dm/inbound job-order intake", () => {
   });
 });
 
-describe("POST /integrations/discord/dm/inbound capture (F-CAP-1, F-CAP-2)", () => {
+describe("POST /integrations/discord/dm/inbound capture (F-CAP-1, F-CAP-5)", () => {
   const photoAttachment = { id: "a-1", filename: "IMG_2041.jpg", contentType: "image/jpeg", size: 512, url: "https://cdn.discordapp.com/attachments/1/2/IMG_2041.jpg" };
   const dm = { discordUserId: "discord-user-1", messageId: "message-1", channelId: "dm-channel-1", content: "", attachments: [photoAttachment] };
   const primaryLink = { ...linkedUser, primary: true };
@@ -519,7 +524,7 @@ describe("POST /integrations/discord/dm/inbound capture (F-CAP-1, F-CAP-2)", () 
   }
 
   beforeEach(() => {
-    capture.mockImplementation(filing({ kind: "filed", card, summary: 'tệp IMG_2041.jpg: "tủ điện tầng 3"', llmCalls: 1 }));
+    capture.mockImplementation(filing({ kind: "filed", card, summary: 'tệp IMG_2041.jpg: "tủ điện tầng 3"' }));
   });
 
   /** Files like the real service: the message is settled inside the capture's own transaction. */
@@ -539,12 +544,13 @@ describe("POST /integrations/discord/dm/inbound capture (F-CAP-1, F-CAP-2)", () 
       userId: "user-1",
       discordUserId: "discord-user-1",
       discordMessageId: "message-1",
+      sentAt: expect.any(Date),
       caption: "tủ điện tầng 3",
       attachments: [photoAttachment],
       maxBytes: 1024,
       claim: { renew: expect.any(Function), settle: expect.any(Function) },
     });
-    expect(response.body.reply).toBe(renderWp0Message("capture_stored", { card: "PAP-7", summary: 'tệp IMG_2041.jpg: "tủ điện tầng 3"' }));
+    expect(response.body.reply).toBe(renderWp0Message("capture_confirmed", { card: "PAP-7", summary: 'tệp IMG_2041.jpg: "tủ điện tầng 3"' }));
     expect(response.body.holdReplyForCaption).toBeUndefined();
   });
 
@@ -603,15 +609,52 @@ describe("POST /integrations/discord/dm/inbound capture (F-CAP-1, F-CAP-2)", () 
     expect(capture.mock.calls[0]![0].caption).toBeNull();
   });
 
-  it.each(["no_open_cards", "unstructured", "provider_unavailable", "no_match", "card_changed"] as const)("answers a %s fallback by naming the triage card", async (reason) => {
+  it("names the triage card when the engineer has no open Issue", async () => {
     const { renderWp0Message } = await import("@paperclipai/shared");
-    capture.mockImplementation(filing({ kind: "triage", reason, card: { id: ISSUE_ID, identifier: "PAP-9", title: "Unsorted chat captures" }, summary: "tệp IMG_2041.jpg", llmCalls: 0 }));
+    capture.mockImplementation(filing({ kind: "triage", card: { id: ISSUE_ID, identifier: "PAP-9", title: "Unsorted chat captures" }, summary: "tệp IMG_2041.jpg", offered: [] }));
     const app = await buildApp(linkedRows());
 
     const response = await dmPost(app).send(dm).expect(200);
 
-    expect(response.body.reply).toBe(renderWp0Message("capture_stored_triage", { card: "PAP-9", summary: "tệp IMG_2041.jpg" }));
+    expect(response.body.reply).toBe(renderWp0Message("no_open_cards", { card: "PAP-9" }));
     expect(dmInbox.succeed.mock.calls).toEqual([["message-1", { attempt: 1, tx: "capture-tx" }]]);
+  });
+
+  it.each(["2", "#142", "T3-142"])("never files the paired number %j as a caption, and hands it back to the bridge", async (content) => {
+    const app = await buildApp(linkedRows());
+
+    const response = await dmPost(app).send({ ...dm, caption: { messageId: "message-2", content } }).expect(200);
+
+    expect(capture.mock.calls[0]![0].caption).toBeNull();
+    expect(response.body.captionUsed).toBe(false);
+    expect(dmInbox.settleCaption).not.toHaveBeenCalled();
+  });
+
+  it("keeps a number that was typed in the photo's own message as its caption", async () => {
+    const app = await buildApp(linkedRows());
+
+    await dmPost(app).send({ ...dm, content: "142" }).expect(200);
+
+    expect(capture.mock.calls[0]![0].caption).toBe("142");
+    expect(pickIssue).not.toHaveBeenCalled();
+  });
+
+  it("treats a number like any unknown text when there is no capture, but does not hold it for a photo", async () => {
+    const { renderWp0Message } = await import("@paperclipai/shared");
+    const app = await buildApp(linkedRows());
+
+    const response = await dmPost(app).send({ ...dm, attachments: [], content: "142" }).expect(200);
+
+    expect(pickIssue).toHaveBeenCalledTimes(1);
+    expect(response.body.reply).toBe(renderWp0Message("unknown_phrase", { input: "142" }));
+    expect(response.body.holdReplyForCaption).toBeUndefined();
+    expect(dmInbox.succeed.mock.calls).toEqual([["message-1", { attempt: 1 }]]);
+  });
+
+  it("does not look for a capture on a server that stores no photos", async () => {
+    await dmPost(await buildApp(linkedRows(), { externalStorage: null })).send({ ...dm, attachments: [], content: "2" }).expect(200);
+
+    expect(pickIssue).not.toHaveBeenCalled();
   });
 
   it("tells the engineer to resend when the download failed, and settles the message", async () => {
