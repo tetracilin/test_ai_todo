@@ -337,6 +337,7 @@ describe("InviteLandingPage", () => {
       setValue.call(otp, "123456");
       otp.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    listCompaniesMock.mockRejectedValue(new Error("offline"));
     await act(async () => {
       container
         .querySelector('[data-testid="email-code-form"]')!
@@ -344,6 +345,8 @@ describe("InviteLandingPage", () => {
     });
     await flushReact();
     expect(verifyEmailCodeMock).toHaveBeenCalledWith({ email: values.email, password: values.password, otp: "123456" });
+    // The code is used up, so the page must say that the address is confirmed.
+    await vi.waitFor(() => expect(container.textContent).toContain("Your email address is confirmed, but"), { timeout: 5000 });
 
     await act(async () => {
       root.unmount();

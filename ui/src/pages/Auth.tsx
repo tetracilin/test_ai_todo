@@ -127,7 +127,7 @@ export function AuthPage() {
             <EmailCodeForm
               {...waitsForCode}
               inputClassName="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
-              onVerified={() => void finishSignIn()}
+              onVerified={finishSignIn}
               onBack={() => setWaitsForCode(null)}
             />
           ) : (

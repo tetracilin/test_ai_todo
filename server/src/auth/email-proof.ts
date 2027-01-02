@@ -30,7 +30,8 @@ function createAddressLock() {
 /** Limits mail for each address and for the server, also when the Better Auth limiter is off. */
 export function createMailLimit() {
   const windows = new Map<string, { count: number; endsAt: number }>();
-  const check = (email: string) => {
+  /** Takes one mail for this address, or refuses. */
+  const take = (email: string) => {
     const now = Date.now();
     for (const [key, entry] of windows) if (now >= entry.endsAt) windows.delete(key);
     const limits = [["", MAILS_IN_TOTAL], [email, MAILS_PER_ADDRESS]] as const;
@@ -40,11 +41,8 @@ export function createMailLimit() {
         message: "Too many codes were requested. Try again in one hour.",
       });
     }
-  };
-  const count = (email: string) => {
-    check(email);
-    for (const key of ["", email]) {
-      const entry = windows.get(key) ?? { count: 0, endsAt: Date.now() + MAIL_WINDOW_MS };
+    for (const [key] of limits) {
+      const entry = windows.get(key) ?? { count: 0, endsAt: now + MAIL_WINDOW_MS };
       entry.count += 1;
       windows.set(key, entry);
       if (key === "" && entry.count === MAILS_IN_TOTAL) {
@@ -52,7 +50,14 @@ export function createMailLimit() {
       }
     }
   };
-  return { check, count };
+  /** Gives back a mail that was taken but not sent. */
+  const giveBack = (email: string) => {
+    for (const key of ["", email]) {
+      const entry = windows.get(key);
+      if (entry && entry.count > 0) entry.count -= 1;
+    }
+  };
+  return { take, giveBack };
 }
 
 /**
@@ -93,19 +98,19 @@ export function emailProofPlugin(options: {
     await options.revokeKeys(userId);
   };
 
-  // Before the account row is made. Otherwise a person gets an account but no mail.
+  // Takes the mail before the account row is made. Otherwise a person gets an account but no mail.
   const beforeSignUp = createAuthMiddleware(async (ctx) => {
-    if (typeof ctx.body?.email === "string") mailLimit.check(ctx.body.email.toLowerCase());
+    if (typeof ctx.body?.email === "string") mailLimit.take(ctx.body.email.toLowerCase());
   });
 
   const afterSignUpOrSignIn = createAuthMiddleware(async (ctx) => {
     const { internalAdapter, password, returned } = ctx.context;
     const isSignUp = ctx.path === "/sign-up/email";
     const refusedForProof = returned instanceof Error && (returned as APIError).body?.code === "EMAIL_NOT_VERIFIED";
-    if (isSignUp ? returned instanceof Error : !refusedForProof) return;
-
-    const email = String(ctx.body.email).toLowerCase();
-    mailLimit.count(email);
+    const email = String(ctx.body?.email).toLowerCase();
+    if (isSignUp && returned instanceof Error) return mailLimit.giveBack(email);
+    if (!isSignUp && !refusedForProof) return;
+    if (!isSignUp) mailLimit.take(email); // A sign-up took its mail before the route.
 
     // A sign-up for an address that waits for its proof replaces the password. Otherwise a
     // stranger could take the address first and then share the account with its real owner.

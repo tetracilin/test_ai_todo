@@ -680,7 +680,7 @@ export function InviteLandingPage() {
                 <EmailCodeForm
                   {...waitsForCode}
                   inputClassName={fieldClassName}
-                  onVerified={() => void finishSignIn()}
+                  onVerified={finishSignIn}
                   onBack={() => setWaitsForCode(null)}
                 />
               </div>

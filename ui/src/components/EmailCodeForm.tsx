@@ -35,14 +35,22 @@ export function EmailCodeForm(props: {
   email: string;
   password: string;
   inputClassName: string;
-  onVerified: () => void;
+  onVerified: () => Promise<void> | void;
   onBack: () => void;
 }) {
   const { email, password } = props;
   const [code, setCode] = useState("");
+  // The code works only once, so a failure after it must not ask for a new code.
+  const goOn = async () => {
+    try {
+      await props.onVerified();
+    } catch {
+      throw new Error("Your email address is confirmed, but this page could not continue. Reload the page.");
+    }
+  };
   const verify = useMutation({
     mutationFn: () => authApi.verifyEmailCode({ email, password, otp: code.trim() }),
-    onSuccess: props.onVerified,
+    onSuccess: goOn,
   });
   // Sign-in of an account that waits for its proof sends a new code.
   const resend = useMutation({
@@ -50,7 +58,7 @@ export function EmailCodeForm(props: {
     onSuccess: ({ needsEmailCode }) => {
       verify.reset();
       setCode("");
-      if (!needsEmailCode) props.onVerified();
+      if (!needsEmailCode) return goOn();
     },
   });
   const busy = verify.isPending || resend.isPending;

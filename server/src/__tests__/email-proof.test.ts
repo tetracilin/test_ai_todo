@@ -287,15 +287,17 @@ describe("email proof", () => {
     await mailNumber(MAILS_PER_ADDRESS + 1);
   });
 
-  it("limits the mails to all addresses together and warns once", () => {
+  it("limits the mails to all addresses together and warns", () => {
     const warned = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const limit = createMailLimit();
-    for (let i = 0; i < MAILS_IN_TOTAL; i += 1) limit.count(`p${i}@example.com`);
-    expect(() => limit.check("last@example.com")).toThrow("Too many codes");
-    expect(() => limit.count("last@example.com")).toThrow("Too many codes");
-    expect(warned).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < MAILS_IN_TOTAL; i += 1) limit.take(`p${i}@example.com`);
+    expect(() => limit.take("last@example.com")).toThrow("Too many codes");
+    limit.giveBack("p0@example.com");
+    expect(() => limit.take("last@example.com")).not.toThrow();
+    expect(() => limit.take("other@example.com")).toThrow("Too many codes");
+    expect(warned).toHaveBeenCalled();
     vi.setSystemTime(Date.now() + MAIL_WINDOW_MS);
-    expect(() => limit.count("last@example.com")).not.toThrow();
+    expect(() => limit.take("last@example.com")).not.toThrow();
   });
 
   it("makes no account when no mail can be sent to it", async () => {
@@ -305,6 +307,22 @@ describe("email proof", () => {
     db.user.length = 0;
     expect(await codeIn(await signUp())).toBe("TOO_MANY_EMAIL_CODES");
     expect(db.user).toHaveLength(0);
+  });
+
+  it("makes an account only for sign-ups that get a mail, also when they arrive together", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const { db, signUp } = createAuth({ proof: true });
+    for (let i = 1; i < MAILS_PER_ADDRESS; i += 1) await signUp();
+    db.user.length = 0;
+    const answers = await Promise.all([signUp(), signUp()]);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 429]);
+    await mailNumber(MAILS_PER_ADDRESS);
+  });
+
+  it("does not count a sign-up that failed", async () => {
+    const { signUp } = createAuth({ proof: true });
+    for (let i = 0; i <= MAILS_PER_ADDRESS; i += 1) expect((await signUp("a@example.com", "short")).status).toBe(400);
+    expect((await signUp()).status).toBe(200);
   });
 
   it("lets one client try only a few codes in a short time", async () => {
