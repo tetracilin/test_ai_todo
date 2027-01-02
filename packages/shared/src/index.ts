@@ -1208,6 +1208,7 @@ export type {
   CompanyPortabilityIssueMonitorManifestEntry,
   CompanyPortabilityIssueAttachmentManifestEntry,
   CompanyPortabilityIssueEvidenceLinkManifestEntry,
+  CompanyPortabilityIssueEvidenceRequirementManifestEntry,
   CompanyPortabilityIssueManifestEntry,
   CompanyPortabilityExternalObjectManifestEntry,
   CompanyPortabilityManifest,
@@ -2712,3 +2713,15 @@ export {
 // PF-02 story map and scratch pad
 export * from "./types/story-map.js";
 export * from "./validators/story-map.js";
+
+export {
+  EVIDENCE_REQUIREMENT_PHASES,
+  EVIDENCE_REQUIREMENTS_MISSING_CODE,
+  assignEvidenceRequirementSchema,
+  evidenceOverrideReasonSchema,
+  type AssignEvidenceRequirement,
+  type EvidenceRequirementPhase,
+  type IssueEvidenceRequirement,
+  type IssueEvidenceRequirementList,
+  type MissingEvidenceRequirement,
+} from "./evidence-requirements.js";

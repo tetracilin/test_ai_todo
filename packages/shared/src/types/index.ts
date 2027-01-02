@@ -932,6 +932,7 @@ export type {
   CompanyPortabilityIssueMonitorManifestEntry,
   CompanyPortabilityIssueAttachmentManifestEntry,
   CompanyPortabilityIssueEvidenceLinkManifestEntry,
+  CompanyPortabilityIssueEvidenceRequirementManifestEntry,
   CompanyPortabilityIssueManifestEntry,
   CompanyPortabilityExternalObjectManifestEntry,
   CompanyPortabilityManifest,

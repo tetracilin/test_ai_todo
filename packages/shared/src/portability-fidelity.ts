@@ -19,6 +19,7 @@ export const EXPORT_FIDELITY_COUNT_KEYS = [
   // artifact table every evidence link points at; the two are counted
   // separately so a report can show an object that survived with its link lost.
   "issueEvidenceLinks",
+  "issueEvidenceRequirements",
   "externalObjects",
   "approvals",
   "costEvents",

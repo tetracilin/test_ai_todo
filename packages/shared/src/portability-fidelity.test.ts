@@ -13,6 +13,7 @@ const zeroCounts: ExportFidelityCounts = {
   issueWorkProducts: 0,
   issueAttachments: 0,
   issueEvidenceLinks: 0,
+  issueEvidenceRequirements: 0,
   externalObjects: 0,
   approvals: 0,
   costEvents: 0,
@@ -35,6 +36,7 @@ describe("buildExportFidelityWarnings", () => {
       issueWorkProducts: 3,
       issueAttachments: 4,
       issueEvidenceLinks: 5,
+      issueEvidenceRequirements: 2,
       externalObjects: 3,
       issueMonitors: 8,
     })).toEqual([]);

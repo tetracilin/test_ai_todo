@@ -1020,6 +1020,10 @@ instances return `404`.
 - `GET /issues/:issueId/attachments`
 - `GET /attachments/:attachmentId/content`
 - `DELETE /attachments/:attachmentId`
+- `GET /issues/:issueId/evidence-requirements` (the Evidence set of the Issue and what is filed for each item)
+- `PATCH /issues/:issueId/evidence-links/:linkId` and `PATCH /issues/:issueId/evidence-attachments/:attachmentId` with `{ "requirementId": "uuid" | null }` (say which item the Evidence fills)
+
+An Issue can carry an Evidence set. While a required item is missing, a move to `done` returns `422` with the code `evidence_requirements_missing` and `details.missing`. A move to `in_progress`, by update or by checkout, returns the same for the items with the phase `before_start`. A company owner or admin can send `evidenceOverrideReason` (10 to 1000 characters) in `PATCH /issues/:issueId` to continue anyway; agents cannot. The override is recorded as the activity `issue.evidence_override`. It does not open the company-wide evidence gate. An Issue without an Evidence set is not affected.
 
 ### 10.4.1 Atomic Checkout Contract
 
