@@ -1804,12 +1804,10 @@ export function IssueDetail() {
     setAttachmentToOpen(null);
   }, [issueId]);
   const [treeControlOpen, setTreeControlOpen] = useState(false);
-  const [evidenceRefusal, setEvidenceRefusal] = useState<{
-    status: "done" | "in_progress";
-    missing: MissingEvidenceRequirement[];
-    variables: Record<string, unknown>;
-  } | null>(null);
+  const [evidenceRefusal, setEvidenceRefusal] = useState<{ issueId: string; status: "done" | "in_progress"; missing: MissingEvidenceRequirement[]; variables: Record<string, unknown> } | null>(null);
   const [evidenceOverrideError, setEvidenceOverrideError] = useState<string | null>(null);
+  const currentIssueIdRef = useRef(issueId);
+  currentIssueIdRef.current = issueId;
   const [treeControlMode, setTreeControlMode] = useState<IssueTreeControlMode>("pause");
   const [treeControlReason, setTreeControlReason] = useState("");
   const [treeControlWakeAgentsOnResume, setTreeControlWakeAgentsOnResume] = useState(false);
@@ -2467,7 +2465,7 @@ export function IssueDetail() {
 
       applyOptimisticIssueCacheUpdate(issueRefs, data);
 
-      return { previousDetailQueries, previousList, selectedCompanyId };
+      return { previousDetailQueries, previousList, selectedCompanyId, issueId: issueId! };
     },
     onSuccess: ({ comment: _comment, changes: _changes, blockedByIssueIds: _blockedByIssueIds, ...nextIssue }) => {
       const issueRefs = new Set<string>([issueId!, nextIssue.id]);
@@ -2485,6 +2483,9 @@ export function IssueDetail() {
       }
       // The override dialog shows the failure of its own retry itself.
       if (typeof variables.evidenceOverrideReason === "string") return;
+      // A refusal belongs to the Issue that was requested; never open it on another Issue.
+      const requestedIssueId = context?.issueId ?? issueId!;
+      if (requestedIssueId !== currentIssueIdRef.current) return;
       const details = err instanceof ApiError
         ? (err.body as { details?: { code?: unknown; missing?: unknown } } | null)?.details
         : undefined;
@@ -2497,6 +2498,7 @@ export function IssueDetail() {
         && Array.isArray(details?.missing)
       ) {
         setEvidenceRefusal({
+          issueId: requestedIssueId,
           status: requestedStatus,
           missing: details.missing as MissingEvidenceRequirement[],
           variables,
@@ -2520,21 +2522,16 @@ export function IssueDetail() {
   const evidenceOverridePending = updateIssue.isPending && evidenceRefusal !== null;
   const submitEvidenceOverride = useCallback(async (reason: string) => {
     if (!evidenceRefusal) return;
+    if (evidenceRefusal.issueId !== issueId) { setEvidenceRefusal(null); setEvidenceOverrideError(null); return; }
     setEvidenceOverrideError(null);
     try {
-      await updateIssue.mutateAsync({
-        ...evidenceRefusal.variables,
-        evidenceOverrideReason: reason,
-      });
+      await updateIssue.mutateAsync({ ...evidenceRefusal.variables, evidenceOverrideReason: reason });
       setEvidenceRefusal(null);
     } catch (err) {
       setEvidenceOverrideError(err instanceof Error ? err.message : "Unable to save task changes");
     }
-  }, [evidenceRefusal, updateIssue.mutateAsync]);
-  useEffect(() => {
-    setEvidenceRefusal(null);
-    setEvidenceOverrideError(null);
-  }, [issueId]);
+  }, [evidenceRefusal, issueId, updateIssue.mutateAsync]);
+  useEffect(() => { setEvidenceRefusal(null); setEvidenceOverrideError(null); }, [issueId]);
   const resolveRecoveryAction = useMutation({
     mutationFn: (data: {
       actionId?: string;
@@ -5822,10 +5819,7 @@ export function IssueDetail() {
         canOverride={canOverrideMissingEvidence(issue.companyId, boardAccess)}
         pending={evidenceOverridePending}
         error={evidenceOverrideError}
-        onClose={() => {
-          setEvidenceRefusal(null);
-          setEvidenceOverrideError(null);
-        }}
+        onClose={() => { setEvidenceRefusal(null); setEvidenceOverrideError(null); }}
         onOverride={(reason) => void submitEvidenceOverride(reason)}
       />
       <ScrollToBottom />

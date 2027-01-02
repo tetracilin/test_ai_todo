@@ -36,7 +36,7 @@ export function IssueEvidenceRefusalDialog(props: {
         <DialogHeader>
           <DialogTitle>{TITLES[status]}</DialogTitle>
         </DialogHeader>
-        <ul className="space-y-1 text-sm">
+        <ul className="max-h-60 space-y-1 overflow-y-auto text-sm">
           {missing.map((item) => (
             <li key={item.key}>{`${item.label}: có ${item.have}, cần ${item.need}`}</li>
           ))}

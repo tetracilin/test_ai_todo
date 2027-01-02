@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent, Artifact, Issue, IssueAttachment, IssueComment, IssueTreeControlPreview, IssueTreeHold, IssueWorkProduct } from "@paperclipai/shared";
 import { ONBOARDING_FIRST_TASK_ORIGIN_KIND, EVIDENCE_REQUIREMENTS_MISSING_CODE } from "@paperclipai/shared";
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import { useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { NavigationType } from "react-router-dom";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -85,6 +85,7 @@ const mockInstanceSettingsApi = vi.hoisted(() => ({
 }));
 
 const mockNavigate = vi.hoisted(() => vi.fn());
+const mockIssueParams = vi.hoisted(() => ({ issueId: "PAP-1" }));
 const mockLocation = vi.hoisted(() => ({
   pathname: "/issues/PAP-1",
   search: "",
@@ -182,7 +183,7 @@ vi.mock("@/lib/router", () => ({
   useLocation: () => mockLocation,
   useNavigate: () => mockNavigate,
   useNavigationType: () => "PUSH",
-  useParams: () => ({ issueId: "PAP-1" }),
+  useParams: () => ({ issueId: mockIssueParams.issueId }),
 }));
 
 vi.mock("../context/CompanyContext", () => ({
@@ -1118,6 +1119,7 @@ describe("IssueDetail", () => {
     mockIssueWorkerLogRender.mockClear();
     mockTabsState.onValueChange = undefined;
     mockNavigate.mockClear();
+    mockIssueParams.issueId = "PAP-1";
     mockOpenNewIssue.mockClear();
     mockOpenNewProject.mockClear();
     mockOpenNewGoal.mockClear();
@@ -3248,19 +3250,13 @@ describe("IssueDetail", () => {
   function evidenceRefusalError(have: number) {
     const error = "Issue cannot be marked done while required evidence is missing";
     return new ApiError(error, 422, {
-      error,
-      details: { code: EVIDENCE_REQUIREMENTS_MISSING_CODE, missing: [{ key: "packaging", label: "Ảnh đóng gói", have, need: 2 }] },
+      error, details: { code: EVIDENCE_REQUIREMENTS_MISSING_CODE, missing: [{ key: "packaging", label: "Ảnh đóng gói", have, need: 2 }] },
     });
   }
   async function renderDetail() {
     await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <IssueDetail />
-        </QueryClientProvider>,
-      );
+      root.render(<QueryClientProvider client={queryClient}><IssueDetail /></QueryClientProvider>);
     });
-    await flushReact();
     await flushReact();
   }
 
@@ -3275,11 +3271,8 @@ describe("IssueDetail", () => {
     mockIssuesApi.update.mockRejectedValueOnce(evidenceRefusalError(0));
     await renderDetail();
 
-    const workspace = mockIssueWorkspaceCardRender.mock.calls.at(-1)?.[0] as {
-      onUpdate: (data: Record<string, unknown>) => void;
-    };
+    const workspace = mockIssueWorkspaceCardRender.mock.calls.at(-1)![0] as { onUpdate: (d: Record<string, unknown>) => void };
     await act(async () => { workspace.onUpdate({ status: "done", comment: "Đã kiểm tra" }); });
-    await flushReact();
     await waitForAssertion(() => {
       expect(mockIssuesApi.update).toHaveBeenCalledWith("PAP-1", { status: "done", comment: "Đã kiểm tra" });
       expect(container.textContent).toContain("Chưa đóng được Issue");
@@ -3306,16 +3299,49 @@ describe("IssueDetail", () => {
     const overrideError = "Only a company owner or admin can override missing evidence";
     mockIssuesApi.update.mockRejectedValueOnce(new ApiError(overrideError, 403, { error: overrideError }));
     await act(async () => { confirmButton.click(); });
-    await flushReact();
-    expect(mockIssuesApi.update).toHaveBeenLastCalledWith("PAP-1", {
-      status: "done", comment: "Đã kiểm tra", evidenceOverrideReason: "Đã kiểm tra thực tế",
-    });
     await waitForAssertion(() => {
       expect(container.textContent).toContain("Chưa đóng được Issue");
       expect(container.textContent).toContain(overrideError);
     });
+    expect(mockIssuesApi.update).toHaveBeenLastCalledWith("PAP-1", {
+      status: "done", comment: "Đã kiểm tra", evidenceOverrideReason: "Đã kiểm tra thực tế",
+    });
     expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Đã kiểm tra thực tế");
     expect(mockPushToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Task update failed" }));
+  });
+
+  it("does not open the refusal dialog on another Issue after navigating away", async () => {
+    mockIssuesApi.update.mockClear();
+    const issueA = createIssue({ status: "todo" });
+    const issueB = createIssue({ id: "issue-2", identifier: "PAP-2", issueNumber: 2, title: "Other issue", status: "todo" });
+    mockIssuesApi.get.mockImplementation((key: string) => Promise.resolve(key === "PAP-2" ? issueB : issueA));
+    mockEvidenceAccess("owner");
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableIssuePlanDecompositions: false, enableExperimentalFileViewer: false, enableExternalObjects: false, enableTaskChatRedesign: false,
+    });
+    let rejectUpdate!: (err: unknown) => void;
+    mockIssuesApi.update.mockReturnValueOnce(new Promise((_, reject) => { rejectUpdate = reject; }));
+    let navigateToParam!: (id: string) => void;
+    function IssueHost() {
+      const [param, setParam] = useState("PAP-1");
+      navigateToParam = setParam;
+      mockIssueParams.issueId = param;
+      return <QueryClientProvider client={queryClient}><IssueDetail /></QueryClientProvider>;
+    }
+    await act(async () => { root.render(<IssueHost />); });
+    await waitForAssertion(() => { expect(mockIssueWorkspaceCardRender.mock.calls.length).toBeGreaterThan(0); });
+    const workspace = mockIssueWorkspaceCardRender.mock.calls.at(-1)![0] as { onUpdate: (d: Record<string, unknown>) => void };
+    await act(async () => { workspace.onUpdate({ status: "done", comment: "Đã kiểm tra" }); });
+    await waitForAssertion(() => {
+      expect(mockIssuesApi.update).toHaveBeenCalledWith("PAP-1", { status: "done", comment: "Đã kiểm tra" });
+    });
+    await act(async () => { navigateToParam("PAP-2"); });
+    await waitForAssertion(() => { expect(container.textContent).toContain("Other issue"); });
+    await act(async () => { rejectUpdate(evidenceRefusalError(0)); });
+    await flushReact();
+    expect(container.textContent).not.toContain("Chưa đóng được Issue");
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(mockIssuesApi.update).toHaveBeenCalledTimes(1);
   });
 
   it("hides the override field from an operator and keeps the toast for other errors", async () => {
@@ -3339,7 +3365,6 @@ describe("IssueDetail", () => {
 
     mockIssuesApi.update.mockRejectedValueOnce(new ApiError("Status write failed", 500, { error: "Status write failed" }));
     await act(async () => { statusButton!.click(); });
-    await flushReact();
     await waitForAssertion(() => {
       expect(mockPushToast).toHaveBeenCalledWith({ title: "Task update failed", body: "Status write failed", tone: "error" });
     }, 1000);
@@ -3349,19 +3374,14 @@ describe("IssueDetail", () => {
 describe("canBoardResolveRecoveryAction", () => {
   it("only treats local implicit access and company owners or admins as evidence override roles", () => {
     const base = { companyIds: ["company-1"], isInstanceAdmin: false, keyId: null, user: null, userId: "user-1" };
+    const withRole = (membershipRole: "owner" | "admin" | "operator" | "viewer") => canOverrideMissingEvidence("company-1", {
+      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole, status: "active" }],
+    });
     expect(canOverrideMissingEvidence("company-1", { ...base, source: "local_implicit" })).toBe(true);
-    expect(canOverrideMissingEvidence("company-1", {
-      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "owner", status: "active" }],
-    })).toBe(true);
-    expect(canOverrideMissingEvidence("company-1", {
-      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "admin", status: "active" }],
-    })).toBe(true);
-    expect(canOverrideMissingEvidence("company-1", {
-      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "operator", status: "active" }],
-    })).toBe(false);
-    expect(canOverrideMissingEvidence("company-1", {
-      ...base, source: "session", memberships: [{ companyId: "company-1", membershipRole: "viewer", status: "active" }],
-    })).toBe(false);
+    expect(withRole("owner")).toBe(true);
+    expect(withRole("admin")).toBe(true);
+    expect(withRole("operator")).toBe(false);
+    expect(withRole("viewer")).toBe(false);
   });
   it("falls back to companyIds when memberships are not populated", () => {
     expect(

@@ -32,19 +32,11 @@ afterEach(() => {
   container.remove();
 });
 
-function renderDialog(
-  props: { status?: EvidenceRefusalStatus; canOverride?: boolean; onOverride?: (reason: string) => void } = {},
-) {
+function renderDialog(props: { status?: EvidenceRefusalStatus; canOverride?: boolean; onOverride?: (reason: string) => void } = {}) {
   flushSync(() => {
     root.render(
-      <IssueEvidenceRefusalDialog
-        open
-        status={props.status ?? "done"}
-        missing={missing}
-        canOverride={props.canOverride ?? false}
-        onClose={() => {}}
-        onOverride={props.onOverride ?? (() => {})}
-      />,
+      <IssueEvidenceRefusalDialog open status={props.status ?? "done"} missing={missing}
+        canOverride={props.canOverride ?? false} onClose={() => {}} onOverride={props.onOverride ?? (() => {})} />,
     );
   });
 }
@@ -92,26 +84,18 @@ describe("IssueEvidenceRefusalDialog", () => {
     expect(onOverride).toHaveBeenCalledWith("đã kiểm tra đủ");
   });
   it("keeps the typed reason and shows the server message when the retry fails", () => {
+    const serverError = "Only a company owner or admin can override missing evidence";
     function Harness() {
       const [error, setError] = useState<string | null>(null);
       return (
-        <IssueEvidenceRefusalDialog
-          open
-          status="done"
-          missing={missing}
-          canOverride
-          error={error}
-          onClose={() => {}}
-          onOverride={() => setError("Only a company owner or admin can override missing evidence")}
-        />
+        <IssueEvidenceRefusalDialog open status="done" missing={missing} canOverride error={error}
+          onClose={() => {}} onOverride={() => setError(serverError)} />
       );
     }
     flushSync(() => root.render(<Harness />));
     typeReason("đã kiểm tra đủ");
     flushSync(() => buttonByText("Vẫn đóng")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("đã kiểm tra đủ");
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Only a company owner or admin can override missing evidence",
-    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(serverError);
   });
 });
