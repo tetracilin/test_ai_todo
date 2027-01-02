@@ -1,0 +1,11 @@
+{
+  "key": "factory-acceptance-test",
+  "version": 1,
+  "title": "FAT",
+  "description": "Dùng khi chạy FAT với khách hàng và cần biên bản FAT kèm xác nhận của khách hàng.",
+  "approver": null,
+  "requirements": [
+    {"key": "fat_report", "label": "Biên bản FAT", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "customer_sign_off", "label": "Xác nhận của khách hàng (email hoặc biên bản đã ký)", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

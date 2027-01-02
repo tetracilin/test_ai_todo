@@ -167,7 +167,26 @@ describeEmbeddedPostgres("applying an issue template", () => {
     const { companyId } = await seedIssue();
     const res = await request(createApp()).get(`/api/companies/${companyId}/issue-templates`);
     expect(res.status).toBe(200);
-    expect(res.body.map((template: IssueTemplate) => template.key)).toEqual(["goods-receipt", "order-request"]);
+    expect(res.body.map((template: IssueTemplate) => template.key)).toEqual([
+      "business-use-case",
+      "design-dossier-section",
+      "design-handover",
+      "fabrication",
+      "factory-acceptance-test",
+      "goods-receipt",
+      "integration",
+      "manual",
+      "mechanical-assembly",
+      "mechanical-design",
+      "order-request",
+      "parts-list",
+      "power-connection-test",
+      "product-use-case",
+      "screen-design",
+      "software",
+      "wiring-diagram",
+      "wiring",
+    ]);
 
     expect((await request(stranger()).get(`/api/companies/${companyId}/issue-templates`)).status).toBe(403);
   });

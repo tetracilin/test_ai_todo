@@ -1,0 +1,13 @@
+{
+  "key": "software",
+  "version": 1,
+  "title": "Phát triển phần mềm, firmware",
+  "description": "Dùng khi phát triển phần mềm hoặc firmware và cần brief trước khi bắt đầu.",
+  "approver": null,
+  "requirements": [
+    {"key": "brief", "label": "Tài liệu mô tả: lưu đồ, đặc tả yêu cầu hoặc PUC", "minCount": 1, "required": true, "phase": "before_start"},
+    {"key": "commit", "label": "Commit mã nguồn", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "demo", "label": "Demo (ảnh, video hoặc liên kết)", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "software_test_report", "label": "Báo cáo kiểm thử", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "key": "design-handover",
+  "version": 1,
+  "title": "Chốt và bàn giao thiết kế",
+  "description": "Dùng khi chốt và bàn giao thiết kế cho khâu triển khai và cần Giám đốc duyệt bộ hồ sơ bàn giao.",
+  "approver": "director",
+  "requirements": [
+    {"key": "handover_package", "label": "Bộ hồ sơ bàn giao thiết kế", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

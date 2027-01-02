@@ -1,0 +1,12 @@
+{
+  "key": "fabrication",
+  "version": 1,
+  "title": "Gia công cơ khí",
+  "description": "Dùng khi gửi bản vẽ cho nhà cung cấp gia công và ghi nhận kết quả kiểm tra khi hàng về.",
+  "approver": "pm",
+  "requirements": [
+    {"key": "drawing_package", "label": "Bộ bản vẽ gửi gia công", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "quality_checklist", "label": "Phiếu kiểm tra chất lượng (QC)", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "inspection_photos", "label": "Ảnh kiểm tra hàng gia công", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

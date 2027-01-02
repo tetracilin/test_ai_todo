@@ -1,0 +1,10 @@
+{
+  "key": "integration",
+  "version": 1,
+  "title": "Tích hợp hệ thống",
+  "description": "Dùng khi tích hợp hệ thống và cần biên bản test tích hợp trước khi chuyển sang FAT.",
+  "approver": null,
+  "requirements": [
+    {"key": "integration_test_report", "label": "Biên bản test tích hợp hệ thống", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "key": "product-use-case",
+  "version": 1,
+  "title": "Viết PUC",
+  "description": "Dùng khi viết tài liệu PUC và cần tài liệu PUC làm bằng chứng hoàn thành.",
+  "approver": null,
+  "requirements": [
+    {"key": "puc_document", "label": "Tài liệu PUC", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

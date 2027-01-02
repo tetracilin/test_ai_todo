@@ -1,0 +1,11 @@
+{
+  "key": "power-connection-test",
+  "version": 1,
+  "title": "Test thông điện và kết nối",
+  "description": "Dùng khi test thông điện và kiểm tra kết nối của thiết bị sau khi lắp ráp, đi dây.",
+  "approver": "pm",
+  "requirements": [
+    {"key": "power_test_media", "label": "Ảnh hoặc video test nguồn và kết nối", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "power_test_report", "label": "Biên bản test thông điện và kết nối", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}

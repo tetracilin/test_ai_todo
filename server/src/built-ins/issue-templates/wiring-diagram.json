@@ -1,0 +1,11 @@
+{
+  "key": "wiring-diagram",
+  "version": 1,
+  "title": "Sơ đồ đi dây",
+  "description": "Dùng khi hoàn thiện sơ đồ đi dây và cần sơ đồ kèm phần BOM cho đi dây.",
+  "approver": null,
+  "requirements": [
+    {"key": "wiring_diagram", "label": "Sơ đồ đi dây", "minCount": 1, "required": true, "phase": "before_done"},
+    {"key": "wiring_parts", "label": "Phần BOM cho đi dây", "minCount": 1, "required": true, "phase": "before_done"}
+  ]
+}
