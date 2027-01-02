@@ -91,7 +91,8 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
 - **gbrain memory** — memory source for re-briefs first; knowledge-plane depth is an
   open question.
 - **Company skill repo** — company-wide skills that version, review, and roll out
-  (hermes-agent pattern as the template).
+  (hermes-agent pattern as the template). Ideas for agent-proposed skill creation and
+  updates, reviewed before rollout: `technical-spec/plans/2026-12-15-self-improving-skills-ideas.md`.
 - **AI provider accounts** — one control plane for every AI login: CLI sign-ins (OAuth), API
   keys and custom endpoints, with their state, their end date and the agents that use them.
   T3 AI Todo works with any model and provider (PC-014, issue #356; owner decision

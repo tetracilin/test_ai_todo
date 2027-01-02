@@ -155,6 +155,14 @@ export function gate(input) {
   if (input.drill === "fail" || input.drill === "needs-human") {
     return { mode: "drill", reason: input.drill };
   }
+  // A sweep can queue a dispatch before the first review finishes. Don't let it
+  // replace a blocking verdict on the same head. CI-only failures are retryable.
+  const reviews = (input.markers ?? []).map(parseMarker).filter((marker) => marker?.mode === "claude");
+  const blockedHeads = new Set(
+    reviews.filter((m) => m.verdict === "FAIL" || m.verdict === "NEEDS_HUMAN").map((m) => m.sha),
+  );
+  if (blockedHeads.has(pr.headRefOid)) return { mode: "skip", reason: "review already blocked this head" };
+
   if (input.automation !== "on") return { mode: "human", reason: "automation off" };
   if (pr.isCrossRepository) return { mode: "human", reason: "fork pull request" };
   if (pr.author?.is_bot) return { mode: "human", reason: "bot author" };
@@ -167,10 +175,9 @@ export function gate(input) {
 
   const patchId = input.policy?.patchId ?? "";
   if (patchId) {
-    const same = (input.markers ?? [])
-      .map(parseMarker)
-      .filter((marker) => marker && marker.mode === "claude" && marker.patch === patchId);
-    if (same.length > 0 && same.at(-1).verdict === "PASS") {
+    const latest = reviews.findLast((marker) => marker.patch === patchId);
+    // Older histories may contain both FAIL and PASS for the same SHA.
+    if (latest?.verdict === "PASS" && !blockedHeads.has(latest.sha)) {
       return { mode: "carry", reason: "same change as reviewed" };
     }
   }
@@ -330,13 +337,10 @@ export function decide(input) {
 }
 
 // ---------------------------------------------------------------- sweep
+// Branch updates and merges are not planned here: scripts/agent-merge-queue.mjs is their only writer.
 
 function byCreated(a, b) {
   return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.number - b.number;
-}
-
-function neverReviewed(pr) {
-  return !pr.agentReview || String(pr.agentReview.description ?? "").startsWith("not reviewed:");
 }
 
 function mayBeReviewed(pr) {
@@ -344,20 +348,13 @@ function mayBeReviewed(pr) {
 }
 
 export function sweep({ automation, maxDispatch = 3, prs = [] } = {}) {
-  const out = { disableAutoMerge: [], conflicts: [], updateBranch: null, dispatchReview: [] };
+  const out = { disableAutoMerge: [], conflicts: [], dispatchReview: [] };
   const ordered = [...prs].sort(byCreated);
   const on = automation === "on";
 
   if (!on) {
     out.disableAutoMerge = ordered.filter((pr) => pr.autoMergeRequest != null).map((pr) => pr.number);
   } else {
-    const withAuto = ordered.find((pr) => pr.autoMergeRequest != null && pr.mergeStateStatus === "BEHIND");
-    const drain = () =>
-      ordered.find(
-        (pr) => pr.mergeStateStatus === "BEHIND" && !pr.isDraft && mayBeReviewed(pr) && neverReviewed(pr),
-      );
-    out.updateBranch = (withAuto ?? drain())?.number ?? null;
-
     for (const pr of ordered) {
       if (pr.isDraft || pr.isCrossRepository || pr.mergeStateStatus !== "DIRTY") continue;
       const label = hasLabel(pr, LABELS.pr) ? REWORK_LABEL : NEEDS_HUMAN_LABEL;
@@ -405,7 +402,9 @@ function runClassify(args) {
   }
   let patch;
   try {
-    patch = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", base, head]);
+    // --full-index: patch-id reads the object ids of binary files, and git shortens them by the size
+    // of the clone. Without it the same migration has another id on another machine.
+    patch = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", base, head]);
   } catch (error) {
     usageError(`git diff failed: ${error instanceof Error ? error.message : String(error)}`);
   }

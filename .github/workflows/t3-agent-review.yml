@@ -198,7 +198,9 @@ jobs:
       pull-requests: read
       issues: read
     outputs:
-      result: ${{ steps.claude.outputs.structured_output }}
+      result: ${{ steps.pack.outputs.result }}
+      # Carries no text, so it arrives even when GitHub hides the result.
+      verdict: ${{ steps.pack.outputs.verdict }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -236,8 +238,10 @@ jobs:
           github_token: ${{ github.token }}
           # The sweep (t3-agent-sweep.yml) starts this workflow with workflow_dispatch as
           # github-actions[bot]. Without this the action stops with "Workflow initiated by
-          # non-human actor" and the review is never written. Only that one bot is allowed.
-          allowed_bots: "github-actions"
+          # non-human actor" and the review is never written. The factory app
+          # (t3-factory-bot) updates branches that are behind, so CI and this review then
+          # run as that app. Only these two bots are allowed; never use "*".
+          allowed_bots: "github-actions,t3-factory-bot"
           show_full_output: true
           prompt: |
             You are the independent reviewer for pull request #${{ needs.gate.outputs.pr }} in ${{ github.repository }}.
@@ -255,6 +259,14 @@ jobs:
             --permission-mode dontAsk
             --disallowedTools "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch,Read(//proc/**),Read(//home/runner/work/_temp/**)"
             --json-schema '${{ steps.schema.outputs.json }}'
+
+      # GitHub drops a whole job output when any part of it looks like a credential, even
+      # when the text only talks about one. Mask those shapes before the hand-over.
+      - name: Pack the answer for the next job
+        id: pack
+        env:
+          ANSWER: ${{ steps.claude.outputs.structured_output }}
+        run: node scripts/agent-answer-output.mjs pack >> "${GITHUB_OUTPUT}"
 
   publish:
     name: publish
@@ -297,6 +309,7 @@ jobs:
           POLICY: ${{ needs.gate.outputs.policy }}
           REVIEW_JOB: ${{ needs.review.result }}
           REVIEW_RESULT: ${{ needs.review.outputs.result }}
+          REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
           AUTOMATION: ${{ vars.T3_AGENT_AUTOMATION || 'off' }}
           DRILL: ${{ inputs.drill || 'none' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -315,11 +328,7 @@ jobs:
           gh api "repos/${REPO}/pulls/${PR}/commits" --paginate --jq '.[].commit.message | @json' \
             | jq -s '.' > messages.json
           printf '%s' "${POLICY}" > policy.json
-          if [ -n "${REVIEW_RESULT}" ] && printf '%s' "${REVIEW_RESULT}" | jq -e . > /dev/null 2>&1; then
-            printf '%s' "${REVIEW_RESULT}" > review.json
-          else
-            echo 'null' > review.json
-          fi
+          node scripts/agent-answer-output.mjs unpack-review > review.json
 
           jq -n \
             --arg mode "${MODE}" \
@@ -353,6 +362,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app.outputs.token }}
           PR: ${{ needs.gate.outputs.pr }}
+          MODE: ${{ needs.gate.outputs.mode }}
           SHA: ${{ needs.gate.outputs.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -369,19 +379,10 @@ jobs:
             gh pr edit "${PR}" --repo "${REPO}" --remove-label "${label}" || true
           done
 
-          # Order matters. Auto-merge can only be enabled while the pull request is
-          # still blocked, so enable it BEFORE the success status is posted.
+          # A PASS only puts the pull request in the merge line. t3-agent-sweep, the one writer
+          # per base, switches auto-merge on when its turn comes.
           if [ "$(jq -r .disableAutoMerge decision.json)" = "true" ]; then
             GH_TOKEN="${APP_TOKEN}" gh pr merge "${PR}" --repo "${REPO}" --disable-auto || true
-          fi
-          if [ "$(jq -r .enableAutoMerge decision.json)" = "true" ]; then
-            already="$(gh pr view "${PR}" --repo "${REPO}" --json autoMergeRequest --jq '.autoMergeRequest != null')"
-            if [ "${already}" != "true" ]; then
-              # A pull request that is already mergeable refuses auto-merge
-              # ("clean status"); merging it directly is the same outcome.
-              GH_TOKEN="${APP_TOKEN}" gh pr merge "${PR}" --repo "${REPO}" --auto --squash \
-                || GH_TOKEN="${APP_TOKEN}" gh pr merge "${PR}" --repo "${REPO}" --squash
-            fi
           fi
 
           state="$(jq -r .state decision.json)"
@@ -393,9 +394,9 @@ jobs:
               -f target_url="${RUN_URL}" > /dev/null
           fi
 
-          # A pull request that passed while behind its base branch waits for a branch
-          # update. Ask the sweep now instead of waiting for its timer.
-          if [ "$(jq -r .enableAutoMerge decision.json)" = "true" ]; then
+          # The line can move: this one joined it, left the front after a FAIL, or got the
+          # owner's override for this head.
+          if [ "${MODE}" = "override" ] || [ "$(jq -r '.enableAutoMerge or .disableAutoMerge' decision.json)" = "true" ]; then
             gh workflow run t3-agent-sweep.yml --repo "${REPO}" --ref develop || true
           fi
 

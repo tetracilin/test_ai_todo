@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -295,16 +297,49 @@ test("gate row 12: the same reviewed change carries its PASS", () => {
   assert.deepEqual(gate(gateInput({ markers: [marker()] })), { mode: "carry", reason: "same change as reviewed" });
 });
 
-test("gate: a FAIL marker, another patch and a drill marker all give review", () => {
-  assert.equal(gate(gateInput({ markers: [marker({ verdict: "FAIL" })] })).mode, "review");
+test("gate: a queued sweep cannot retry a rejected head or replace its status", () => {
+  const markers = [marker({ verdict: "FAIL" })];
+  const retry = gate(gateInput({ event: "workflow_dispatch", checks: FOUR_OK, markers }));
+  assert.deepEqual(retry, { mode: "skip", reason: "review already blocked this head" });
+  assert.equal(decide({ mode: retry.mode }).state, "none");
+});
+
+test("gate: a FAIL on a previous head, another patch and a drill marker all give review", () => {
+  assert.equal(gate(gateInput({ markers: [marker({ sha: OTHER_SHA, verdict: "FAIL" })] })).mode, "review");
   assert.equal(gate(gateInput({ markers: [marker({ patch: "p2" })] })).mode, "review");
   assert.equal(gate(gateInput({ markers: [marker({ mode: "drill" })] })).mode, "review");
   assert.equal(gate(gateInput({ markers: [marker({ mode: "override", verdict: "NONE" })] })).mode, "review");
 });
 
-test("gate: the newest of two markers wins", () => {
-  assert.equal(gate(gateInput({ markers: [marker({ verdict: "PASS" }), marker({ verdict: "FAIL" })] })).mode, "review");
-  assert.equal(gate(gateInput({ markers: [marker({ verdict: "FAIL" }), marker({ verdict: "PASS" })] })).mode, "carry");
+test("gate: a blocking review wins on its own head, in either order, even without a patch id", () => {
+  for (const verdict of ["FAIL", "NEEDS_HUMAN"]) {
+    const block = marker({ verdict });
+    for (const markers of [[block], [marker(), block], [block, marker()]]) {
+      assert.equal(gate(gateInput({ markers })).mode, "skip");
+      assert.equal(gate(gateInput({ markers, policy: { patchId: "" }, reviewsToday: 12 })).mode, "skip");
+    }
+    const markers = [block];
+    assert.equal(gate(gateInput({ markers, automation: "off" })).mode, "skip");
+    assert.equal(gate(gateInput({ markers, event: "workflow_dispatch", override: "approve" })).mode, "override");
+  }
+});
+
+test("gate: a new head can be reviewed and a clean PASS on it supersedes the old failure", () => {
+  const failed = marker({ sha: OTHER_SHA, verdict: "FAIL" });
+  assert.equal(gate(gateInput({ markers: [failed], policy: { patchId: "p2" } })).mode, "review");
+  assert.equal(gate(gateInput({ markers: [failed, marker()] })).mode, "carry");
+  assert.equal(gate(gateInput({ markers: [marker(), failed] })).mode, "review");
+});
+
+test("gate: never carry a contradictory PASS from an older rejected head", () => {
+  const markers = [marker({ sha: OTHER_SHA, verdict: "FAIL" }), marker({ sha: OTHER_SHA })];
+  assert.equal(gate(gateInput({ markers })).mode, "review");
+  assert.equal(gate(gateInput({ markers: [marker({ sha: OTHER_SHA })] })).mode, "carry");
+});
+
+test("gate: a CI-only failure does not block review after CI recovers on the same head", () => {
+  const markers = [marker({ mode: "ci", verdict: "FAIL" })];
+  assert.equal(gate(gateInput({ markers })).mode, "review");
 });
 
 test("gate: an empty patch id never carries", () => {
@@ -573,7 +608,13 @@ function plan(prs, extra = {}) {
   return sweep({ automation: "on", maxDispatch: 3, prs, ...extra });
 }
 
-test("sweep: automation off disables every auto-merge and updates nothing", () => {
+// Branch updates and the order of merges: agent-merge-queue.test.mjs.
+test("sweep: it never plans a branch update", () => {
+  const behind = sweepPr(1, { mergeStateStatus: "BEHIND", autoMergeRequest: { enabledAt: "x" } });
+  assert.deepEqual(Object.keys(plan([behind])).sort(), ["conflicts", "disableAutoMerge", "dispatchReview"]);
+});
+
+test("sweep: automation off disables every auto-merge", () => {
   const prs = [
     sweepPr(1, { autoMergeRequest: { enabledAt: "x" }, mergeStateStatus: "BEHIND" }),
     sweepPr(2),
@@ -582,24 +623,7 @@ test("sweep: automation off disables every auto-merge and updates nothing", () =
   ];
   const result = plan(prs, { automation: "off" });
   assert.deepEqual(result.disableAutoMerge, [1, 3]);
-  assert.equal(result.updateBranch, null);
   assert.deepEqual(result.conflicts, []);
-});
-
-test("sweep: of two behind pull requests only the older is updated", () => {
-  const prs = [
-    sweepPr(5, { createdAt: "2026-11-05T00:00:00Z", mergeStateStatus: "BEHIND", autoMergeRequest: { enabledAt: "x" } }),
-    sweepPr(4, { createdAt: "2026-11-04T00:00:00Z", mergeStateStatus: "BEHIND", autoMergeRequest: { enabledAt: "x" } }),
-  ];
-  assert.equal(plan(prs).updateBranch, 4);
-});
-
-test("sweep: an auto-merge pull request that is behind comes before an older one without", () => {
-  const prs = [
-    sweepPr(2, { createdAt: "2026-11-02T00:00:00Z", mergeStateStatus: "BEHIND", agentReview: null }),
-    sweepPr(9, { createdAt: "2026-11-09T00:00:00Z", mergeStateStatus: "BEHIND", autoMergeRequest: { enabledAt: "x" } }),
-  ];
-  assert.equal(plan(prs).updateBranch, 9);
 });
 
 test("sweep: DIRTY gets a label by the agent-pr label, once", () => {
@@ -646,24 +670,9 @@ test("sweep: at most maxDispatch, oldest first", () => {
   assert.deepEqual(plan(prs, { maxDispatch: 2 }).dispatchReview, [1, 2]);
 });
 
-test("sweep: with no auto-merge pull request behind, the oldest never-reviewed one is updated", () => {
-  const prs = [
-    sweepPr(1, { createdAt: "2026-11-01T00:00:00Z", mergeStateStatus: "BEHIND", labels: [{ name: "factory-hold" }], agentReview: null }),
-    sweepPr(2, { createdAt: "2026-11-02T00:00:00Z", mergeStateStatus: "BEHIND", author: { login: "dependabot", is_bot: true }, agentReview: null }),
-    sweepPr(3, { createdAt: "2026-11-03T00:00:00Z", mergeStateStatus: "BEHIND", isCrossRepository: true, agentReview: null }),
-    sweepPr(4, { createdAt: "2026-11-04T00:00:00Z", mergeStateStatus: "BEHIND", isDraft: true, agentReview: null }),
-    sweepPr(5, { createdAt: "2026-11-05T00:00:00Z", mergeStateStatus: "BEHIND", agentReview: { state: "success", description: "PASS - merges automatically (tier low, dial 4)" } }),
-    sweepPr(6, { createdAt: "2026-11-06T00:00:00Z", mergeStateStatus: "BEHIND", agentReview: { state: "success", description: "not reviewed: automation off; human merge" } }),
-    sweepPr(7, { createdAt: "2026-11-07T00:00:00Z", mergeStateStatus: "BEHIND", agentReview: null }),
-  ];
-  assert.equal(plan(prs).updateBranch, 6);
-  assert.equal(plan(prs.slice(0, 5)).updateBranch, null);
-});
-
 test("sweep: UNKNOWN causes nothing", () => {
   const prs = [sweepPr(1, { mergeStateStatus: "UNKNOWN", autoMergeRequest: { enabledAt: "x" }, agentReview: null })];
   const result = plan(prs);
-  assert.equal(result.updateBranch, null);
   assert.deepEqual(result.conflicts, []);
 });
 
@@ -673,6 +682,30 @@ test("command line: gate reads stdin and prints JSON", () => {
   const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../agent-merge-policy.mjs");
   const out = execFileSync("node", [script, "gate"], { input: JSON.stringify(gateInput({ automation: "off" })), encoding: "utf8" });
   assert.deepEqual(JSON.parse(out), { mode: "human", reason: "automation off" });
+});
+
+test("command line: the patch id of a binary change is the same in every clone", () => {
+  // git shortens object ids by the size of the clone, and patch-id reads them for binary files.
+  // Migration snapshots are binary here: #411 had another id on KVM8 than in Actions.
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../agent-merge-policy.mjs");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "patch-id-"));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8", stdio: "pipe" }).trim();
+  const id = () => JSON.parse(execFileSync("node", [script, "classify", "--base", "HEAD^1", "--head", "HEAD", "--dial", "2"], { cwd: dir, encoding: "utf8" })).patchId;
+  try {
+    git("init", "-q");
+    for (const byte of [1, 2, 3]) {
+      writeFileSync(path.join(dir, "snapshot.bin"), Buffer.from([0, byte]));
+      git("add", "-A");
+      git("commit", "-q", "-m", `${byte}`);
+    }
+    const ids = [8, 9, 12].map((length) => (git("config", "core.abbrev", String(length)), id()));
+    assert.match(ids[0], /^[0-9a-f]{40}$/);
+    assert.deepEqual(ids, [ids[0], ids[0], ids[0]]);
+    git("checkout", "-q", "HEAD^1");
+    assert.notEqual(id(), ids[0], "other binary content is another change");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("command line: a usage error exits 2", () => {

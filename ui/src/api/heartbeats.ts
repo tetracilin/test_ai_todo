@@ -84,6 +84,8 @@ export interface HeartbeatRunListOptions {
   summary?: boolean;
   status?: string[];
   issueId?: string;
+  adapterType?: string;
+  model?: string;
   from?: string;
   to?: string;
 }
@@ -96,6 +98,8 @@ export const heartbeatsApi = {
     if (options.summary) searchParams.set("summary", "true");
     if (options.status && options.status.length > 0) searchParams.set("status", options.status.join(","));
     if (options.issueId) searchParams.set("issueId", options.issueId);
+    if (options.adapterType) searchParams.set("adapterType", options.adapterType);
+    if (options.model) searchParams.set("model", options.model);
     if (options.from) searchParams.set("from", options.from);
     if (options.to) searchParams.set("to", options.to);
     const qs = searchParams.toString();

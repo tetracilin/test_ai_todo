@@ -87,7 +87,7 @@ function nextStep(input, decision) {
   const { verdict } = decision;
   if (verdict === "PASS") {
     if (decision.enableAutoMerge) {
-      return "Auto-merge is on. GitHub merges this when the branch is up to date and every check is green. To undo it after the merge, use the Revert button on this pull request.";
+      return "This is in the merge line. The factory updates the branch when its turn comes, and GitHub merges it when every check is green. To undo it after the merge, use the Revert button on this pull request.";
     }
     const reasons = (input.policy?.reasons ?? []).map((reason) => clean(reason, LIMIT_TEXT)).join("; ") || "it is not eligible for automatic merge";
     return `This passed review. It waits for the owner because: ${reasons}. Merge it with the Merge button.`;
