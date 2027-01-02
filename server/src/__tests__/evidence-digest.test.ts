@@ -33,7 +33,7 @@ describe("evidence digest preview route guards (no database)", () => {
   const companyId = "00000000-0000-4000-8000-000000000001";
   const otherCompanyId = "00000000-0000-4000-8000-000000000002";
   it("answers 400 for a wrong date", async () => {
-    for (const at of ["not-a-date", "2027-13-45"]) {
+    for (const at of ["not-a-date", "2027-13-45", "2027-02-30", "2027-00-10", "2027-01-02T25:00:00Z"]) {
       const res = await request(appFor(fakeDb, boardActor(companyId))).get(path(companyId)).query({ at });
       expect(res.status, at).toBe(400);
     }
