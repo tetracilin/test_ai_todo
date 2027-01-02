@@ -452,6 +452,7 @@ describe("messages the DM route sends today", () => {
     "brief_current",
     "brief_no_current",
     "brief_no_open_issue",
+    "brief_nothing_ready",
   ] as const;
 
   it("never send an engineer to a verb that only answers with the help text", () => {

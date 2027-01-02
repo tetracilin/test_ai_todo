@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { issues } from "@paperclipai/db";
 import { renderWp0Message } from "@paperclipai/shared";
 import { captureIssueTitle, triageOriginId } from "./discord-capture.js";
 import { countEvidenceForIssue } from "./issue-evidence-links.js";
 import { listEvidenceRequirements } from "./issue-evidence-requirements.js";
+import { issueService } from "./issues.js";
 
 // WP-0 verb 2 (story 9): the deterministic re-brief — current Issue, its
 // missing required evidence, next Issue. No model is asked.
@@ -29,13 +30,6 @@ function ownIssue(companyId: string, userId: string) {
 
 /** critical, high, medium, low, then anything unexpected last. */
 const priorityRank = sql`case ${issues.priority} when 'critical' then 0 when 'high' then 1 when 'medium' then 2 when 'low' then 3 else 4 end`;
-/** An open blocker is a `blocks` relation whose blocking Issue is still open. */
-const noOpenBlocker = (companyId: string) => sql`not exists (
-  select 1 from issue_relations r inner join issues b on b.id = r.issue_id
-  where r.company_id = ${companyId} and r.related_issue_id = ${issues.id}
-    and r.type = 'blocks' and b.company_id = ${companyId}
-    and b.hidden_at is null and b.status not in ('done', 'cancelled')
-)`;
 const cardName = (issue: { id: string; identifier: string | null }) => issue.identifier ?? issue.id;
 
 export function discordBriefService(db: Db) {
@@ -43,15 +37,27 @@ export function discordBriefService(db: Db) {
   return {
     /** The reply to "tóm tắt" for this engineer, always within one Discord message. */
     brief: async (companyId: string, userId: string): Promise<string> => {
-      const [current, next] = await Promise.all([
+      const [current, todoRows] = await Promise.all([
         db.select(cardColumns).from(issues)
           .where(and(ownIssue(companyId, userId), eq(issues.status, "in_progress")))
           .orderBy(desc(issues.updatedAt), desc(issues.createdAt), desc(issues.id)).limit(1).then((r) => r[0] ?? null),
         db.select(cardColumns).from(issues)
-          .where(and(ownIssue(companyId, userId), eq(issues.status, "todo"), noOpenBlocker(companyId)))
-          .orderBy(priorityRank, asc(issues.createdAt), asc(issues.id)).limit(1).then((r) => r[0] ?? null),
+          .where(and(ownIssue(companyId, userId), eq(issues.status, "todo")))
+          .orderBy(priorityRank, asc(issues.createdAt), asc(issues.id)),
       ]);
-      if (!current && !next) return renderWp0Message("brief_no_open_issue");
+      let next: (typeof todoRows)[number] | null = null;
+      if (todoRows.length > 0) {
+        // Paperclip's own rules: only a done blocker resolves the dependent;
+        // cancelled and hidden blockers stay unresolved, and so does a done
+        // blocker whose workspace has not finished syncing back.
+        const readiness = await issueService(db).listDependencyReadiness(companyId, todoRows.map((row) => row.id));
+        next = todoRows.find((row) => readiness.get(row.id)?.isDependencyReady === true) ?? null;
+      }
+      if (!current && !next) {
+        const open = await db.select({ id: issues.id }).from(issues)
+          .where(and(ownIssue(companyId, userId), notInArray(issues.status, ["done", "cancelled"]))).limit(1);
+        return renderWp0Message(open.length > 0 ? "brief_nothing_ready" : "brief_no_open_issue");
+      }
       if (!current) {
         return renderWp0Message("brief_no_current", {
           card: cardName(next!), title: captureIssueTitle(next!.title), url: issueUrl(next!),

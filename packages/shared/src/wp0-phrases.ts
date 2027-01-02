@@ -197,6 +197,7 @@ export const WP0_MESSAGE_IDS = [
   "brief_current",
   "brief_no_current",
   "brief_no_open_issue",
+  "brief_nothing_ready",
   "confidential_refused",
   "confidential_refused_no_path",
   "agent_downtime",
@@ -408,7 +409,14 @@ export const WP0_MESSAGE_TEMPLATES: Record<Wp0MessageId, Wp0MessageTemplate> = {
       'Bạn chưa có thẻ nào đang mở. Nhắn "{{phrase.capture}}:" rồi viết nội dung việc để mình mở thẻ mới.',
     vars: [],
     retryOwner: null,
-    usage: "Re-brief with no in-progress and no next Issue of this engineer.",
+    usage: "Re-brief with no open Issue of this engineer at all.",
+  },
+  brief_nothing_ready: {
+    template:
+      "Bạn có thẻ đang mở nhưng chưa có thẻ nào sẵn sàng để làm: thẻ đang ở cột chờ, đang bị chặn hoặc đang chờ duyệt. Bạn xem trên Paperclip nhé.",
+    vars: [],
+    retryOwner: null,
+    usage: "Re-brief with open Issues of this engineer, but none in progress and none ready to start.",
   },
   // PC-004 AC3 / C16: confidential content is refused and nothing is stored.
   confidential_refused: {
