@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { compare, dependents, predict, workspaceOf } from "../test-impact.mjs";
+import { compare, dependents, predict, projectsOf, workspaceOf } from "../test-impact.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../test-impact.mjs", import.meta.url));
 const pkg = (name, ...deps) => JSON.stringify({ name, dependencies: Object.fromEntries(deps.map((dep) => [dep, "workspace:*"])) });
@@ -108,7 +108,18 @@ test("compare: a failure outside the prediction is a miss; no failure proves not
   assert.deepEqual(compare([{ id: 5, prediction, failed: null }]).unreadable, [5]);
 });
 
-test("the command reads two commits from git, and says full when it cannot", () => {
+test("the discord bridge is a project of its own; failures of suites that are not modelled are named, not missed", () => {
+  const bridge = new Map(files).set("vitest.config.ts", 'projects: ["ui"]').set("discord-bridge/package.json", pkg("discord-bridge"))
+    .set("discord-bridge/vitest.config.ts", "").set("discord-bridge/src/config.ts", "").set("discord-bridge/src/config.test.ts", 'import "./config.js";').set("discord-bridge/src/health.test.ts", "");
+  assert.deepEqual(projectsOf(bridge), ["ui", "discord-bridge"]);
+  const result = predict({ files: bridge, projects: projectsOf(bridge), changes: [{ status: "M", path: "discord-bridge/src/config.ts" }] });
+  assert.deepEqual(result.tests, ["discord-bridge/src/config.test.ts"]);
+  const seen = compare([{ id: 1, prediction: result, failed: ["scripts/__tests__/x.test.mjs", "packages/mcp-server/src/a.test.ts", "ui/src/Page.test.tsx"] }]);
+  assert.deepEqual(seen.outOfScope.map((entry) => entry.test), ["scripts/__tests__/x.test.mjs", "packages/mcp-server/src/a.test.ts"]);
+  assert.deepEqual([seen.missed.map((entry) => entry.test), seen.failures], [["ui/src/Page.test.tsx"], 1]);
+});
+
+test("the command reads two commits from git, and says so when it cannot", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "impact-"));
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe" });
   const call = (...args) => JSON.parse(execFileSync(process.execPath, [SCRIPT, "predict", ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "" } }));
@@ -126,7 +137,10 @@ test("the command reads two commits from git, and says full when it cannot", () 
     git("mv", "ui/src/Button.tsx", "ui/src/Knob.tsx");
     git("commit", "-q", "-m", "c");
     assert.equal(call("--base", "HEAD^1", "--head", "HEAD").mode, "full");
-    assert.equal(call("--base", "nothing", "--head", "HEAD").mode, "full");
+    const unread = call("--base", "nothing", "--head", "HEAD");
+    assert.equal(unread.mode, "unreadable", "no prediction is not the prediction \"everything\"");
+    const result = compare([{ id: 9, prediction: unread, failed: ["ui/src/Page.test.tsx"] }]);
+    assert.deepEqual([result.unreadable, result.missed, result.failures], [[9], [], 0]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -7,7 +7,9 @@
  *   node scripts/test-impact.mjs compare < records.json    [{id, prediction, failed: [test files]}]
  *
  * It reads both commits from git, so it can be replayed on old commits without a checkout.
- * Rule: a reason to doubt selects more, never less. `full` means every test.
+ * Rule: a reason to doubt selects more, never less. `full` means every test in `scope`: the vitest
+ * projects of vitest.config.ts and discord-bridge. Script tests (node --test, python) are not
+ * modelled; they always run. `unreadable` means that there is no prediction.
  */
 
 import { execFileSync } from "node:child_process";
@@ -64,7 +66,7 @@ export function predict({ changes, files, projects, failures = [] }) {
   const tests = [...files.keys()].filter((file) => TEST.test(file) && projects.some((dir) => file.startsWith(`${dir}/`)));
   const projectOf = (file) => projects.filter((dir) => file.startsWith(`${dir}/`)).sort((a, b) => b.length - a.length)[0];
   const unknowns = [];
-  const full = (reason) => ({ mode: "full", reasons: [reason], unknowns, tests: tests.sort(), total: tests.length });
+  const full = (reason) => ({ mode: "full", reasons: [reason], unknowns, scope: projects, tests: tests.sort(), total: tests.length });
   if (changes.length === 0) return full("no changed file was found");
   for (const { status, path: file } of changes) {
     if (!/^[AM]$/.test(status)) return full(`${file}: renamed, deleted or unusual change (${status})`);
@@ -146,13 +148,21 @@ export function predict({ changes, files, projects, failures = [] }) {
     else if ([...local].some((file) => !SOURCE.test(file))) take(test, `a changed file is not source code (${dir})`);
     else if (unsure) { unknowns.push(unsure); take(test, `cannot be judged (${dir})`); }
   }
-  return { mode: selected.size === 0 ? "none" : "selected", reasons: [...reasons], unknowns: [...new Set(unknowns)], tests: [...selected].sort(), total: tests.length };
+  return { mode: selected.size === 0 ? "none" : "selected", reasons: [...reasons], unknowns: [...new Set(unknowns)], scope: projects, tests: [...selected].sort(), total: tests.length };
 }
 
-/** records: [{id, prediction, failed}]. A miss is a real failure outside the prediction. */
+/**
+ * records: [{id, prediction, failed}]. A miss is a real failure outside the prediction.
+ * A failure of a suite that the prediction does not model is listed in `outOfScope`, and a record
+ * without a readable prediction or log in `unreadable`. Neither says anything about misses.
+ */
 export function compare(records) {
-  const out = { runs: records.length, runsWithFailure: 0, failures: 0, missed: [], unreadable: [], byMode: {}, exposure: {} };
-  for (const { id, prediction, failed } of records) {
+  const out = { runs: records.length, runsWithFailure: 0, failures: 0, missed: [], outOfScope: [], unreadable: [], byMode: {}, exposure: {} };
+  for (const { id, prediction, failed: all } of records) {
+    if (prediction.mode === "unreadable") { out.unreadable.push(id); continue; }
+    const modelled = (test) => !prediction.scope || (TEST.test(test) && prediction.scope.some((dir) => test.startsWith(`${dir}/`)));
+    const failed = all && all.filter(modelled);
+    for (const test of all ?? []) if (!modelled(test)) out.outOfScope.push({ id, test });
     const mode = (out.byMode[prediction.mode] ??= { runs: 0, failures: 0, selected: 0, total: 0 });
     mode.runs += 1;
     mode.selected += prediction.tests.length;
@@ -195,6 +205,8 @@ export function projectsOf(files) {
   const block = /projects\s*:\s*\[([^\]]*)\]/.exec(files.get("vitest.config.ts") ?? "");
   const dirs = block ? [...block[1].replace(/\/\/.*$/gm, "").matchAll(/"([^"]+)"/g)].map((match) => match[1]) : [];
   if (dirs.length === 0) throw new Error("no projects in vitest.config.ts");
+  // Not a workspace package: it has its own lockfile, and the unit job runs it separately.
+  if (files.has("discord-bridge/vitest.config.ts")) dirs.push("discord-bridge");
   return dirs;
 }
 
@@ -224,7 +236,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       result = predictCommit(option("--base"), option("--head"), option("--failures") ? JSON.parse(readFileSync(option("--failures"), "utf8")) : []);
     } catch (error) {
-      result = { mode: "full", reasons: [`the change could not be read: ${error.message}`], unknowns: [], tests: [], total: 0 };
+      result = { mode: "unreadable", reasons: [`the change could not be read, so there is no prediction: ${error.message}`], unknowns: [], tests: [], total: 0 };
     }
     console.log(JSON.stringify(result));
     if (process.env.GITHUB_STEP_SUMMARY) {
