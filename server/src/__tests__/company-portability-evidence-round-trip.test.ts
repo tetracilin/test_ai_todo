@@ -151,7 +151,7 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     const reportItemId = randomUUID();
     const sheetItemId = randomUUID();
     await db.insert(issueEvidenceRequirements).values([
-      { id: reportItemId, companyId: sourceCompanyId, issueId: sourceIssueId, key: "test_report", label: "Biên bản thử nghiệm", position: 0, templateKey: "commissioning", templateVersion: 2 },
+      { id: reportItemId, companyId: sourceCompanyId, issueId: sourceIssueId, key: "test_report", label: "Biên bản thử nghiệm", position: 0, templateKey: "commissioning", templateVersion: 2, templateApprover: "pm" },
       { id: sheetItemId, companyId: sourceCompanyId, issueId: sourceIssueId, key: "brief", label: "Yêu cầu công việc", position: 1, minCount: 2, required: false, phase: "before_start" },
     ]);
 
@@ -243,6 +243,14 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     expect(exportedTask).toBeDefined();
     expect(exportedTask?.documents?.map((document) => document.key)).toContain("dossier");
     expect(exportedTask?.attachments?.map((attachment) => attachment.source)).toEqual(["bot"]);
+    expect(exportedTask?.evidenceRequirements?.map(({ key, templateVersion, templateApprover }) => [
+      key,
+      templateVersion,
+      templateApprover,
+    ])).toEqual([
+      ["test_report", 2, "pm"],
+      ["brief", null, null],
+    ]);
     expect(exportedTask?.evidenceLinks?.map((link) => [link.objectRef, link.source])).toEqual(
       expect.arrayContaining([
         ["teable:row:tblIntake/recFlow14", "bot"],
@@ -353,8 +361,8 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
       .where(eq(issueEvidenceRequirements.issueId, importedIssue!.id))
       .orderBy(asc(issueEvidenceRequirements.position));
     expect(importedItems).toMatchObject([
-      { companyId: targetCompanyId, key: "test_report", label: "Biên bản thử nghiệm", minCount: 1, required: true, phase: "before_done", templateKey: "commissioning", templateVersion: 2 },
-      { companyId: targetCompanyId, key: "brief", label: "Yêu cầu công việc", minCount: 2, required: false, phase: "before_start", templateKey: null, templateVersion: null },
+      { companyId: targetCompanyId, key: "test_report", label: "Biên bản thử nghiệm", minCount: 1, required: true, phase: "before_done", templateKey: "commissioning", templateVersion: 2, templateApprover: "pm" },
+      { companyId: targetCompanyId, key: "brief", label: "Yêu cầu công việc", minCount: 2, required: false, phase: "before_start", templateKey: null, templateVersion: null, templateApprover: null },
     ]);
     const [importedReportItem, importedBriefItem] = importedItems;
     expect(importedReportItem!.id).not.toBe(reportItemId);
@@ -373,6 +381,73 @@ describeEmbeddedPostgres("company portability evidence round trip", () => {
     // from, so a reset to the "manual" default would silently move the band.
     expect(importedAttachments[0]?.source).toBe("bot");
     expect(importedAttachments[0]?.requirementId).toBe(importedReportItem!.id);
+  }, 120_000);
+
+  it("imports a bundle written before the approver was carried as null", async () => {
+    const storage = createMemoryStorage();
+    const portability = companyPortabilityService(db, storage);
+
+    const sourceCompanyId = randomUUID();
+    await db.insert(companies).values({
+      id: sourceCompanyId,
+      name: "Approver Source Co",
+      issuePrefix: "APS",
+      requireBoardApprovalForNewAgents: false,
+    });
+    const sourceIssueId = randomUUID();
+    await db.insert(issues).values({
+      id: sourceIssueId,
+      companyId: sourceCompanyId,
+      identifier: "APS-1",
+      title: "Delivery with an approver",
+      description: "",
+      status: "todo",
+      priority: "medium",
+    });
+    await db.insert(issueEvidenceRequirements).values({
+      companyId: sourceCompanyId,
+      issueId: sourceIssueId,
+      key: "test_report",
+      label: "Biên bản thử nghiệm",
+      position: 0,
+      templateKey: "commissioning",
+      templateVersion: 2,
+      templateApprover: "pm",
+    });
+
+    const exported = await portability.exportBundle(sourceCompanyId, {
+      include: { company: true, agents: false, projects: false, issues: true },
+    });
+    const files = { ...exported.files };
+    const extensionPath = Object.keys(files).find((entry) => entry.endsWith(".paperclip.yaml"));
+    expect(extensionPath).toBeDefined();
+    const extensionText = files[extensionPath!];
+    expect(typeof extensionText).toBe("string");
+    expect(extensionText).toContain('templateApprover: "pm"');
+    files[extensionPath!] = (extensionText as string).replace(/^\s*templateApprover:.*\r?\n/gm, "");
+
+    const result = await portability.importBundle(
+      {
+        source: { type: "inline", rootPath: exported.rootPath, files },
+        include: { company: true, agents: false, projects: false, issues: true },
+        target: { mode: "new_company", newCompanyName: "Approver Target Co" },
+        collisionStrategy: "rename",
+      },
+      "user-approver-old-bundle",
+    );
+
+    const [importedIssue] = await db
+      .select({ id: issues.id })
+      .from(issues)
+      .where(and(eq(issues.companyId, result.company.id), eq(issues.title, "Delivery with an approver")));
+    expect(importedIssue).toBeDefined();
+    const importedItems = await db
+      .select()
+      .from(issueEvidenceRequirements)
+      .where(eq(issueEvidenceRequirements.issueId, importedIssue!.id));
+    expect(importedItems).toMatchObject([
+      { key: "test_report", templateKey: "commissioning", templateVersion: 2, templateApprover: null },
+    ]);
   }, 120_000);
 
   it("dedupes an external object when the same bundle is imported into a company that already holds it", async () => {

@@ -9,6 +9,11 @@ import { issues } from "./issues.js";
 export const EVIDENCE_REQUIREMENT_PHASES = ["before_start", "before_done"] as const;
 export type EvidenceRequirementPhase = (typeof EVIDENCE_REQUIREMENT_PHASES)[number];
 
+// Who approves the work a template describes. Copied onto the Issue with the
+// items, so a later template version never changes who approves running work.
+export const TEMPLATE_APPROVERS = ["pm", "director"] as const;
+export type TemplateApprover = (typeof TEMPLATE_APPROVERS)[number];
+
 /**
  * One item of the evidence list an Issue carries. The rows are a copy made when
  * a template is applied, so a later template version never changes running work.
@@ -27,6 +32,7 @@ export const issueEvidenceRequirements = pgTable(
     position: integer("position").notNull().default(0),
     templateKey: text("template_key"),
     templateVersion: integer("template_version"),
+    templateApprover: text("template_approver").$type<TemplateApprover>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
@@ -36,6 +42,10 @@ export const issueEvidenceRequirements = pgTable(
     phaseCheck: check(
       "issue_evidence_requirements_phase_check",
       sql`${table.phase} in ('before_start', 'before_done')`,
+    ),
+    templateApproverCheck: check(
+      "issue_evidence_requirements_template_approver_check",
+      sql`${table.templateApprover} is null or ${table.templateApprover} in ('pm', 'director')`,
     ),
   }),
 );

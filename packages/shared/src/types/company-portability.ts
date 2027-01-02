@@ -2,6 +2,7 @@ import type { AgentEnvConfig } from "./secrets.js";
 import type { RoutineVariable } from "./routine.js";
 import type { IssueCommentAuthorType, PermissionKey } from "../constants.js";
 import type { EvidenceRequirementPhase } from "../evidence-requirements.js";
+import type { IssueTemplateApprover } from "../issue-templates.js";
 import type { IssueCommentMetadata, IssueCommentPresentation } from "./issue.js";
 
 export interface CompanyPortabilityInclude {
@@ -242,6 +243,8 @@ export interface CompanyPortabilityIssueEvidenceRequirementManifestEntry {
   phase: EvidenceRequirementPhase;
   templateKey: string | null;
   templateVersion: number | null;
+  /** Who approves the work, copied onto the task (schemaVersion >= 9); absent in older bundles. */
+  templateApprover: IssueTemplateApprover | null;
 }
 
 export interface CompanyPortabilityIssueManifestEntry {
