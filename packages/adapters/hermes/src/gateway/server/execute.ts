@@ -273,10 +273,12 @@ function buildHeaders(input: {
 }
 
 // True when the agent was named with @ on a task that is not assigned to it. An assignee can get the
-// same wake reason, so the assignee decides; when it is unknown, the usual contract stays.
+// same wake reason, so the assignee decides; when it is unknown, the usual contract stays. A retry has
+// its own wake reason, but the server copies `source` from the first run.
 function isMentionOnlyWake(ctx: AdapterExecutionContext): boolean {
   const issue = parseObject(ctx.context.paperclipIssue);
-  return ctx.context.wakeReason === "issue_comment_mentioned"
+  const mentioned = ctx.context.source === "comment.mention" || ctx.context.wakeReason === "issue_comment_mentioned";
+  return mentioned
     && "assigneeAgentId" in issue
     && issue.assigneeAgentId !== ctx.agent.id;
 }

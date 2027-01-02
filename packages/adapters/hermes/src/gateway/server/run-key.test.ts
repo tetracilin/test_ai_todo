@@ -109,7 +109,20 @@ describe("run key: who may close the task", () => {
     expect(body.input).not.toContain("clear final disposition");
   });
 
+  it.each(["workspace_busy_retry", "process_lost_retry", "missing_issue_comment"])(
+    "still does not tell a mentioned agent to close the task in a retry (%s)",
+    async (wakeReason) => {
+      const context = { wakeReason, source: "comment.mention", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-2" } };
+      const { body } = await run({ context });
+      expect(body.instructions).not.toContain('"status":"done"');
+      expect(body.instructions).not.toContain('"status":"blocked"');
+      expect(body.input).not.toContain("clear final disposition");
+    },
+  );
+
   it.each([
+    ["reviews a task of another agent", { wakeReason: "execution_review_requested", source: "issue.execution_stage", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-2" } }],
+    ["was mentioned first and is the assignee at the retry", { wakeReason: "workspace_busy_retry", source: "comment.mention", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-1" } }],
     ["is the assignee and is mentioned", mention({ id: "issue-1", assigneeAgentId: "agent-1" })],
     ["is mentioned and the assignee is unknown", mention()],
     ["was given the task", { wakeReason: "issue_assigned", paperclipIssue: { id: "issue-1", assigneeAgentId: "agent-1" } }],
