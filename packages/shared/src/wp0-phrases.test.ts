@@ -363,15 +363,55 @@ describe("WP0_MESSAGE_TEMPLATES", () => {
 });
 
 describe("renderWp0HelpMessage", () => {
-  it("returns the whole table, and nothing the table cannot answer", () => {
+  const COMING_SOON = "Sắp có, hiện chưa dùng được:";
+
+  it("names every verb, and nothing the table cannot answer", () => {
     const help = renderWp0HelpMessage();
     for (const verbId of WP0_VERB_IDS) {
-      const phrase = WP0_VERB_PHRASES[verbId];
-      expect(help, verbId).toContain(`"${phrase.canonical}"`);
-      expect(help, verbId).toContain(phrase.help);
+      expect(help, verbId).toContain(`"${WP0_VERB_PHRASES[verbId].canonical}"`);
     }
     for (const quoted of help.matchAll(/"([^"]+)"/gu)) {
       expect(resolveWp0Verb(quoted[1] as string), quoted[1]).not.toBeNull();
+    }
+  });
+
+  it("describes only the verbs that work, and lists the others as not usable yet", () => {
+    const lines = renderWp0HelpMessage().split("\n");
+    const comingSoon = lines.filter((line) => line.startsWith(COMING_SOON));
+    expect(comingSoon).toHaveLength(1);
+    for (const verbId of WP0_VERB_IDS) {
+      const { canonical, help, shipped } = WP0_VERB_PHRASES[verbId];
+      expect(lines.includes(`- "${canonical}" — ${help}`), verbId).toBe(shipped);
+      expect(comingSoon[0]!.includes(`"${canonical}"`), verbId).toBe(!shipped);
+    }
+  });
+
+  it("does not promise to keep photos while their bytes are not stored", () => {
+    const help = renderWp0HelpMessage();
+    expect(help).toContain("Ảnh và tệp thì mình chưa lưu được");
+    expect(help).not.toContain("Gửi ảnh hoặc chuyển tiếp tin nhắn thì mình tự hiểu");
+    expect(WP0_VERB_PHRASES.capture.help).not.toContain("gửi ảnh");
+  });
+});
+
+describe("messages the DM route sends today", () => {
+  // The other templates are not sent by any code path yet.
+  const SENT_TODAY = [
+    "unknown_phrase",
+    "media_rejected",
+    "intake_created",
+    "intake_created_triage",
+    "intake_duplicate",
+    "intake_needs_text",
+    "agent_downtime",
+    "agent_recovered",
+  ] as const;
+
+  it("never send an engineer to a verb that only answers with the help text", () => {
+    for (const id of SENT_TODAY) {
+      for (const verb of wp0MessagePlaceholders(id).phrases) {
+        expect(WP0_VERB_PHRASES[verb as Wp0VerbId].shipped, `${id} names "${verb}"`).toBe(true);
+      }
     }
   });
 });
