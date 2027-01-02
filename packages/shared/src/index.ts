@@ -2676,12 +2676,14 @@ export {
   renderWp0HelpMessage,
   renderWp0Message,
   resolveWp0CardReference,
+  resolveWp0IssuePick,
   resolveWp0Verb,
   splitWp0IntakeText,
   wp0MessagePlaceholders,
   wp0PhraseIndex,
   type Wp0InboundClassification,
   type Wp0InboundContext,
+  type Wp0IssuePick,
   type Wp0MessageId,
   type Wp0MessageTemplate,
   type Wp0RetryOwner,
@@ -2723,3 +2725,13 @@ export {
   type IssueEvidenceRequirementList,
   type MissingEvidenceRequirement,
 } from "./evidence-requirements.js";
+
+export {
+  ISSUE_TEMPLATE_APPROVERS,
+  applyIssueTemplateSchema,
+  issueTemplateSchema,
+  type ApplyIssueTemplate,
+  type ApplyIssueTemplateResult,
+  type IssueTemplate,
+  type IssueTemplateApprover,
+} from "./issue-templates.js";
