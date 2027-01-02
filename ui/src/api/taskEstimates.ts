@@ -24,6 +24,9 @@ export interface TaskEstimatesResponse {
   actual: TaskEffortActual | null;
 }
 
+export interface EstimatorSettings { companyId: string; enabled: boolean; provider: string; minutesPerManDay: number; allowedInputs: Record<string, boolean>; }
+export interface EstimatorSettingsUpdate { enabled: boolean; minutesPerManDay: number; allowedInputs?: Record<string, boolean>; }
+
 export const taskEstimatesApi = {
   get: (companyId: string, issueId: string) =>
     api.get<TaskEstimatesResponse>(`/companies/${companyId}/issues/${issueId}/estimates`),
@@ -34,4 +37,7 @@ export const taskEstimatesApi = {
     ),
   saveActual: (companyId: string, issueId: string, data: UpsertEffortActual) =>
     api.put<{ actual: TaskEffortActual }>(`/companies/${companyId}/issues/${issueId}/effort-actual`, data),
+  getEstimatorSettings: (companyId: string) => api.get<{ settings: EstimatorSettings; canEdit: boolean }>(`/companies/${companyId}/estimator-settings`),
+  saveEstimatorSettings: (companyId: string, data: EstimatorSettingsUpdate) => api.put<{ settings: EstimatorSettings }>(`/companies/${companyId}/estimator-settings`, data),
+  getMyExperience: (companyId: string) => api.get<{ level: number | null }>(`/companies/${companyId}/estimator-experience/me`),
 };

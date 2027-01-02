@@ -44,7 +44,7 @@ import { environmentRuntimeService } from "./services/environment-runtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { issueRoutes } from "./routes/issues.js";
 import { artifactRoutes } from "./routes/artifacts.js";
-import { wopiRoutes } from "./routes/wopi.js";
+import { officeEditorRoutes } from "./routes/wopi.js";
 import { issueTreeControlRoutes } from "./routes/issue-tree-control.js";
 import { schedulingRoutes } from "./routes/scheduling.js";
 import { taskEstimateRoutes } from "./routes/task-estimates.js";
@@ -63,6 +63,7 @@ import { aiAccountsRoutes } from "./routes/ai-accounts.js";
 import { toolAccessRoutes } from "./routes/tool-access.js";
 import { smokeLabRoutes } from "./routes/smoke-lab.js";
 import { costRoutes } from "./routes/costs.js";
+import { evidenceRoutes } from "./routes/evidence.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -551,6 +552,7 @@ export async function createApp(
     ?? process.env.PAPERCLIP_TOOL_RUNTIME_TRUSTED_HOST
     ?? null;
   api.use(costRoutes(db, { pluginWorkerManager: workerManager }));
+  api.use(evidenceRoutes(db));
   api.use(activityRoutes(db));
   api.use(dashboardRoutes(db));
   api.use(attentionRoutes(db));
@@ -598,9 +600,7 @@ export async function createApp(
     externalStorage: opts.externalStorage ?? null,
   }));
   api.use(artifactRoutes(db, opts.storageService, opts.externalStorage ?? null));
-  if (process.env.PAPERCLIP_WOPI_STAGING_ENABLED === "true") {
-    api.use(wopiRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
-  }
+  api.use(officeEditorRoutes(db, opts.storageService, wopiSessions, { trustedOrigins: opts.wopiTrustedOrigins }));
   api.use(schedulingRoutes(db));
   api.use(taskEstimateRoutes(db));
   app.use(mcpGatewayProtocolRoutes(toolGateway));

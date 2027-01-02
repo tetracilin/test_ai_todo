@@ -263,7 +263,10 @@ describe("plugin worker manager duplex channel route", () => {
     }
   });
 
-  it("ends the route when the pre-bind buffered frame count passes the bound", async () => {
+  it.each([
+    ["with the open reply", true],
+    ["after the open reply", false],
+  ])("ends the route when the pre-bind buffered frame count passes the bound, frames %s", async (_when, batched) => {
     const handle = makeDuplexHandle({
       duplexChannelLimits: { maxPreBindBufferedFrames: 2 },
     });
@@ -271,9 +274,13 @@ describe("plugin worker manager duplex channel route", () => {
       await handle.start();
       const session = await handle.openDuplexChannel(
         duplexOpenInput({
+          batchWithOpenReply: batched,
+          deferDataUntilTrigger: !batched,
           data: [{ chunk: "a" }, { chunk: "b" }, { chunk: "c" }],
         }),
       );
+      // The route is open now. Must match EMIT_TRIGGER in the fixture.
+      if (!batched) session.write("__test_emit_deferred_frames__");
       // No listener attaches, so the data buffers. The third frame passes the
       // frame-count bound and the route ends.
       await expect(session.wait()).resolves.toEqual({ exitCode: null });
@@ -404,7 +411,10 @@ describe("plugin worker manager duplex channel route", () => {
           // bytes (≤ 4), so the host delivers it. The second chunk brings the
           // total to 6 bytes (> 4), so the host ends the route. A character count
           // would admit both chunks (2 ≤ 4), so one delivered chunk proves the
-          // host counts bytes.
+          // host counts bytes. Both chunks arrive together with the open reply, so the
+          // route always ends before the listener attaches. The accepted chunk must
+          // still reach it.
+          batchWithOpenReply: true,
           data: [{ chunk: "€" }, { chunk: "€" }],
         }),
       );

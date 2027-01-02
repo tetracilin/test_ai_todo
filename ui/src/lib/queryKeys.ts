@@ -18,6 +18,7 @@ export const queryKeys = {
     detail: (id: string) => ["companies", id] as const,
     stats: ["companies", "stats"] as const,
     exportFidelity: (companyId: string) => ["companies", companyId, "export-fidelity"] as const,
+    estimatorSettings: (companyId: string) => ["companies", companyId, "estimator-settings"] as const,
   },
   apps: {
     gallery: (companyId: string) => ["apps", companyId, "gallery"] as const,
@@ -430,6 +431,9 @@ export const queryKeys = {
     myUserSecrets: (companyId: string) => ["my-user-secrets", companyId] as const,
     proposals: (companyId: string, status: string = "pending") =>
       ["secret-proposals", companyId, status] as const,
+  },
+  aiAccounts: {
+    list: (companyId: string) => ["ai-accounts", companyId] as const,
   },
   companySearch: {
     search: (companyId: string, q: string, scope: string, limit: number, offset: number) =>
