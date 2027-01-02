@@ -57,9 +57,10 @@ An engineer can also type a job order: the capture phrase, then `:` or a new lin
 
 ## Photo capture (F-CAP-1)
 
-A DM with files that is not a forward is a capture: the server stores the files and links them as evidence to one of the engineer's open Issues. The bridge sends the Discord CDN URL of each file and never downloads the bytes itself. Its own job is pairing (`DmPairing`), because a photo and its caption are often two messages:
+A DM with files that is not a forward is a capture: the server stores the files and links them as evidence to the engineer's open Issue, or to their triage Issue with a numbered list to choose from. The bridge sends the Discord CDN URL of each file and never downloads the bytes itself. Its own job is pairing (`DmPairing`), because a photo and its caption are often two messages:
 
-- A files-only DM waits up to 20 seconds for text, which then travels with it as `caption`. The server answers `captionUsed: false` when that text was a job order or another verb, and the bridge sends it again as a message of its own.
+- A files-only DM waits up to 20 seconds for text, which then travels with it as `caption`. The server answers `captionUsed: false` when that text was a job order, another verb or a bare number, and the bridge sends it again as a message of its own.
+- A bare number (`2`, `#142`, `T3-142`) picks the Issue for an earlier capture (F-CAP-5). It is never a caption, live or in a replay.
 - Text goes to the server at once. When the answer carries `holdReplyForCaption`, the bridge holds the reply for 20 seconds and drops it if files arrive.
 - One engineer's messages are handled strictly one after another. Engineers never wait for each other.
 
