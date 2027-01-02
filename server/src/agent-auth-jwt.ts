@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { ServerAdapterModule } from "@paperclipai/adapter-utils";
 import { normalizeAgentApiKeyScope, type AgentApiKeyScope } from "@paperclipai/shared";
 import { resolvePaperclipInstanceId } from "./home-paths.js";
 
@@ -14,6 +15,8 @@ export interface LocalAgentJwtClaims {
   run_id: string;
   responsible_user_id?: string | null;
   key_scope?: AgentApiKeyScope | null;
+  /** The token is valid only while the run `run_id` is running. */
+  run_bound?: true;
   iat: number;
   exp: number;
   iss?: string;
@@ -126,6 +129,7 @@ export function createLocalAgentJwt(
   runId: string,
   responsibleUserId?: string | null,
   keyScope: AgentApiKeyScope = { kind: "standard" },
+  runBound?: { ttlSeconds: number | null },
 ) {
   const config = jwtConfig();
   if (!config) return null;
@@ -138,8 +142,9 @@ export function createLocalAgentJwt(
     run_id: runId,
     responsible_user_id: responsibleUserId?.trim() || null,
     ...(keyScope.kind === "standard" ? {} : { key_scope: keyScope }),
+    ...(runBound ? { run_bound: true as const } : {}),
     iat: now,
-    exp: now + config.ttlSeconds,
+    exp: now + Math.min(config.ttlSeconds, runBound?.ttlSeconds ?? config.ttlSeconds),
     iss: config.issuer,
     aud: config.audience,
     instance_id: config.instanceId,
@@ -245,11 +250,37 @@ export function verifyLocalAgentJwt(token: string): LocalAgentJwtClaims | null {
     run_id: runId,
     ...(responsibleUserClaim !== undefined ? { responsible_user_id: responsibleUserClaim } : {}),
     ...(keyScopeClaim !== undefined ? { key_scope: keyScopeClaim } : {}),
+    ...(claims.run_bound === true ? { run_bound: true as const } : {}),
     iat,
     exp,
     ...(issuer ? { iss: issuer } : {}),
     ...(audience ? { aud: audience } : {}),
     ...(instanceClaim ? { instance_id: instanceClaim } : {}),
     jti: typeof claims.jti === "string" ? claims.jti : undefined,
+  };
+}
+
+/**
+ * Mint the Paperclip key for one adapter run. Local adapters get the normal run
+ * token. An adapter with `resolveRunBoundAgentJwt` gets a token that ends with
+ * the run, or none when its config does not allow one.
+ */
+export function createAgentJwtForRun(input: {
+  adapter: Pick<ServerAdapterModule, "supportsLocalAgentJwt" | "resolveRunBoundAgentJwt">;
+  config: Record<string, unknown>;
+  agent: { id: string; companyId: string; adapterType: string };
+  run: { id: string; responsibleUserId: string | null };
+  keyScope: AgentApiKeyScope;
+}): { expected: boolean; token: string | null } {
+  const { adapter, agent, run } = input;
+  const runBound = adapter.supportsLocalAgentJwt
+    ? undefined
+    : adapter.resolveRunBoundAgentJwt?.(input.config) ?? undefined;
+  if (!adapter.supportsLocalAgentJwt && !runBound) return { expected: false, token: null };
+  return {
+    expected: true,
+    token: createLocalAgentJwt(
+      agent.id, agent.companyId, agent.adapterType, run.id, run.responsibleUserId, input.keyScope, runBound,
+    ),
   };
 }

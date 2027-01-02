@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   DEFAULT_ALLOWED_TYPES,
   INLINE_ATTACHMENT_TYPES,
+  inferAudioAttachmentContentTypeFromFilename,
   inferOfficeAttachmentContentTypeFromFilename,
   isInlineAttachmentContentType,
   matchesContentType,
@@ -9,6 +10,17 @@ import {
   normalizeUploadAttachmentContentType,
   parseAllowedTypes,
 } from "../attachment-types.js";
+
+const AUDIO_CONTENT_TYPES = [
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/ogg",
+  "audio/opus",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/webm",
+];
 
 describe("parseAllowedTypes", () => {
   it("returns default image types when input is undefined", () => {
@@ -112,6 +124,18 @@ describe("matchesContentType", () => {
       expect(matchesContentType(contentType, [...DEFAULT_ALLOWED_TYPES])).toBe(true);
     }
   });
+
+  it("allows voice and audio types by default", () => {
+    for (const contentType of AUDIO_CONTENT_TYPES) {
+      expect(matchesContentType(contentType, [...DEFAULT_ALLOWED_TYPES])).toBe(true);
+    }
+  });
+
+  it("still refuses svg and unknown types by default", () => {
+    expect(matchesContentType("image/svg+xml", [...DEFAULT_ALLOWED_TYPES])).toBe(false);
+    expect(matchesContentType("application/x-msdownload", [...DEFAULT_ALLOWED_TYPES])).toBe(false);
+    expect(matchesContentType("audio/x-madeup", [...DEFAULT_ALLOWED_TYPES])).toBe(false);
+  });
 });
 
 describe("normalizeContentType", () => {
@@ -147,6 +171,23 @@ describe("inferOfficeAttachmentContentTypeFromFilename", () => {
   });
 });
 
+describe("inferAudioAttachmentContentTypeFromFilename", () => {
+  it("infers audio content types from filenames", () => {
+    expect(inferAudioAttachmentContentTypeFromFilename("voice.mp3")).toBe("audio/mpeg");
+    expect(inferAudioAttachmentContentTypeFromFilename("voice.m4a")).toBe("audio/mp4");
+    expect(inferAudioAttachmentContentTypeFromFilename("voice.ogg")).toBe("audio/ogg");
+    expect(inferAudioAttachmentContentTypeFromFilename("voice.oga")).toBe("audio/ogg");
+    expect(inferAudioAttachmentContentTypeFromFilename("voice.opus")).toBe("audio/opus");
+    expect(inferAudioAttachmentContentTypeFromFilename("voice.wav")).toBe("audio/wav");
+  });
+
+  it("does not infer unknown extensions", () => {
+    expect(inferAudioAttachmentContentTypeFromFilename("clip.webm")).toBeNull();
+    expect(inferAudioAttachmentContentTypeFromFilename("payload.bin")).toBeNull();
+    expect(inferAudioAttachmentContentTypeFromFilename(undefined)).toBeNull();
+  });
+});
+
 describe("normalizeUploadAttachmentContentType", () => {
   it("keeps explicit content types unchanged", () => {
     expect(
@@ -164,6 +205,35 @@ describe("normalizeUploadAttachmentContentType", () => {
         originalFilename: "raw-data.xlsx",
       }),
     ).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  });
+
+  it("infers an audio content type for generic binary uploads", () => {
+    const cases: Array<[string, string]> = [
+      ["voice.mp3", "audio/mpeg"],
+      ["voice.m4a", "audio/mp4"],
+      ["voice.ogg", "audio/ogg"],
+      ["voice.oga", "audio/ogg"],
+      ["voice.opus", "audio/opus"],
+      ["voice.wav", "audio/wav"],
+    ];
+    for (const [originalFilename, expected] of cases) {
+      expect(
+        normalizeUploadAttachmentContentType({
+          contentType: "application/octet-stream",
+          originalFilename,
+        }),
+      ).toBe(expected);
+    }
+  });
+
+  it("keeps generic binary uploads generic when the inferred audio type is not allowed", () => {
+    expect(
+      normalizeUploadAttachmentContentType({
+        contentType: "application/octet-stream",
+        originalFilename: "voice.mp3",
+        isAllowedContentType: (contentType) => contentType === "application/octet-stream",
+      }),
+    ).toBe("application/octet-stream");
   });
 
   it("keeps generic binary uploads generic when the inferred Office type is not allowed", () => {
@@ -191,6 +261,14 @@ describe("isInlineAttachmentContentType", () => {
     for (const contentType of ["image/png", "image/svg+xml", "application/pdf", "text/plain", "video/mp4"]) {
       expect(isInlineAttachmentContentType(contentType)).toBe(true);
     }
+  });
+
+  it("opens audio types inline", () => {
+    for (const contentType of AUDIO_CONTENT_TYPES) {
+      expect(INLINE_ATTACHMENT_TYPES).toContain(contentType);
+      expect(isInlineAttachmentContentType(contentType)).toBe(true);
+    }
+    expect(isInlineAttachmentContentType("audio/x-madeup")).toBe(false);
   });
 
   it("rejects potentially unsafe or binary download types", () => {

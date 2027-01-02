@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents,
   companies,
@@ -172,6 +173,29 @@ describeEmbeddedPostgres("documentService issue documents", () => {
       key: ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY,
       body: "# Handoff",
     }));
+  });
+
+  it("reports a conflict, not a database error, when another writer creates the same document first", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const write = (key: string) =>
+      svc.upsertIssueDocument({ issueId, key, title: "Raced", format: "markdown", body: "# Raced" });
+    const { document: other } = await write("other");
+
+    // The other writer has claimed the key but not committed. This write does not see the
+    // document yet, then waits for the same unique index entry, and loses.
+    let loser!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await tx.update(issueDocuments).set({ key: "raced" }).where(eq(issueDocuments.documentId, other.id));
+      loser = write("raced").catch((error: unknown) => error);
+      await vi.waitFor(async () => {
+        const [{ waiting }] = await db.execute<{ waiting: number }>(
+          sql`select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock'`,
+        );
+        expect(waiting).toBe(1);
+      }, { timeout: 10_000, interval: 50 });
+    });
+
+    expect(await loser).toMatchObject({ status: 409, message: "Document key already exists on this issue" });
   });
 
   it("locks and unlocks issue documents", async () => {

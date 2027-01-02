@@ -458,4 +458,30 @@ describe.sequential("agent cross-tenant route authorization", () => {
     expect(res.body.error).toBe("Only agents in error status can have their error cleared");
     expect(mockLogActivity).not.toHaveBeenCalled();
   });
+
+  it("returns 409 agent_has_history when deleting an agent with cost or run history", async () => {
+    const { conflict } = await import("../errors.js");
+    mockAgentService.remove.mockImplementation(async () => {
+      throw conflict(
+        "Agent has cost or run history and cannot be deleted; pause the agent instead",
+        { code: "agent_has_history" },
+      );
+    });
+    const app = await createApp({
+      type: "board",
+      userId: "board-user",
+      companyIds: [companyId],
+      source: "local_implicit",
+      isInstanceAdmin: true,
+    });
+
+    const res = await requestApp(app, (baseUrl) =>
+      request(baseUrl).delete(`/api/agents/${agentId}`),
+    );
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("agent_has_history");
+    expect(res.body.error).toContain("pause the agent instead");
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
 });

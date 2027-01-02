@@ -26,6 +26,7 @@ import {
   type AgentApiKeyScope,
 } from "@paperclipai/shared";
 import { conflict, notFound, unprocessable } from "../errors.js";
+import { isForeignKeyViolation } from "../db-errors.js";
 import {
   collectSecretRefs,
   collectUserSecretRefs,
@@ -946,40 +947,53 @@ export function agentService(db: Db) {
         });
       }
 
-      return db.transaction(async (tx) => {
-        await tx
-          .select({ id: agents.id })
-          .from(agents)
-          .where(eq(agents.id, id))
-          .for("update");
-        await issueThreadInteractionService(tx as unknown as Db)
-          .cancelPendingForDeletedAddressee(existing.companyId, id);
-        await tx.update(agents).set({ reportsTo: null }).where(eq(agents.reportsTo, id));
-        await tx
-          .update(issues)
-          .set({ assigneeAgentId: null, createdByAgentId: null })
-          .where(or(eq(issues.assigneeAgentId, id), eq(issues.createdByAgentId, id)));
-        await tx.delete(heartbeatRunEvents).where(eq(heartbeatRunEvents.agentId, id));
-        await tx.delete(agentTaskSessions).where(eq(agentTaskSessions.agentId, id));
-        await tx.delete(activityLog).where(
-          or(
-            eq(activityLog.agentId, id),
-            sql`${activityLog.runId} in (select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.agentId} = ${id})`,
-          ),
-        );
-        await tx.delete(issueExecutionDecisions).where(eq(issueExecutionDecisions.actorAgentId, id));
-        await tx.delete(issueComments).where(eq(issueComments.authorAgentId, id));
-        await tx.delete(heartbeatRuns).where(eq(heartbeatRuns.agentId, id));
-        await tx.delete(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, id));
-        await tx.delete(agentApiKeys).where(eq(agentApiKeys.agentId, id));
-        await tx.delete(agentRuntimeState).where(eq(agentRuntimeState.agentId, id));
-        const deleted = await tx
-          .delete(agents)
-          .where(eq(agents.id, id))
-          .returning()
-          .then((rows) => rows[0] ?? null);
-        return deleted ? normalizeAgentRow(deleted) : null;
-      });
+      try {
+        return await db.transaction(async (tx) => {
+          await tx
+            .select({ id: agents.id })
+            .from(agents)
+            .where(eq(agents.id, id))
+            .for("update");
+          await issueThreadInteractionService(tx as unknown as Db)
+            .cancelPendingForDeletedAddressee(existing.companyId, id);
+          await tx.update(agents).set({ reportsTo: null }).where(eq(agents.reportsTo, id));
+          await tx
+            .update(issues)
+            .set({ assigneeAgentId: null, createdByAgentId: null })
+            .where(or(eq(issues.assigneeAgentId, id), eq(issues.createdByAgentId, id)));
+          await tx.delete(heartbeatRunEvents).where(eq(heartbeatRunEvents.agentId, id));
+          await tx.delete(agentTaskSessions).where(eq(agentTaskSessions.agentId, id));
+          await tx.delete(activityLog).where(
+            or(
+              eq(activityLog.agentId, id),
+              sql`${activityLog.runId} in (select ${heartbeatRuns.id} from ${heartbeatRuns} where ${heartbeatRuns.agentId} = ${id})`,
+            ),
+          );
+          await tx.delete(issueExecutionDecisions).where(eq(issueExecutionDecisions.actorAgentId, id));
+          await tx.delete(issueComments).where(eq(issueComments.authorAgentId, id));
+          await tx.delete(heartbeatRuns).where(eq(heartbeatRuns.agentId, id));
+          await tx.delete(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, id));
+          await tx.delete(agentApiKeys).where(eq(agentApiKeys.agentId, id));
+          await tx.delete(agentRuntimeState).where(eq(agentRuntimeState.agentId, id));
+          const deleted = await tx
+            .delete(agents)
+            .where(eq(agents.id, id))
+            .returning()
+            .then((rows) => rows[0] ?? null);
+          return deleted ? normalizeAgentRow(deleted) : null;
+        });
+      } catch (err) {
+        // Cost, finance and decision ledger rows reference the agent (and its
+        // runs) without a delete rule, which raises SQLSTATE 23503 and blocks
+        // the whole delete. Keep that history and answer a clear 409 instead of
+        // a bare 500.
+        if (isForeignKeyViolation(err)) {
+          throw conflict("Agent has cost or run history and cannot be deleted; pause the agent instead", {
+            code: "agent_has_history",
+          });
+        }
+        throw err;
+      }
     },
 
     activatePendingApproval: async (id: string, approvedPayload?: Record<string, unknown> | null) => {
