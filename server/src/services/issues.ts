@@ -129,6 +129,7 @@ import {
   type IssueLivenessFinding,
 } from "./recovery/issue-graph-liveness.js";
 import { countEvidenceForIssue } from "./issue-evidence-links.js";
+import { checkEvidenceRequirements, type EvidenceCheckedStatus } from "./issue-evidence-requirements.js";
 import { issueDossierService } from "./issue-dossier.js";
 import {
   incompleteWorkPackageChildren,
@@ -7737,6 +7738,8 @@ export function issueService(db: Db) {
         actorAgentId?: string | null;
         actorUserId?: string | null;
         implicitAssigneeUserId?: string | null;
+        /** Starts or closes the Issue although required evidence is missing. Owner or admin only. */
+        evidenceOverrideReason?: string;
       },
       dbOrTx: any = db,
       postCommitActivityPublications?: ActivityPublication[],
@@ -7756,6 +7759,7 @@ export function issueService(db: Db) {
         actorAgentId,
         actorUserId,
         implicitAssigneeUserId: requestedImplicitAssigneeUserId,
+        evidenceOverrideReason,
         ...issueData
       } = data;
       const implicitAssigneeUserId =
@@ -7936,6 +7940,18 @@ export function issueService(db: Db) {
           patch.assigneeUserId = lockedImplicitAssigneeUserId;
         }
 
+        // Evidence list of the Issue: checked before the PC-001 gate because it
+        // names the missing items. An Issue without a list passes untouched, and
+        // an override covers this list only, never the company-wide gate below.
+        const entersEvidenceCheckedStatus =
+          (patch.status === "in_progress" || patch.status === "done") && patch.status !== receiptExisting.status;
+        const overriddenEvidence = await checkEvidenceRequirements(tx, {
+          issue: receiptExisting,
+          entering: entersEvidenceCheckedStatus ? (patch.status as EvidenceCheckedStatus) : null,
+          overrideReason: evidenceOverrideReason,
+          actor: { agentId: actorAgentId, userId: actorUserId },
+        });
+
         // Evidence gate (PC-001, AD-032): a transition INTO done is blocked
         // unless the issue has >=1 linked evidence artifact, when the
         // per-company flag is enabled. This must read the flag and the
@@ -8046,6 +8062,24 @@ export function issueService(db: Db) {
           .returning()
           .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
         if (!updated) return null;
+        if (overriddenEvidence) {
+          // Only a user reaches this point; see `checkEvidenceRequirements`.
+          await logActivity(tx as unknown as Db, {
+            companyId: updated.companyId,
+            actorType: "user",
+            actorId: actorUserId!,
+            action: "issue.evidence_override",
+            entityType: "issue",
+            entityId: updated.id,
+            issueId: updated.id,
+            details: {
+              identifier: updated.identifier ?? null,
+              status: updated.status,
+              reason: evidenceOverrideReason,
+              missing: overriddenEvidence,
+            },
+          }, activityPublications);
+        }
         if (isTransitionIntoDone && updated.status === "done" && evidenceCountForTransition !== null) {
           // AC3/AC5 (PC-001): record the evidence count on every successful
           // transition into done, regardless of whether the gate flag is on,
@@ -8435,9 +8469,21 @@ export function issueService(db: Db) {
       const executionLockCondition = checkoutRunId
         ? or(isNull(issues.executionRunId), eq(issues.executionRunId, checkoutRunId))
         : isNull(issues.executionRunId);
-      const updated = await db
-        .update(issues)
-        .set({
+      // A checkout starts the Issue without going through `update()`, so it runs
+      // the same start check, under the same row lock. The check comes after the
+      // write: a checkout that loses the race must still answer with a conflict.
+      const startIssue = (values: Partial<typeof issues.$inferInsert>, condition: SQL | undefined) =>
+        db.transaction(async (tx) => {
+          const [before] = await tx.select({ status: issues.status }).from(issues).where(eq(issues.id, id)).for("update");
+          const [started] = await tx.update(issues).set(values).where(condition).returning();
+          if (!started) return null;
+          if (before?.status !== "in_progress") {
+            await checkEvidenceRequirements(tx, { issue: started, entering: "in_progress", actor: { agentId } });
+          }
+          return started;
+        });
+      const updated = await startIssue(
+        {
           assigneeAgentId: agentId,
           assigneeUserId: null,
           checkoutRunId,
@@ -8445,17 +8491,14 @@ export function issueService(db: Db) {
           status: "in_progress",
           startedAt: now,
           updatedAt: now,
-        })
-        .where(
-          and(
-            eq(issues.id, id),
-            inArray(issues.status, expectedStatuses),
-            or(isNull(issues.assigneeAgentId), sameRunAssigneeCondition),
-            executionLockCondition,
-          ),
-        )
-        .returning()
-        .then((rows) => rows[0] ?? null);
+        },
+        and(
+          eq(issues.id, id),
+          inArray(issues.status, expectedStatuses),
+          or(isNull(issues.assigneeAgentId), sameRunAssigneeCondition),
+          executionLockCondition,
+        ),
+      );
 
       if (updated) {
         const [enriched] = await withIssueLabels(db, [updated]);
@@ -8537,7 +8580,7 @@ export function issueService(db: Db) {
         const stale = await isTerminalOrMissingHeartbeatRun(current.executionRunId);
         if (stale) {
           const now = new Date();
-          const adoptionSet: Record<string, unknown> = {
+          const adoptionSet: Partial<typeof issues.$inferInsert> = {
             assigneeAgentId: agentId,
             checkoutRunId,
             executionRunId: checkoutRunId,
@@ -8549,19 +8592,15 @@ export function issueService(db: Db) {
           if (current.status !== "in_progress") {
             adoptionSet.startedAt = now;
           }
-          const adopted = await db
-            .update(issues)
-            .set(adoptionSet)
-            .where(
-              and(
-                eq(issues.id, id),
-                inArray(issues.status, expectedStatuses),
-                eq(issues.executionRunId, current.executionRunId),
-                or(isNull(issues.assigneeAgentId), eq(issues.assigneeAgentId, agentId)),
-              ),
-            )
-            .returning()
-            .then((rows) => rows[0] ?? null);
+          const adopted = await startIssue(
+            adoptionSet,
+            and(
+              eq(issues.id, id),
+              inArray(issues.status, expectedStatuses),
+              eq(issues.executionRunId, current.executionRunId),
+              or(isNull(issues.assigneeAgentId), eq(issues.assigneeAgentId, agentId)),
+            ),
+          );
           if (adopted) {
             const [enriched] = await withIssueLabels(db, [adopted]);
             return enriched;
@@ -9258,6 +9297,7 @@ export function issueService(db: Db) {
           // createAttachment's return so a consumer reading `source` off a POST
           // response finds the same field when it re-reads the attachment.
           source: issueAttachments.source,
+          requirementId: issueAttachments.requirementId,
           provider: assets.provider,
           objectKey: assets.objectKey,
           contentType: assets.contentType,
@@ -9283,6 +9323,7 @@ export function issueService(db: Db) {
           issueCommentId: issueAttachments.issueCommentId,
           assetId: issueAttachments.assetId,
           source: issueAttachments.source,
+          requirementId: issueAttachments.requirementId,
           provider: assets.provider,
           objectKey: assets.objectKey,
           contentType: assets.contentType,
@@ -9301,6 +9342,13 @@ export function issueService(db: Db) {
 
     removeAttachment: async (id: string) =>
       db.transaction(async (tx) => {
+        // Same Issue lock as the evidence link writes, so a file cannot vanish
+        // between the count and the status write of a close.
+        await tx.execute(sql`
+          select ${issues.id} from ${issues}
+          where ${issues.id} = (select ${issueAttachments.issueId} from ${issueAttachments} where ${issueAttachments.id} = ${id})
+          for update
+        `);
         const existing = await tx
           .select({
             id: issueAttachments.id,

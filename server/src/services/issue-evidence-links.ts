@@ -170,6 +170,8 @@ export interface IssueEvidenceLinkRow {
   issueId: string;
   externalObjectId: string;
   source: EvidenceSource;
+  /** The evidence item of the Issue that this link fills, if any. */
+  requirementId: string | null;
   createdAt: Date;
   providerKey: string;
   objectType: string;
@@ -253,6 +255,7 @@ export function issueEvidenceLinkService(db: Db) {
     issueId: issueEvidenceLinks.issueId,
     externalObjectId: issueEvidenceLinks.externalObjectId,
     source: issueEvidenceLinks.source,
+    requirementId: issueEvidenceLinks.requirementId,
     createdAt: issueEvidenceLinks.createdAt,
     providerKey: externalObjects.providerKey,
     objectType: externalObjects.objectType,
@@ -554,7 +557,8 @@ export function issueEvidenceLinkService(db: Db) {
 
         await tx
           .update(issueEvidenceLinks)
-          .set({ issueId: targetIssueId })
+          // An evidence item belongs to one Issue, so the move clears it.
+          .set({ issueId: targetIssueId, requirementId: null })
           .where(eq(issueEvidenceLinks.id, linkId));
         const result: EvidenceMoveResult = {
           link: await readLinkOrThrow(tx, linkId),

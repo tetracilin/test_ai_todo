@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, pgTable, uuid, text, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { issues } from "./issues.js";
+import { issueEvidenceRequirements } from "./issue_evidence_requirements.js";
 import { assets } from "./assets.js";
 import { issueComments } from "./issue_comments.js";
 import type { EvidenceSource } from "./issue_evidence_links.js";
@@ -17,12 +18,16 @@ export const issueAttachments = pgTable(
     // PC-011 AC1: provenance of this filing act. See `EvidenceSource` in
     // ./issue_evidence_links.ts -- the two evidence tables share one union.
     source: text("source").$type<EvidenceSource>().notNull().default("manual"),
+    // The evidence item this filing act fills, if any. Must belong to the same
+    // Issue; the services check that, and the count ignores a row that does not.
+    requirementId: uuid("requirement_id").references(() => issueEvidenceRequirements.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     companyIssueIdx: index("issue_attachments_company_issue_idx").on(table.companyId, table.issueId),
     issueCommentIdx: index("issue_attachments_issue_comment_idx").on(table.issueCommentId),
+    requirementIdx: index("issue_attachments_requirement_idx").on(table.requirementId),
     assetUq: uniqueIndex("issue_attachments_asset_uq").on(table.assetId),
     // F-011-1: the union is enforced in the database on both evidence tables,
     // not only in TypeScript. See `issue_evidence_links_source_check`.

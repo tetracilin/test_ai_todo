@@ -1674,6 +1674,13 @@
       "when": 1798873920851,
       "tag": "0240_fuzzy_xorn",
       "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1798891668840,
+      "tag": "0241_lovely_puff_adder",
+      "breakpoints": true
     }
   ]
 }

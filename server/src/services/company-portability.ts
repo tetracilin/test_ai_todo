@@ -10,6 +10,7 @@ import {
   externalObjects,
   issueAttachments,
   issueEvidenceLinks,
+  issueEvidenceRequirements,
   issueRelations,
   principalPermissionGrants,
   type Db,
@@ -41,6 +42,7 @@ import type {
   CompanyPortabilityIssueMonitorManifestEntry,
   CompanyPortabilityIssueAttachmentManifestEntry,
   CompanyPortabilityIssueEvidenceLinkManifestEntry,
+  CompanyPortabilityIssueEvidenceRequirementManifestEntry,
   CompanyPortabilityExternalObjectManifestEntry,
   CompanyPortabilityIssueManifestEntry,
   CompanyPortabilitySidebarOrder,
@@ -52,6 +54,7 @@ import type {
 } from "@paperclipai/shared";
 import {
   AGENT_DEFAULT_MAX_CONCURRENT_RUNS,
+  EVIDENCE_REQUIREMENT_PHASES,
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
   PROJECT_ICON_NAMES,
@@ -198,6 +201,10 @@ const DEFAULT_COLLISION_STRATEGY: CompanyPortabilityCollisionStrategy = "rename"
 // timestamps and parent links; 5/6 bundles still import, with those fields
 // falling back to import-time defaults.
 const BUNDLE_SCHEMA_VERSION = 8;
+// 9 adds the evidence list of a task. Only a bundle that carries one is stamped
+// 9: a board that would drop the list refuses it, and every other export stays
+// readable by boards that know 8.
+const EVIDENCE_REQUIREMENTS_BUNDLE_SCHEMA_VERSION = 9;
 const UNSTAMPED_BUNDLE_SCHEMA_VERSION = 5;
 const DEFAULT_IMPORTED_LABEL_COLOR = "#6366f1";
 // Blob entries are content-addressed by sha256; the store itself is
@@ -1152,6 +1159,7 @@ function normalizePortableIssueAttachments(
       byteSize: byteSize !== null && byteSize >= 0 ? byteSize : 0,
       commentIndex: commentIndex !== null && commentIndex >= 0 ? commentIndex : null,
       source: normalizePortableEvidenceSource(entry.source, warnings, `${sourceLabel} attachment ${index + 1}`),
+      ...readPortableRequirementKey(entry.requirementKey),
     });
   }
   return attachments;
@@ -1272,9 +1280,51 @@ function normalizePortableIssueEvidenceLinks(
       objectRef,
       source: normalizePortableEvidenceSource(entry.source, warnings, linkLabel),
       createdAt: readPortableIssueTimestamp(entry.createdAt, warnings, linkLabel, "createdAt"),
+      ...readPortableRequirementKey(entry.requirementKey),
     });
   }
   return links;
+}
+
+/** Left out when the evidence fills no item, so entries without one keep their older shape. */
+function readPortableRequirementKey(value: unknown): { requirementKey?: string } {
+  const requirementKey = asString(value);
+  return requirementKey ? { requirementKey } : {};
+}
+
+/** The evidence list of a task. An entry that the table would refuse is dropped with a warning. */
+function normalizePortableIssueEvidenceRequirements(
+  value: unknown,
+  warnings: string[],
+  sourceLabel: string,
+): CompanyPortabilityIssueEvidenceRequirementManifestEntry[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    warnings.push(`${sourceLabel} evidence requirements were ignored because they are not an array.`);
+    return [];
+  }
+  const byKey = new Map<string, CompanyPortabilityIssueEvidenceRequirementManifestEntry>();
+  for (const [index, raw] of value.entries()) {
+    const entry = isPlainRecord(raw) ? raw : {};
+    const key = asString(entry.key);
+    const label = asString(entry.label);
+    const phase = EVIDENCE_REQUIREMENT_PHASES.find((candidate) => candidate === entry.phase);
+    const minCount = asInteger(entry.minCount);
+    if (!key || !label || !phase || minCount === null || minCount < 1 || byKey.has(key)) {
+      warnings.push(`${sourceLabel} evidence requirement ${index + 1} was ignored because it is not valid.`);
+      continue;
+    }
+    byKey.set(key, {
+      key,
+      label,
+      minCount,
+      required: asBoolean(entry.required) ?? true,
+      phase,
+      templateKey: asString(entry.templateKey),
+      templateVersion: asInteger(entry.templateVersion),
+    });
+  }
+  return [...byKey.values()];
 }
 
 function appendCodexImportArg(adapterConfig: Record<string, unknown>, arg: string) {
@@ -3214,8 +3264,8 @@ export function buildManifestFromPackageFiles(
   const bundleSchemaVersion = declaredSchemaVersion !== null && declaredSchemaVersion > 0
     ? declaredSchemaVersion
     : UNSTAMPED_BUNDLE_SCHEMA_VERSION;
-  if (bundleSchemaVersion > BUNDLE_SCHEMA_VERSION) {
-    throw unprocessable(`Company package declares schemaVersion ${bundleSchemaVersion}, which was produced by a newer Paperclip; this board reads up to schemaVersion ${BUNDLE_SCHEMA_VERSION}.`);
+  if (bundleSchemaVersion > EVIDENCE_REQUIREMENTS_BUNDLE_SCHEMA_VERSION) {
+    throw unprocessable(`Company package declares schemaVersion ${bundleSchemaVersion}, which was produced by a newer Paperclip; this board reads up to schemaVersion ${EVIDENCE_REQUIREMENTS_BUNDLE_SCHEMA_VERSION}.`);
   }
   const paperclipCompany = isPlainRecord(paperclipExtension.company) ? paperclipExtension.company : {};
   const paperclipSidebar = normalizePortableSidebarOrder(paperclipExtension.sidebar);
@@ -3578,6 +3628,11 @@ export function buildManifestFromPackageFiles(
       monitor: normalizePortableIssueMonitor(extension.monitor),
       attachments: normalizePortableIssueAttachments(extension.attachments, warnings, `Task ${slug}`),
       evidenceLinks: normalizePortableIssueEvidenceLinks(extension.evidenceLinks, warnings, `Task ${slug}`),
+      evidenceRequirements: normalizePortableIssueEvidenceRequirements(
+        extension.evidenceRequirements,
+        warnings,
+        `Task ${slug}`,
+      ),
       parentSlug: asString(extension.parent),
       createdAt: readPortableIssueTimestamp(extension.createdAt, warnings, `Task ${slug}`, "createdAt"),
       updatedAt: readPortableIssueTimestamp(extension.updatedAt, warnings, `Task ${slug}`, "updatedAt"),
@@ -3741,33 +3796,35 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
   }
 
   /**
-   * Restores PC-011 provenance on the attachments this import just wrote.
+   * Restores PC-011 provenance, and the evidence item each file fills, on the
+   * attachments this import just wrote.
    *
    * `issueService().addImportedAttachments` inserts the asset and link rows but
-   * not the `source` column, so they land on the column default and the filing
+   * neither of those columns, so they land on the column defaults and the filing
    * act's provenance is lost. `assets.object_key` is minted per put by the
    * storage service, which makes it an exact key for the rows this import
    * created; matching on content hash or on ordinal would be ambiguous when the
    * same file is filed twice on one card with different provenance.
    *
-   * Rows already carrying the default need no statement, so a bundle with no
-   * bot-filed attachments issues no writes here.
+   * Rows already carrying the defaults need no statement, so a bundle with no
+   * bot-filed or assigned attachments issues no writes here.
    */
-  async function restoreImportedAttachmentSources(
+  async function restoreImportedAttachmentEvidence(
     companyId: string,
-    rows: Array<{ objectKey: string; source: PortableEvidenceSource }>,
+    rows: Array<{ objectKey: string; source: PortableEvidenceSource; requirementId: string | null }>,
   ) {
-    const objectKeysBySource = new Map<PortableEvidenceSource, string[]>();
-    for (const row of rows) {
-      if (row.source === DEFAULT_PORTABLE_EVIDENCE_SOURCE) continue;
-      const objectKeys = objectKeysBySource.get(row.source) ?? [];
-      objectKeys.push(row.objectKey);
-      objectKeysBySource.set(row.source, objectKeys);
+    const groups = new Map<string, { source: PortableEvidenceSource; requirementId: string | null; objectKeys: string[] }>();
+    for (const { objectKey, source, requirementId } of rows) {
+      if (source === DEFAULT_PORTABLE_EVIDENCE_SOURCE && !requirementId) continue;
+      const groupKey = `${source}:${requirementId ?? ""}`;
+      const group = groups.get(groupKey) ?? { source, requirementId, objectKeys: [] };
+      group.objectKeys.push(objectKey);
+      groups.set(groupKey, group);
     }
-    for (const [source, objectKeys] of objectKeysBySource) {
+    for (const { source, requirementId, objectKeys } of groups.values()) {
       await db
         .update(issueAttachments)
-        .set({ source })
+        .set({ source, requirementId })
         .where(and(
           eq(issueAttachments.companyId, companyId),
           inArray(
@@ -4629,11 +4686,38 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
     // is deliberately not carried for the same reason.
     const exportedExternalObjects = new Map<string, CompanyPortabilityExternalObjectManifestEntry>();
     const evidenceLinksByIssueId = new Map<string, CompanyPortabilityIssueEvidenceLinkManifestEntry[]>();
+    // The evidence list travels as data on its task. Links and attachments name
+    // their item by key, because row ids do not survive an import.
+    const evidenceRequirementsByIssueId = new Map<string, CompanyPortabilityIssueEvidenceRequirementManifestEntry[]>();
+    const evidenceRequirementKeyById = new Map<string, string>();
     if (selectedIssueRows.length > 0) {
+      const requirementRows = await db
+        .select()
+        .from(issueEvidenceRequirements)
+        .where(and(
+          eq(issueEvidenceRequirements.companyId, companyId),
+          inArray(issueEvidenceRequirements.issueId, selectedIssueRows.map((issue) => issue.id)),
+        ))
+        .orderBy(issueEvidenceRequirements.position, issueEvidenceRequirements.key);
+      for (const row of requirementRows) {
+        evidenceRequirementKeyById.set(row.id, row.key);
+        const requirements = evidenceRequirementsByIssueId.get(row.issueId) ?? [];
+        requirements.push({
+          key: row.key,
+          label: row.label,
+          minCount: row.minCount,
+          required: row.required,
+          phase: row.phase,
+          templateKey: row.templateKey,
+          templateVersion: row.templateVersion,
+        });
+        evidenceRequirementsByIssueId.set(row.issueId, requirements);
+      }
       const evidenceRows = await db
         .select({
           issueId: issueEvidenceLinks.issueId,
           source: issueEvidenceLinks.source,
+          requirementId: issueEvidenceLinks.requirementId,
           createdAt: issueEvidenceLinks.createdAt,
           providerKey: externalObjects.providerKey,
           objectType: externalObjects.objectType,
@@ -4665,6 +4749,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
           objectRef: ref,
           source: row.source,
           createdAt: toPortableTimestamp(row.createdAt) ?? null,
+          ...readPortableRequirementKey(evidenceRequirementKeyById.get(row.requirementId ?? "")),
         });
         evidenceLinksByIssueId.set(row.issueId, links);
       }
@@ -4786,6 +4871,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
             // pilot's pass/abort metric is computed from, so it has to survive
             // the round trip rather than reset to the column default.
             source: attachment.source,
+            ...readPortableRequirementKey(evidenceRequirementKeyById.get(attachment.requirementId ?? "")),
           });
         }
       }
@@ -4835,6 +4921,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
         workProducts: workProductEntries,
         attachments: attachmentEntries,
         evidenceLinks: evidenceLinksByIssueId.get(issue.id) ?? [],
+        evidenceRequirements: evidenceRequirementsByIssueId.get(issue.id) ?? [],
         monitor: {
           notes: issue.monitorNotes ?? null,
           scheduledBy: issue.monitorScheduledBy ?? null,
@@ -5000,7 +5087,9 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
     files[paperclipExtensionPath] = buildYamlFile(
       {
         schema: "paperclip/v1",
-        schemaVersion: BUNDLE_SCHEMA_VERSION,
+        schemaVersion: evidenceRequirementsByIssueId.size > 0
+          ? EVIDENCE_REQUIREMENTS_BUNDLE_SCHEMA_VERSION
+          : BUNDLE_SCHEMA_VERSION,
         company: stripEmptyValues({
           brandColor: company.brandColor ?? null,
           logoPath: companyLogoPath,
@@ -6237,11 +6326,12 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
         const documentRows: ImportIssueDocumentRow[] = [];
         const workProductRows: ImportIssueWorkProductRow[] = [];
         const attachmentRows: ImportIssueAttachmentRow[] = [];
-        // Provenance rides alongside the attachment rows rather than in them:
-        // `ImportIssueAttachmentRow` has no `source` field and its writer lives
-        // in the issues service, so the column is restored in a keyed follow-up
-        // update (see `restoreImportedAttachmentSources`).
-        const attachmentSourceRows: Array<{ objectKey: string; source: PortableEvidenceSource }> = [];
+        // Provenance and evidence item ride alongside the attachment rows rather
+        // than in them: `ImportIssueAttachmentRow` has no such fields and its
+        // writer lives in the issues service, so both are restored in a keyed follow-up
+        // update (see `restoreImportedAttachmentEvidence`).
+        const attachmentEvidenceRows: Parameters<typeof restoreImportedAttachmentEvidence>[1] = [];
+        const evidenceRequirementRows: Array<typeof issueEvidenceRequirements.$inferInsert> = [];
         const evidenceLinkRows: Array<typeof issueEvidenceLinks.$inferInsert> = [];
         // External objects first: every evidence link below is a NOT NULL FK
         // onto one of these rows.
@@ -6495,6 +6585,12 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
             }
             unarmedMonitorCount += 1;
           }
+          const requirementIdByKey = new Map<string, string>();
+          for (const [position, requirement] of (manifestIssue.evidenceRequirements ?? []).entries()) {
+            const id = randomUUID();
+            requirementIdByKey.set(requirement.key, id);
+            evidenceRequirementRows.push({ id, companyId: targetCompany.id, issueId, position, ...requirement });
+          }
           for (const attachmentEntry of manifestIssue.attachments ?? []) {
             const attachmentLabel = attachmentEntry.originalFilename ?? attachmentEntry.sha256;
             if (!storage) {
@@ -6545,13 +6641,14 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
                 createdByAgentId: null,
                 createdByUserId: actorUserId ?? null,
               });
-              attachmentSourceRows.push({
+              attachmentEvidenceRows.push({
                 objectKey: stored.objectKey,
                 source: normalizePortableEvidenceSource(
                   attachmentEntry.source,
                   warnings,
                   `Task ${manifestIssue.slug} attachment ${attachmentLabel}`,
                 ),
+                requirementId: requirementIdByKey.get(attachmentEntry.requirementKey ?? "") ?? null,
               });
             } catch (error) {
               warnings.push(`Task ${manifestIssue.slug} attachment ${attachmentLabel} could not be imported: ${error instanceof Error ? error.message : String(error)}`);
@@ -6573,6 +6670,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
                 warnings,
                 `Task ${manifestIssue.slug} evidence link`,
               ),
+              requirementId: requirementIdByKey.get(evidenceEntry.requirementKey ?? "") ?? null,
               // Omitted rather than nulled when the bundle carries no filing
               // time, so the column default (now) applies.
               ...(createdAt ? { createdAt } : {}),
@@ -6683,11 +6781,16 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
         if (commentRows.length > 0) await issues.addImportedComments(commentRows);
         if (documentRows.length > 0) await documentsSvc.createIssueDocumentsForImport(documentRows);
         if (workProductRows.length > 0) await workProductsSvc.createManyForImport(workProductRows);
+        // In chunks: a list has several rows per task, and one statement takes a
+        // limited number of parameters.
+        for (let start = 0; start < evidenceRequirementRows.length; start += 1_000) {
+          await db.insert(issueEvidenceRequirements).values(evidenceRequirementRows.slice(start, start + 1_000));
+        }
         if (attachmentRows.length > 0) {
           await issues.addImportedAttachments(attachmentRows);
-          await restoreImportedAttachmentSources(targetCompany.id, attachmentSourceRows);
+          await restoreImportedAttachmentEvidence(targetCompany.id, attachmentEvidenceRows);
         }
-        // Evidence links last: they reference both the issue rows written above
+        // Evidence links last: they reference the issue and evidence list rows written above
         // and the external objects resolved before the loop.
         if (evidenceLinkRows.length > 0) {
           await db.insert(issueEvidenceLinks).values(evidenceLinkRows);

@@ -165,6 +165,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound, unauthorized, unp
 import { privateJsonEtag } from "../middleware/private-json-etag.js";
 import { createRequestPromiseMemo } from "../lib/request-promise-memo.js";
 import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
+import { registerIssueEvidenceRequirementRoutes } from "./issue-evidence-requirements.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
   collectIssueWorkspaceCommandPaths,
@@ -5977,6 +5978,20 @@ export function issueRoutes(
     }
   });
 
+  registerIssueEvidenceRequirementRoutes(router, db, {
+    loadReadableIssue: async (req, res, issueId) => {
+      const issue = await getAccessibleResource(req, res, getIssueById(req, issueId), "Issue not found");
+      return issue && (await assertIssueReadAllowed(req, res, issue)) ? issue : null;
+    },
+    // The same checks as filing evidence: naming the item is what lets an Issue close.
+    loadIssueForEvidenceWrite: async (req, res, issueId) => {
+      const issue = await getAccessibleResource(req, res, svc.getById(issueId), "Issue not found");
+      if (!issue) return null;
+      if (!(await assertAgentIssueMutationAllowed(req, res, issue))) return null;
+      return (await assertDeliverableMutationAllowedByRunContext(req, res, issue)) ? issue : null;
+    },
+  });
+
   // Common malformed path when companyId is empty in "/api/companies/{companyId}/issues".
   router.get("/issues", (_req, res) => {
     res.status(400).json({
@@ -9987,6 +10002,7 @@ export function issueRoutes(
       interrupt: interruptRequested,
       hiddenAt: hiddenAtRaw,
       onBehalfOfUserId: _requestedOnBehalfOfUserId,
+      evidenceOverrideReason,
       ...updateFields
     } = req.body;
     const reviewPolicyChangeRequested =
@@ -10434,6 +10450,7 @@ export function issueRoutes(
     const issueUpdateData = {
       ...updateFields,
       ...(implicitStarterAssigneeUserId ? { implicitAssigneeUserId: implicitStarterAssigneeUserId } : {}),
+      ...(evidenceOverrideReason !== undefined ? { evidenceOverrideReason } : {}),
       actorAgentId: actor.agentId ?? null,
       actorUserId: actor.actorType === "user" ? actor.actorId : null,
     };

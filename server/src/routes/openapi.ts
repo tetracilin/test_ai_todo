@@ -25,6 +25,8 @@ import {
   testAdapterEnvironmentSchema,
   // Issue
   createIssueSchema,
+  EVIDENCE_REQUIREMENT_PHASES,
+  assignEvidenceRequirementSchema,
   updateIssueSchema,
   stalledReviewDecisionSchema,
   createIssueLabelSchema,
@@ -2346,7 +2348,7 @@ registry.registerPath({
     params: z.object({ id: z.string() }),
     body: jsonBody(updateIssueSchema.partial()),
   },
-  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 404: r.notFound },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
 });
 
 registry.registerPath({
@@ -6293,6 +6295,65 @@ registry.registerPath({
     404: r.notFound,
     422: r.unprocessable,
   },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/issues/{id}/evidence-requirements",
+  tags: ["issues"],
+  summary: "List the evidence items of an issue and how far each one is filled",
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(),
+        key: z.string(),
+        label: z.string(),
+        minCount: z.number(),
+        required: z.boolean(),
+        phase: z.enum(EVIDENCE_REQUIREMENT_PHASES),
+        filledCount: z.number(),
+        missing: z.boolean(),
+      })),
+      complete: z.boolean(),
+    })),
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+  },
+});
+
+const assignEvidenceRequirementResponses = {
+  200: r.ok(z.object({ id: z.string(), issueId: z.string(), requirementId: z.string().nullable() })),
+  400: r.badRequest,
+  401: r.unauthorized,
+  403: r.forbidden,
+  404: r.notFound,
+  422: r.unprocessable,
+};
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/issues/{id}/evidence-links/{linkId}",
+  tags: ["issues"],
+  summary: "Say which evidence item an evidence link fills",
+  request: {
+    params: z.object({ id: z.string(), linkId: z.string() }),
+    body: jsonBody(assignEvidenceRequirementSchema),
+  },
+  responses: assignEvidenceRequirementResponses,
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/issues/{id}/evidence-attachments/{attachmentId}",
+  tags: ["issues"],
+  summary: "Say which evidence item an attachment fills",
+  request: {
+    params: z.object({ id: z.string(), attachmentId: z.string() }),
+    body: jsonBody(assignEvidenceRequirementSchema),
+  },
+  responses: assignEvidenceRequirementResponses,
 });
 
 // PC-011 AC3 / WP-0 op AC9: the evidence-via-chat pilot band for a time range,

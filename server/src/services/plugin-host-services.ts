@@ -1959,6 +1959,8 @@ export function buildHostServices(
         delete patch.actorAgentId;
         delete patch.actorUserId;
         delete patch.actorRunId;
+        // A plugin names its own actor, so it must not override for a person.
+        delete patch.evidenceOverrideReason;
         if (patch.originKind !== undefined) {
           patch.originKind = normalizePluginOriginKind(patch.originKind);
         }
