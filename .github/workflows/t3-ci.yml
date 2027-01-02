@@ -27,8 +27,10 @@
 #
 # A push to beta does not repeat a test group that ran and passed in the merged pull request
 # on exactly the same files (see scripts/already-tested.mjs). beta requires up-to-date
-# branches, so the files are normally the same. A group the pull request did not run, such as
-# the server tests of a ui change, runs here. Anything unclear runs everything.
+# branches, so the files are normally the same. A group counts only when every job and shard
+# that this file lists for it ran in one attempt of that pull request run. A group the pull
+# request did not run completely, such as the server tests of a ui change, runs here.
+# Anything unclear runs everything.
 #
 # Hard fork of paperclipai/paperclip: upstream's pr.yml is gone. Its FAST code-behaviour
 # jobs live here; its SLOW jobs (sharded vitest, e2e) moved to t3-nightly.yml.
@@ -65,7 +67,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      checks: read
       actions: read
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
@@ -137,24 +138,7 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          head=""
-          # GitHub links the merge commit to its pull request a moment after the push.
-          for _ in 1 2 3 4; do
-            head=$(gh api "repos/$REPO/commits/$SHA/pulls" \
-              --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$SHA\")][0].head.sha // empty") || head=""
-            [ -n "$head" ] && break
-            sleep 5
-          done
-          tree=""; head_tree=""; runs="[]"
-          if [ -n "$head" ]; then
-            tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || tree=""
-            head_tree=$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha) || head_tree=""
-            runs=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" \
-              --jq '[.check_runs[] | {name, conclusion, appId: .app.id}]') || runs="[]"
-          fi
-          echo "head=$head tree=$tree head_tree=$head_tree"
-          jq -n --arg tree "$tree" --arg headTree "$head_tree" --argjson checkRuns "$runs" \
-            '{$tree, $headTree, $checkRuns}' | node ./scripts/already-tested.mjs | tee -a "$GITHUB_OUTPUT"
+          node ./scripts/already-tested.mjs --repo "$REPO" --sha "$SHA" | tee -a "$GITHUB_OUTPUT"
 
   # Salvaged from pr.yml `policy` (fork guards only — the release-manifest and
   # lockfile-bot steps were deleted) plus the typecheck half of
