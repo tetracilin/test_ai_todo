@@ -12,7 +12,8 @@ export const DIGEST_MAX_ISSUES = 10;
 export const DIGEST_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const DIGEST_SHARE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const TITLE_MAX_CHARS = 120;
-const BLOCKED_STATUSES = ["in_progress", "in_review", "blocked"] as const;
+// Every open status: an Issue held in todo/backlog by a missing before_start item counts too.
+const BLOCKED_STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked"] as const;
 
 export interface EvidenceDigestContext { companyId: string; windowEnd: Date; windowStart: Date; }
 export type EvidenceDigestPart = (db: Db, ctx: EvidenceDigestContext) => Promise<string[]>;

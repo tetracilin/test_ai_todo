@@ -118,11 +118,23 @@ describeDb("evidence digest (WP-0 verb 3)", () => {
     await seedRequirement(companyId, hidden.id, "photo", "Ảnh");
     const blocked = await seedIssue(companyId, prefix, { status: "blocked", title: "Blocked issue" });
     await seedRequirement(companyId, blocked.id, "pack", "Ảnh đóng gói");
+    // An Issue that cannot start stays in todo (or backlog) and still must be visible.
+    const todo = await seedIssue(companyId, prefix, { status: "todo", title: "Cannot start yet" });
+    await seedRequirement(companyId, todo.id, "start", "Giấy phép vào cổng", { phase: "before_start" });
+    const backlog = await seedIssue(companyId, prefix, { status: "backlog", title: "Backlog gap" });
+    await seedRequirement(companyId, backlog.id, "photo", "Ảnh hiện trường");
+    // Something filed today, so the digest is not the empty-day line.
+    const filedToday = await seedIssue(companyId, prefix, { status: "in_progress", title: "Photo filed" });
+    await seedLinks(companyId, filedToday.id, 1, "bot", inWindow);
 
-    const { parts } = await build(companyId);
+    const { parts, text } = await build(companyId);
+    expect(parts.filed.length).toBeGreaterThan(0);
     expect(parts.blocked[0]).toBe("Issue đang thiếu bằng chứng:");
     const body = parts.blocked.slice(1).join("\n");
     expect(body).toContain(`- ${missing.identifier} Assembly check: Ảnh lắp ráp /issues/${missing.identifier}`);
+    expect(body).toContain(`- ${todo.identifier} Cannot start yet: Giấy phép vào cổng /issues/${todo.identifier}`);
+    expect(body).toContain(`- ${backlog.identifier} Backlog gap: Ảnh hiện trường /issues/${backlog.identifier}`);
+    expect(text).toContain(todo.identifier);
     expect(body).not.toContain("Biên bản");
     expect(body).not.toContain("Báo cáo thử");
     expect(body).toContain(`- ${blocked.identifier} Blocked issue: Ảnh đóng gói /issues/${blocked.identifier}`);
