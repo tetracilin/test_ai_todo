@@ -300,6 +300,8 @@ function attachmentMetadata(attachments: Iterable<Attachment>) {
     size: attachment.size,
     // F-CAP-1: the server fetches the bytes itself, after its own type and size gate.
     ...(attachment.url ? { url: attachment.url } : {}),
+    // F-004-3: the original name, which Discord keeps here when it had to change `name`.
+    ...(attachment.title ? { title: attachment.title } : {}),
   }));
 }
 

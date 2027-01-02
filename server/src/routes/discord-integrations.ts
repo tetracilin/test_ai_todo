@@ -27,6 +27,7 @@ import { badRequest, forbidden, HttpError } from "../errors.js";
 import { isUniqueViolation } from "../db-errors.js";
 import { captureIssueList, captureIssueTitle, discordCaptureService, type MediaFetch, type PickResult } from "../services/discord-capture.js";
 import { discordDmInbox } from "../services/discord-dm-inbox.js";
+import { confidentialTermsFilter } from "../services/confidential-terms.js";
 import { discordIntakeService } from "../services/discord-intake.js";
 import { issueService } from "../services/issues.js";
 import { createStorageService } from "../storage/service.js";
@@ -92,6 +93,9 @@ const dmAttachmentsSchema = z.array(z.object({
   // F-CAP-1: where Discord serves the bytes. Optional so a bridge from before
   // F-CAP-1 still works; the capture service re-checks the host before fetching.
   url: z.string().url().max(2_048).optional(),
+  // F-004-3: the name as the engineer wrote it. Discord strips accents and
+  // spaces from `filename`, so a confidential name may only show here.
+  title: z.string().max(1_024).nullable().optional(),
 }).strict()).max(10).default([]);
 const dmInboundSchema = z.object({
   discordUserId: z.string().trim().min(1).max(128),
@@ -220,6 +224,7 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
       fetchMedia: opts.capture?.fetchMedia,
     })
     : null;
+  const confidential = confidentialTermsFilter(process.env.PAPERCLIP_WP0_CONFIDENTIAL_TERMS_FILE?.trim() || null);
   const helpMessage = renderWp0HelpMessage({ photosStored: captureSvc !== null });
   const allowRequest = createSlidingWindowRateLimiter();
 
@@ -527,9 +532,9 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
     const pairedText = input.caption?.content.trim() ?? "";
     const captionUsed = input.caption ? captionRole(pairedText) !== "own_message" && !resolveWp0CardReference(pairedText) : undefined;
     /** Settles this message, and the caption it used up, in one step. `false`: another attempt took over. */
-    const settle = async (tx?: Db) => {
+    const settle = async (tx?: Db, withCaption = captionUsed) => {
       if (!await dmInbox.succeed(input.messageId, { attempt, tx })) return false;
-      if (input.caption && captionUsed) {
+      if (input.caption && withCaption) {
         await dmInbox.settleCaption({
           companyId: link.companyId,
           discordUserId: input.discordUserId,
@@ -542,24 +547,49 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
     };
 
     try {
+      // F-004-3: before anything is fetched, stored or written. Refusing leaves
+      // the message id as settled and nothing else, in the logs too.
+      const files = [...input.attachments, ...(input.forwarded?.attachments ?? [])];
+      const verdict = await confidential.check([
+        input.content,
+        input.caption?.content ?? "",
+        input.forwarded?.content ?? "",
+        ...files.flatMap((file) => [file.filename, file.title ?? ""]),
+      ]);
+      if (verdict === "unavailable") throw new HttpError(503, "confidential_check_unavailable", { code: "confidential_check_unavailable" });
+      if (verdict === "refused") {
+        // The paired text goes with it, whatever it was: one refusal answers both.
+        if (!await settle(undefined, true)) return res.json({ linked: true, companyId: link.companyId, duplicate: true });
+        const path = process.env.PAPERCLIP_WP0_CONFIDENTIAL_NAS_PATH?.trim();
+        return res.json({
+          linked: true,
+          companyId: link.companyId,
+          duplicate: false,
+          reply: path ? renderWp0Message("confidential_refused", { path }) : renderWp0Message("confidential_refused_no_path"),
+          attachments: [],
+          // A photo sent right after this text belongs to it. Holding the reply
+          // makes the bridge send the two together, and the photo is refused too.
+          ...(captureSvc && files.length === 0 && !input.forwarded ? { holdReplyForCaption: true } : {}),
+        });
+      }
+
       const company = await db.select({ attachmentMaxBytes: companies.attachmentMaxBytes }).from(companies).where(eq(companies.id, link.companyId)).then((rows) => rows[0] ?? null);
       const maxBytes = normalizeIssueAttachmentMaxBytes(company?.attachmentMaxBytes);
-      const allAttachments = [...input.attachments, ...(input.forwarded?.attachments ?? [])];
-      const attachments = allAttachments.map((attachment) => {
+      const attachments = files.map((attachment) => {
         const contentType = normalizeUploadAttachmentContentType({ contentType: attachment.contentType, originalFilename: attachment.filename, isAllowedContentType });
         if (!attachment.contentType || !isAllowedContentType(contentType)) return { id: attachment.id, accepted: false, reason: "content_type_not_allowed" as const };
         if (attachment.size > maxBytes) return { id: attachment.id, accepted: false, reason: "too_large" as const };
         return { id: attachment.id, accepted: true };
       });
 
-      const rejected = allAttachments.find((_attachment, index) => !attachments[index]!.accepted);
+      const rejected = files.find((_attachment, index) => !attachments[index]!.accepted);
       const text = input.content.trim();
       // A forward is always a job order; typed text is one only after the
       // capture phrase and a delimiter ("việc mới: ...").
       const jobOrderText = input.forwarded ? input.forwarded.content.trim() : splitWp0IntakeText(text);
       // Only the DM's own files are a capture, and only when the bridge said
       // where to fetch them; a forward's files belong to the job order.
-      const capturable = input.forwarded ? [] : input.attachments.flatMap((attachment) => attachment.url ? [{ ...attachment, url: attachment.url }] : []);
+      const capturable = input.forwarded ? [] : input.attachments.flatMap(({ title: _title, ...attachment }) => attachment.url ? [{ ...attachment, url: attachment.url }] : []);
       let holdReplyForCaption = false;
       let settled = false;
       let reply: string;
@@ -578,7 +608,7 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
           discordMessageId: input.messageId,
           origin: forwardedOrigin,
           text: jobOrderText,
-          attachmentNames: allAttachments.map((attachment) => attachment.filename),
+          attachmentNames: files.map((attachment) => attachment.filename),
         });
         const card = intake.issue.identifier ?? intake.issue.id;
         const url = issueUrl(intake.issue);
@@ -658,10 +688,10 @@ export function discordIntegrationRoutes(db: Db, opts: DiscordIntegrationRouteOp
         ...(captionUsed === false ? { captionUsed: false } : {}),
       });
     } catch (error) {
-      // An evidence store that is down is not the message's fault: it must not
-      // use up the attempts, or a long outage would cost the engineer the photo.
+      // An evidence store or a word list that is down is not the message's fault: it must
+      // not use up the attempts, or a long outage would cost the engineer the photo.
       const release = error instanceof HttpError && error.status === 503
-        ? dmInbox.release(input.messageId, "evidence_storage_unavailable", { attempt })
+        ? dmInbox.release(input.messageId, error.message, { attempt })
         : dmInbox.fail(input.messageId, "processing_failed", { attempt });
       await release.catch(() => undefined);
       throw error;

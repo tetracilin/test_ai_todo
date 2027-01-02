@@ -445,6 +445,8 @@ describe("messages the DM route sends today", () => {
     "intake_created_triage",
     "intake_duplicate",
     "intake_needs_text",
+    "confidential_refused",
+    "confidential_refused_no_path",
     "agent_downtime",
     "agent_recovered",
   ] as const;

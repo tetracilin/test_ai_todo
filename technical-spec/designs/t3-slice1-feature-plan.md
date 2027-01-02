@@ -104,8 +104,7 @@ remaining candidates stand:
 - **Lane C — Discord DM/capture verbs.** F-DM-2 and F-DM-3 have shipped. G-2 turned out not
   to need Discord's approval: a bot in fewer than 100 servers turns on the Message Content
   intent with a Developer Portal toggle. F-004-1 (intake) has shipped too. **F-004-3**
-  (confidential refusal) should come next, because intake now stores what is forwarded, and
-  F-004-2 (clarifying questions) after it. F-CAP-1 and F-CAP-2 have shipped: they took over
+  (confidential refusal) has shipped. F-004-2 (clarifying questions) comes next. F-CAP-1 and F-CAP-2 have shipped: they took over
   the attachment download that F-DM-2 left out and the content fingerprint F-DM-3 left out.
   F-CAP-5 has shipped and took the model call out of capture. F-CAP-3 (Teable allowlist half) remains.
 - **F-006-2** (WP-close export → `Tecotec-JSc/T3-wiki` commit + CTO notification) is the
@@ -670,9 +669,8 @@ do **not** build a second fingerprint store. The agent replies with the card lin
     without a dossier seeds it.
   - **Attachments.** Forwarded attachments are gated like any other, but their bytes are not
     stored until F-CAP-1. Their names are listed on the card.
-  - **Before the pilot.** F-004-3 (confidential refusal) is not built. Until it lands,
-    forwarded confidential text would be stored, and the pilot-start gate already requires
-    F-004-3.
+  - **Before the pilot.** F-004-3 (confidential refusal) has shipped, but refuses nothing until
+    the operator sets the word list. The pilot-start gate requires it.
 
 **F-004-2 — Clarifying-question turn.** The agent asks clarifying questions and files the
 answers into dossier Clarifications. This is the one capture-adjacent verb that legitimately
@@ -687,6 +685,8 @@ text persisted, no card created (AD-021, C16). Defense-in-depth only: per C16 th
 control is that confidential projects are never onboarded to chat bots at all.
 - Tests: the refusal path writes zero rows and fetches zero bytes. A regression here is a
   disclosure, not a bug, so this test is non-negotiable.
+- Shipped: `server/src/services/confidential-terms.ts`, called first in the DM route. The word
+  list and the settings are in `technical-spec/fork/WP0-OPERATIONS.md` §2.1.
 
 **F-CI-1 — Make `t3-ci` actually run the tests (P0, pipeline PR, lands before everything).**
 *(rewritten after the Phase 2.5 outside voice — see ENG-1-CORRECTED)*

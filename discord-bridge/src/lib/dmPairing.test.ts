@@ -38,6 +38,19 @@ describe("handleDirectMessage (F-CAP-1 additions)", () => {
       caption: { messageId: caption.id, content: "tủ điện tầng 3", messageCreatedAt: "2026-11-08T03:00:05.000Z" },
     });
   });
+
+  it("sends the original file name next to the one Discord cleaned up, for a forward too", async () => {
+    const sendDirectMessage = vi.fn().mockResolvedValue(answered("ok"));
+    const file = { id: "a-1", name: "d_an.pdf", title: "dự án.pdf", contentType: "application/pdf", size: 512 };
+    const attachments = new Map([[file.id, file]]);
+    const forward = fakeMessage({ reference: { type: 1, messageId: "m", channelId: "c" }, messageSnapshots: { first: () => ({ content: "việc", attachments }) } });
+
+    await handleDirectMessage({ paperclip: { sendDirectMessage } }, photo({ attachments }));
+    await handleDirectMessage({ paperclip: { sendDirectMessage } }, forward);
+
+    expect(sendDirectMessage.mock.calls[0]![0].attachments[0]).toMatchObject({ filename: "d_an.pdf", title: "dự án.pdf" });
+    expect(sendDirectMessage.mock.calls[1]![0].forwarded.attachments[0]).toMatchObject({ filename: "d_an.pdf", title: "dự án.pdf" });
+  });
 });
 
 describe("pairReplayedCaptions", () => {
