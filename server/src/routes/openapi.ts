@@ -876,6 +876,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/companies/{companyId}/evidence/wedge-metric",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/promote",
   "POST /api/companies/{companyId}/scratch-notes/{noteId}/archive",
+  "GET /api/companies/{companyId}/evidence/digest-preview",
   "POST /api/companies/{companyId}/story-map/activities/{itemId}/move",
   "POST /api/companies/{companyId}/story-map/tasks/{itemId}/move",
   "POST /api/companies/{companyId}/story-map/releases/{itemId}/move",
@@ -6417,6 +6418,14 @@ const evidenceWedgeMetricRowSchema = z.object({
   sampleSize: z.number(),
   ratio: z.number().nullable(),
   band: z.enum(["pass", "iterate", "abort", "extend_window"]),
+});
+
+// WP-0 verb 3: deterministic daily digest text, previewed without sending.
+registry.registerPath({
+  method: "get", path: "/api/companies/{companyId}/evidence/digest-preview", tags: ["issues"],
+  summary: "Preview the daily evidence digest text for a company",
+  request: { params: z.object({ companyId: z.string() }), query: z.object({ at: z.string().optional() }) },
+  responses: { 200: r.ok(z.object({ text: z.string() })), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({
