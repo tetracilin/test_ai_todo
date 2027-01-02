@@ -4,7 +4,7 @@ role: roadmap
 status: ACTIVE
 owner: tetracilin
 siblings: [backlog.md, design.md]
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 
 # T3 Company OS — Roadmap
@@ -64,16 +64,17 @@ selective cherry-picks at the owner's discretion.
 
 ### NOW — the wedge
 
-The recorder loop with one engineer, reached through a chat evidence-and-briefing bot:
+The recorder loop with field engineers taking photos, reached through a chat evidence-and-briefing bot:
 
 - **Recorder substrate**: evidence gate on Done, dossier on every issue, job-order
   intake, evidence linking (backlog stories PC-001, PC-002, PC-004, PC-007).
 - **WP-0 four-verb chat bot** on top of the substrate — capture, re-brief, PM digest,
-  tabular records (Teable read/write, PC-010). Target platform WhatsApp; the shipped
-  Discord bridge is the technical fallback. Engineer-facing conversation is Vietnamese
-  (system-prompt layer); code, prompts, and docs stay English.
+  tabular records (Teable read/write, PC-010). Pilot platform is Discord; capture is
+  deterministic (no outside model) and the engineer picks the Issue by number. Engineer-facing
+  conversation is Vietnamese (system-prompt layer); code, prompts, and docs stay English.
 - Wedge metric: ≥80% of evidence items arrive via the bot without PM re-entry in a
-  one-week, one-engineer + one-PM pilot (bands and abort criterion in `backlog.md`).
+  one-week pilot of field engineers taking photos on Discord (bands and abort criterion
+  in `backlog.md`).
 - **Run observability — control plane for prompt, tool call, and output** *(priority
   raised 2026-12-28, owner decision; backlog PC-017)*. One place to see, per run, the full
   prompt sent, every tool call with its input and result, and the final output, plus cost
@@ -82,6 +83,10 @@ The recorder loop with one engineer, reached through a chat evidence-and-briefin
   runs alongside the recorder loop: the pilot cannot be debugged or trusted without it.
   Run detail and the Runs page shipped 2026-12-30 to 2027-01-01; remaining S2 work is tracked in #416; S3 factory runs are designed
   (`technical-spec/designs/pc-017-s3-factory-run-observability.md`) and filed as #429–#433.
+- **Process templates and approvals (Slice 2)** — process templates with required evidence,
+  then approvals, in the order goods receipt, fabrication and assembly, approvals, design,
+  project template. Being built on beta before the pilot result, by the owner's decision of
+  2027-01-02; it stays unused until the pilot result is known (possible rework accepted).
 
 ### NEXT
 
