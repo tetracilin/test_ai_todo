@@ -8,7 +8,6 @@ import { CompanyProcessMetrics } from "./CompanyProcessMetrics";
 
 const mockGetWedgeMetric = vi.hoisted(() => vi.fn());
 const mockListUserDirectory = vi.hoisted(() => vi.fn());
-
 vi.mock("../api/evidenceMetrics", () => ({ getWedgeMetric: mockGetWedgeMetric }));
 vi.mock("../api/access", () => ({ accessApi: { listUserDirectory: mockListUserDirectory } }));
 
@@ -17,30 +16,19 @@ vi.mock("../api/access", () => ({ accessApi: { listUserDirectory: mockListUserDi
 
 async function act(callback: () => void | Promise<void>) {
   let result: void | Promise<void> = undefined;
-  flushSync(() => {
-    result = callback();
-  });
+  flushSync(() => { result = callback(); });
   await result;
-}
-
-async function flushReact() {
-  await act(async () => {
-    await Promise.resolve();
-    await new Promise((resolve) => window.setTimeout(resolve, 0));
-  });
 }
 
 async function waitForAssertion(assertion: () => void) {
   const deadline = Date.now() + 5_000;
   let lastError: unknown;
   do {
-    await flushReact();
-    try {
-      assertion();
-      return;
-    } catch (error) {
-      lastError = error;
-    }
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    try { assertion(); return; } catch (error) { lastError = error; }
   } while (Date.now() < deadline);
   throw lastError;
 }
@@ -66,9 +54,7 @@ function renderMetrics() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   act(() => {
     root.render(
-      <QueryClientProvider client={queryClient}>
-        <CompanyProcessMetrics companyId="company-1" />
-      </QueryClientProvider>,
+      <QueryClientProvider client={queryClient}><CompanyProcessMetrics companyId="company-1" /></QueryClientProvider>,
     );
   });
   return { container, root };
@@ -113,13 +99,10 @@ describe("CompanyProcessMetrics", () => {
     await waitForAssertion(() => {
       const texts = rowsText(container);
       expect(texts.length).toBe(1);
-      expect(texts[0]).toContain("12");
-      expect(texts[0]).toContain("2");
-      expect(texts[0]).toContain("14");
-      expect(texts[0]).toContain("86%");
+      expect(texts[0]).toContain("12"); expect(texts[0]).toContain("2");
+      expect(texts[0]).toContain("14"); expect(texts[0]).toContain("86%");
       expect(texts[0]).toContain("Chưa đủ 15 mục");
-      expect(texts[0]).not.toContain("Đạt");
-      expect(texts[0]).not.toContain("Cần cải thiện");
+      expect(texts[0]).not.toContain("Đạt"); expect(texts[0]).not.toContain("Cần cải thiện");
     });
     await act(() => root.unmount());
   });
@@ -137,8 +120,7 @@ describe("CompanyProcessMetrics", () => {
     await waitForAssertion(() => {
       const texts = rowsText(container);
       expect(texts.length).toBe(3);
-      expect(texts[0]).toContain("Đạt");
-      expect(texts[0]).toContain("80%");
+      expect(texts[0]).toContain("Đạt"); expect(texts[0]).toContain("80%");
       // The band field is the verdict: 100% bot still reads "Cần cải thiện".
       expect(texts[1]).toContain("100%");
       expect(texts[1]).toContain("Cần cải thiện");
@@ -162,8 +144,7 @@ describe("CompanyProcessMetrics", () => {
       const texts = rowsText(container);
       expect(texts.length).toBe(3);
       expect(texts[0]).toContain("Chưa có người phụ trách");
-      expect(texts[1]).toContain("Người dùng không xác định");
-      expect(texts[2]).toContain("Engineer One");
+      expect(texts[1]).toContain("Người dùng không xác định"); expect(texts[2]).toContain("Engineer One");
     });
     expect(container.textContent).not.toContain("ghost-id");
     await act(() => root.unmount());
@@ -173,6 +154,48 @@ describe("CompanyProcessMetrics", () => {
     const { container, root } = renderMetrics();
     await waitForAssertion(() => { expect(container.textContent).toContain("No evidence in this range."); });
     expect(rowsText(container).length).toBe(0);
+    await act(() => root.unmount());
+  });
+
+  it("shows a visible error when the user directory fails and keeps the count rows", async () => {
+    mockListUserDirectory.mockRejectedValue(new Error("directory failed"));
+    mockGetWedgeMetric.mockImplementation(async (_c: string, o: { groupBy: string }) =>
+      o.groupBy === "engineer"
+        ? [row({ groupKey: "user-1", botCount: 15, manualCount: 0, sampleSize: 15, ratio: 1, band: "pass" })]
+        : [],
+    );
+    const { container, root } = renderMetrics();
+    await waitForAssertion(() => {
+      const texts = rowsText(container);
+      expect(texts.length).toBe(1);
+      expect(texts[0]).toContain("Người dùng không xác định"); expect(texts[0]).toContain("15");
+      expect(container.textContent).toContain("Could not load the user directory");
+      expect(container.textContent).toContain("directory failed");
+      expect(container.textContent).not.toContain("Could not load evidence metrics.");
+    });
+    await act(() => root.unmount());
+  });
+
+  it("shows a loading line instead of the empty message while requests are pending", async () => {
+    let resolveMetrics: (value: unknown[]) => void = () => {};
+    const pending = new Promise<unknown[]>((resolve) => { resolveMetrics = resolve; });
+    mockGetWedgeMetric.mockImplementation((_c: string, o: { groupBy: string }) =>
+      o.groupBy === "company" ? Promise.resolve([]) : pending,
+    );
+    const { container, root } = renderMetrics();
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("Loading evidence metrics…");
+      expect(container.textContent).not.toContain("No evidence in this range.");
+      expect(rowsText(container).length).toBe(0);
+    });
+    await act(async () => {
+      resolveMetrics([row({ groupKey: "user-1", botCount: 15, manualCount: 0, sampleSize: 15, ratio: 1, band: "pass" })]);
+      await Promise.resolve();
+    });
+    await waitForAssertion(() => {
+      expect(container.textContent).not.toContain("Loading evidence metrics…");
+      expect(rowsText(container)[0]).toContain("Engineer One");
+    });
     await act(() => root.unmount());
   });
 

@@ -39,6 +39,9 @@ function shareFor(row: EvidenceWedgeMetricRow): string {
   return row.ratio === null ? "-" : `${Math.round(row.ratio * 100)}%`;
 }
 
+const dateInputClass =
+  "rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none";
+
 export function CompanyProcessMetrics({ companyId }: { companyId: string }) {
   const initial = useMemo(defaultRange, []);
   const [from, setFrom] = useState(initial.from);
@@ -68,6 +71,7 @@ export function CompanyProcessMetrics({ companyId }: { companyId: string }) {
 
   const failed = companyQuery.isError || engineerQuery.isError;
   const error = [companyQuery.error, engineerQuery.error].find((e): e is Error => e instanceof Error);
+  const loading = [companyQuery, engineerQuery].some((q) => q.isLoading || q.isFetching);
   const engineerLabel = (key: string | null) =>
     key === null ? "Chưa có người phụ trách" : nameById.get(key) ?? "Người dùng không xác định";
   const tableRows = [
@@ -85,37 +89,31 @@ export function CompanyProcessMetrics({ companyId }: { companyId: string }) {
 
   return (
     <div className="max-w-2xl space-y-4" data-testid="company-settings-process-metrics-section">
-      <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-        Evidence via bot
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Tính theo người phụ trách Issue, không phải người gửi tệp.
-      </p>
+      <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Evidence via bot</div>
+      <p className="text-xs text-muted-foreground">Tính theo người phụ trách Issue, không phải người gửi tệp.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           From
-          <input
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            data-testid="process-metrics-from"
-            className="rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none"
-          />
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} data-testid="process-metrics-from" className={dateInputClass} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           To
-          <input
-            type="date"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            data-testid="process-metrics-to"
-            className="rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none"
-          />
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} data-testid="process-metrics-to" className={dateInputClass} />
         </label>
       </div>
+      {directoryQuery.isError ? (
+        <p className="text-xs text-destructive" data-testid="process-metrics-directory-error">
+          Could not load the user directory, person names may be missing.
+          {directoryQuery.error instanceof Error ? ` ${directoryQuery.error.message}` : ""}
+        </p>
+      ) : null}
       {failed ? (
         <p className="text-xs text-destructive">
           Could not load evidence metrics.{error ? ` ${error.message}` : ""}
+        </p>
+      ) : loading ? (
+        <p className="text-xs text-muted-foreground" data-testid="process-metrics-loading">
+          Loading evidence metrics…
         </p>
       ) : tableRows.length === 0 ? (
         <p className="text-xs text-muted-foreground">No evidence in this range.</p>
