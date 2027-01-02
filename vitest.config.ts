@@ -8,6 +8,7 @@ export default defineConfig({
     projects: [
       "packages/shared",
       "packages/skills-catalog",
+      "packages/tailscale-https-broker",
       "packages/teams-catalog",
       "packages/db",
       "packages/adapter-utils",
@@ -22,6 +23,9 @@ export default defineConfig({
       "packages/adapters/openclaw-gateway",
       "packages/adapters/opencode-local",
       "packages/adapters/pi-local",
+      "packages/mcp-server",
+      "packages/plugins/plugin-llm-wiki",
+      "packages/plugins/plugin-workspace-diff",
       "packages/plugins/sdk",
       "packages/plugins/create-paperclip-plugin",
       "server",

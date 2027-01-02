@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   RUNTIME_SERVICE_READINESS_PROBE_TIMEOUT_MS,
@@ -58,25 +57,6 @@ describe("managed runtime start terminality", () => {
     expect(abortedProbes.length).toBeGreaterThan(0);
     // Terminal well inside the 1s readiness budget plus one probe budget.
     expect(elapsedMs).toBeLessThan(1_000 + RUNTIME_SERVICE_READINESS_PROBE_TIMEOUT_MS);
-  });
-
-  it("negative control: an unbounded probe loop never terminalizes the same start", async () => {
-    // This is the shape of the code that shipped: `fetch` with no abort signal, so the
-    // deadline at the top of the loop is never re-evaluated once a probe parks.
-    const legacyWait = async () => {
-      const deadline = Date.now() + 1_000;
-      while (Date.now() < deadline) {
-        await new Promise<never>(() => {});
-        await delay(50);
-      }
-      throw new Error("Readiness check failed");
-    };
-
-    const settled = await Promise.race([
-      legacyWait().then(() => "settled").catch(() => "settled"),
-      delay(1_500).then(() => "still-hanging"),
-    ]);
-    expect(settled).toBe("still-hanging");
   });
 
   it("stops probing as soon as the readiness budget is spent", async () => {

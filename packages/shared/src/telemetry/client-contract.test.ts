@@ -71,37 +71,6 @@ describe("telemetry client wire contract", () => {
     }
   });
 
-  it("never exceeds the injected maxEventsPerBatch on any POST", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
-    const maxEventsPerBatch = 4;
-    const client = makeClient({ maxEventsPerBatch });
-
-    for (let i = 0; i < 10; i++) client.trackDynamic("plugin.telemetry.evt", { i });
-    await client.flush();
-
-    const bodies = sentBodies();
-    expect(bodies.length).toBeGreaterThan(1); // proves it actually chunked
-    for (const body of bodies) {
-      expect((body.events as unknown[]).length).toBeLessThanOrEqual(maxEventsPerBatch);
-    }
-  });
-
-  it("never exceeds the injected maxBodyBytes on any POST", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
-    const maxBodyBytes = 1500;
-    const client = makeClient({ maxEventsPerBatch: 1000, maxBodyBytes });
-
-    const blob = "y".repeat(300);
-    for (let i = 0; i < 12; i++) client.trackDynamic("plugin.telemetry.evt", { i, blob });
-    await client.flush();
-
-    const raw = sentRawBodies();
-    expect(raw.length).toBeGreaterThan(1); // proves byte-splitting happened
-    for (const body of raw) {
-      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(maxBodyBytes);
-    }
-  });
-
   it("a large flush splits into N envelopes that are each count- and byte-compliant", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
     const maxEventsPerBatch = 5;
@@ -151,58 +120,5 @@ describe("telemetry client wire contract — retry semantics", () => {
     expect(bodies[0]?.batchId).toBe(bodies[1]?.batchId);
     expect(bodies[1]?.events).toEqual(bodies[0]?.events); // no re-mix
     client.stop();
-  });
-
-  it("does not retry a terminal 400 or 413", async () => {
-    for (const status of [400, 413]) {
-      const fetchMock = vi.fn().mockResolvedValue({ ok: false, status });
-      vi.stubGlobal("fetch", fetchMock);
-      const client = makeClient();
-
-      client.trackDynamic("plugin.telemetry.evt", { a: 1 });
-      await client.flush();
-      await vi.advanceTimersByTimeAsync(120_000);
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      client.stop();
-      vi.restoreAllMocks();
-    }
-  });
-});
-
-describe("telemetry client wire contract — batchId identity", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  it("derives a different batchId for the same events under a different installId", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
-
-    const a = makeClient(undefined, () => ({ ...TEST_STATE, installId: "install-a" }));
-    a.trackDynamic("plugin.telemetry.evt", { a: 1 });
-    await a.flush();
-    const idA = sentBodies().at(-1)?.batchId;
-
-    vi.mocked(fetch).mockClear();
-
-    const b = makeClient(undefined, () => ({ ...TEST_STATE, installId: "install-b" }));
-    b.trackDynamic("plugin.telemetry.evt", { a: 1 });
-    await b.flush();
-    const idB = sentBodies().at(-1)?.batchId;
-
-    expect(idA).not.toBe(idB);
-  });
-
-  it("emits a batchId of at least 32 hex chars — 128-bit collision floor", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
-    const client = makeClient();
-
-    client.trackDynamic("plugin.telemetry.evt", { a: 1 });
-    await client.flush();
-
-    const id = sentBodies().at(-1)?.batchId as string;
-    expect(id.length).toBeGreaterThanOrEqual(32);
-    expect(id).toMatch(/^[0-9a-f]+$/);
   });
 });

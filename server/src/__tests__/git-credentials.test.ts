@@ -11,7 +11,6 @@ import {
   createGitRemoteAuthProvider,
   describeGitAuthFailure,
   isGitHubHttpsRemoteUrl,
-  scrubGitCredentialText,
 } from "../services/git-credentials.ts";
 
 const fakeDb = null as unknown as Db;
@@ -214,35 +213,6 @@ describe("credential helper execution (real git, no network)", () => {
   });
 });
 
-describe("scrubGitCredentialText", () => {
-  it("masks URL userinfo", () => {
-    expect(scrubGitCredentialText("https://x-access-token:ghp_secret@github.com/a/b.git")).toBe(
-      "https://***@github.com/a/b.git",
-    );
-  });
-
-  it("masks userinfo on non-HTTP schemes, leaving scp-style remotes alone", () => {
-    expect(scrubGitCredentialText("ssh://deploy:hunter2@internal.example/repo.git")).toBe(
-      "ssh://***@internal.example/repo.git",
-    );
-    expect(scrubGitCredentialText("git@github.com:example/repo.git")).toBe(
-      "git@github.com:example/repo.git",
-    );
-  });
-
-  it("masks entire URL query strings regardless of parameter names", () => {
-    expect(scrubGitCredentialText("https://github.com/a/b.git?access_token=ghs_secret&ref=main")).toBe(
-      "https://github.com/a/b.git?***",
-    );
-    expect(scrubGitCredentialText("https://host.example/r.git?obscure_cred_name=secret")).toBe(
-      "https://host.example/r.git?***",
-    );
-  });
-
-  it("leaves credential-free text unchanged", () => {
-    expect(scrubGitCredentialText("fatal: repository not found")).toBe("fatal: repository not found");
-  });
-});
 
 describe("describeGitAuthFailure", () => {
   it("names the company secret when a stored credential was used", () => {

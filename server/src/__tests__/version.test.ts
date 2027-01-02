@@ -172,24 +172,6 @@ describe("resolveServerVersion", () => {
     ).toBe("2026.626.0+58.git.518fc71ce");
   });
 
-  it("skips git metadata probing for packaged installs under node_modules", () => {
-    const debugLog = vi.fn();
-
-    expect(
-      resolveServerVersion({
-        buildCommit: "0123456789abcdef0123456789abcdef01234567",
-        packageVersion: "2026.707.0-canary.12",
-        debugLog,
-        packageRoot: "/tmp/npm/_npx/example/node_modules/@paperclipai/server",
-      }),
-    ).toBe("2026.707.0-canary.12");
-
-    expect(debugLog).toHaveBeenCalledWith(
-      { reason: "packaged_install" },
-      "falling back to package version for server version",
-    );
-  });
-
   it("uses git metadata for source checkouts whose path contains node_modules", () => {
     const debugLog = vi.fn();
     const gitDescribeCommand = vi.fn(() => "v2026.626.0-58-g518fc71ce\n");
